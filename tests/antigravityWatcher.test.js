@@ -800,7 +800,12 @@ describe('Antigravity passive watcher', () => {
     const injectedFs = new Proxy(fs, {
       get(target, property) {
         if (property === 'open') return async (candidate, ...args) => {
-          if (armed && candidate === dirs.transcript) {
+          const openedPath = path.resolve(candidate)
+          const transcriptPath = path.resolve(dirs.transcript)
+          const sameTranscript = process.platform === 'win32'
+            ? openedPath.toLowerCase() === transcriptPath.toLowerCase()
+            : openedPath === transcriptPath
+          if (armed && sameTranscript) {
             armed = false; failures++
             throw Object.assign(new Error('synthetic-private-read-error'), { code })
           }

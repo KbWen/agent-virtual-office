@@ -5,6 +5,19 @@ live in `docs/specs/_shipped-log.md`; this file is the high-level story.
 
 Format loosely follows [Keep a Changelog](https://keepachangelog.com).
 
+## v1.7.2 — 2026-12-04
+
+### Fixed
+
+- Opening the office through a directory symlink or Windows junction now shows native
+  Codex sessions recorded under the physical project path. Status and health counts agree.
+- Holding Space pauses the office once. Holding L switches languages once per press.
+- The agent inspector keeps confirmed activity visible when ambient animations fill the
+  activity log. Its current behavior still updates independently.
+
+The [integration guide](docs/INTEGRATIONS.md#gemini-cli) now includes the native Gemini CLI
+setup command and identifies the automatic and manual paths for each supported tool.
+
 ## v1.7.1 — 2026-11-22 — The Pixel crew walks, and the small things work again
 
 ### Added

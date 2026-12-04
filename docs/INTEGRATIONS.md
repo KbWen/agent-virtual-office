@@ -291,7 +291,15 @@ in a desktop host depends on that host's native hook support. When native delive
 
 ## Gemini CLI
 
-Gemini CLI doesn't have a built-in hook system like Claude Code. Use `curl` in a wrapper script:
+Run the following from the project you want to observe, then launch Gemini CLI and the office from that same root:
+
+```bash
+npx github:KbWen/agent-virtual-office setup --platform gemini
+```
+
+Gemini must trust the project and have hooks enabled. The six project-local registrations report turn, tool, permission and session events. See the [adapter requirements and uninstall command](../README.md#antigravity-and-gemini-cli-adapters).
+
+For an explicit status update from a wrapper script:
 
 ```bash
 # In your Gemini CLI workflow, push status updates:
@@ -337,10 +345,11 @@ Open `http://localhost:5174?session=feat-auth` to see the characters from a spec
 | Platform | How to integrate |
 |----------|-----------------|
 | **Claude Code** | Install the hook (above) — automatic per-tool routing |
-| **Gemini CLI** | `curl POST /api/status` from shell hooks |
-| **Codex CLI** | `node public/hooks/office-status-codex.js ...` or `curl POST /api/status` |
+| **Gemini CLI** | [Project-local Gemini hooks](#gemini-cli) or an explicit Status API update |
+| **Antigravity desktop** | [Passive observation of compatible local transcripts](../README.md#antigravity-and-gemini-cli-adapters) |
+| **Codex CLI** | [Native project hooks](#native-codex-lifecycle-hooks), the normalized status helper, or the Status API |
 | **Any CI/CD** | `curl POST /api/event` for one-shot events |
-| **Codex App** | `bridge.js` / `bridge.html` host bridge (host-side emitter required for automatic events) |
+| **Codex App** | [Native hooks](#native-codex-lifecycle-hooks) when available and approved, or the [host bridge](#codex-app-bridge) |
 | **Browser** | `postMessage` or `BroadcastChannel('agent-office')` |
 
 ---

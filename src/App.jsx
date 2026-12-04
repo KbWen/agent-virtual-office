@@ -29,8 +29,9 @@ export default function App() {
         if (e.target.tagName === 'BUTTON' || e.target.tagName === 'SELECT' ||
             e.target.closest?.('button, [role="button"], [role="switch"], a[href], [contenteditable="true"]')) return
         e.preventDefault()
-        useOfficeStore.getState().togglePause()
+        if (!e.repeat) useOfficeStore.getState().togglePause()
       } else if (e.key === 'l' || e.key === 'L') {
+        if (e.repeat) return
         const locales = availableLocales()
         const idx = locales.indexOf(locale())
         setLocale(locales[(idx + 1) % locales.length])

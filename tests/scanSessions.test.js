@@ -28,6 +28,28 @@ function freshSeq(offsetMs = 0) {
   return String(Date.now() + offsetMs)
 }
 
+it('reads native and logical hook roots through a project directory link', () => {
+  const dir = tmpDir()
+  try {
+    const project = path.join(dir, 'project')
+    const alias = path.join(dir, 'alias')
+    fs.mkdirSync(project)
+    fs.symlinkSync(project, alias, process.platform === 'win32' ? 'junction' : 'dir')
+    for (const [name, cwd] of Object.entries({ native: fs.realpathSync.native(project), logical: alias, foreign: dir })) {
+      writeSession(dir, `office-status-${name}.json`, {
+        type: 'office-status', source: 'codex-cli', _cwd: cwd, _seq: freshSeq(),
+        agents: [{ role: 'dev', status: 'working' }],
+      })
+    }
+    const result = scanAndMerge(dir, alias)
+    expect(result.agents.map(agent => agent.role)).toEqual(['logical~dev', 'native~dev'])
+    expect(result.observedActivity.state).toBe('not-idle')
+    expect(getSessionStats(dir, alias).hookSessionCount).toBe(2)
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 // ─── stale / future filtering (M3) ────────────────────────────────────────────
 
 describe('stale / future filtering', () => {
