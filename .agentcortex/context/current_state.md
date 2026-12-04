@@ -12,9 +12,9 @@
   - Task Isolation: `.agentcortex/context/work/<worklog-key>.md`
   - Active Work Log Path: derive <worklog-key> from the raw branch name using filesystem-safe normalization before any gate checks.
   - Workflows & Policies: `.agent/workflows/*.md`, `.agent/rules/*.md`
-- **Last Updated**: 2026-11-22T12:35:51Z
-- **Last Verified**: 2026-11-15
-- **Update Sequence**: 167
+- **Last Updated**: 2026-12-04T01:59:11Z
+- **Last Verified**: 2026-12-04
+- **Update Sequence**: 168
 - **ADR Index**:
   - docs/adr/ADR-001-vnext-self-managed-architecture.md — vNext self-managed AI architecture
   - docs/adr/ADR-002-multi-worktree-session-design.md — multi-worktree session isolation design
@@ -157,6 +157,10 @@
 
 ## Ship History
 
+### Ship-codex-agent-signals-172-2026-12-04
+- v1.7.2 fixes native hook visibility in linked projects, keyboard repeat (AVO-214) and confirmed inspector history (AVO-217).
+- Verification: 3136 tests passed / 3 skipped, package smoke 5/5, production server received Claude, Codex and Gemini events.
+
 ### Ship-chore-release-v1.7.1-2026-11-22
 - Release cut: v1.7.1 packages #274 (every Pixel role walks), #276 (AVO-208/209/210/212/213 settings, storage, list-view and inspector focus fixes) plus housekeeping #271/#272/#275. Three version fields agree; CHANGELOG under-sells (housekeeping separated).
 - Verification: build + bundle budget, pack smoke, vitest and validate before cut; annotated tag + GitHub Release made after the squash merge. No npm publication.
@@ -193,11 +197,6 @@
 ### Ship-main-registry-identity-docs-2026-10-30
 - Corrected documentation and mutable Release/PR text: this project distributes via GitHub; the npm same-name package points to another repository. No application/dependency/version/tag changes.
 - Verification: official registry repository metadata, five-doc assertions, diff/whitespace checks and governance PASS. Final docs PR CI/merge recorded externally.
-
-### Ship-main-signal-lifecycle-v1.6.14-2026-10-30
-- Feature shipped: truthful Claude lifecycle/error/subagent ownership and optional native Codex hooks; source d53fdf27938cd3e8e9f050e64f0b6c2e08ca461b; PR265.
-- Tests:3050PASS/3existing skips, build/budget, pack5/5, actual Claude blocked149s/native Codex SSE, independent review and source-head CI8/8PASS.
-- Release metadata: v1.6.14 GitHub distribution; final-head CI, squash merge, annotated tag and latest GitHub Release are verified externally, not assumed here. No npm publication claim.
 
 ## Spec Index Archive
 
