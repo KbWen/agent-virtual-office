@@ -82,6 +82,11 @@ Rotated 1 additional entry on 2026-11-14 (SSoT Update Sequence 163 -> 164).
 
 Rotated 1 additional entry on 2026-11-15 (SSoT Update Sequence 164 -> 165).
 
+### Ship-main-signal-lifecycle-v1.6.14-2026-10-30
+- Feature shipped: truthful Claude lifecycle/error/subagent ownership and optional native Codex hooks; source d53fdf27938cd3e8e9f050e64f0b6c2e08ca461b; PR265.
+- Tests:3050PASS/3existing skips, build/budget, pack5/5, actual Claude blocked149s/native Codex SSE, independent review and source-head CI8/8PASS.
+- Release metadata: v1.6.14 GitHub distribution; final-head CI, squash merge, annotated tag and latest GitHub Release are verified externally, not assumed here. No npm publication claim.
+
 ### Ship-codex-cozy-scene-interactions-2026-10-24
 - Feature delivered: AVO-206 scene-native gestures and postcard resources; code 5a08b584b0513f6f35351a33653eab469b0d7185.
 - Tests:2972PASS/3existing skips; build535204<=546154;4viewport decoded-image/focus render smoke and panel smoke PASS.

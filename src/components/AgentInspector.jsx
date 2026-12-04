@@ -33,13 +33,10 @@ export default function AgentInspector() {
   const selectedAgent = useOfficeStore((s) => s.selectedAgent)
   const agent = useOfficeStore((s) => s.selectedAgent ? s.agents[s.selectedAgent] : null)
   const ext = useOfficeStore((s) => s.selectedAgent ? s.externalStatus[s.selectedAgent] : null)
-  // Gate the high-churn subscriptions on selectedAgent. activityLog is reassigned on every
-  // behavior/status/event change (many times per minute) and dailyDoneLedger on every
-  // applyExternalStatus call. When no agent is inspected the panel renders null — yet a raw
-  // `s.activityLog` / `s.dailyDoneLedger` subscription still re-rendered it on each mutation
-  // for nothing. Returning a stable `null` while closed makes those mutations Object.is-equal,
-  // so the inspector only re-renders for log/ledger changes while it is actually open.
-  const activityLog = useOfficeStore((s) => s.selectedAgent ? s.activityLog : null)
+  // Gate the high-churn subscriptions on selectedAgent. eventFeed changes only for confirmed
+  // hook/event/inferred entries; dailyDoneLedger changes on external status updates. Stable nulls
+  // while closed keep these mutations from re-rendering an inspector that is not visible.
+  const eventFeed = useOfficeStore((s) => s.selectedAgent ? s.eventFeed : null)
   const dailyDoneLedger = useOfficeStore((s) => s.selectedAgent ? s.dailyDoneLedger : null)
   const mood = useOfficeStore((s) => s.mood)
   const activeWorkflow = useOfficeStore((s) => s.activeWorkflow)
@@ -79,10 +76,10 @@ export default function AgentInspector() {
   // so this must appear before the early-return guard.
   const recentActivities = useMemo(() => {
     if (!selectedAgent) return []
-    return activityLog
+    return eventFeed
       .filter(a => a.agentId === selectedAgent)
       .slice(0, 5)
-  }, [activityLog, selectedAgent])
+  }, [eventFeed, selectedAgent])
 
   const inspectorMeta = useMemo(() => {
     if (!selectedAgent) return { doneToday: 0, mood: 'normal', activeWorkflow: null }

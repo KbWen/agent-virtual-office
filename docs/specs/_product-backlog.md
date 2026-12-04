@@ -2,7 +2,7 @@
 status: living
 title: Agent Virtual Office — Product Backlog
 created: 2026-05-29
-last_updated: 2026-11-22
+last_updated: 2026-12-04
 ---
 
 # Agent Virtual Office — Product Backlog
@@ -40,10 +40,8 @@ last_updated: 2026-11-22
 | AVO-207 | Pixel gait cycles and further reviewed views | product | brand | P3 | docs/specs/avo-207-pixel-walk-cycles.md | feature | In Progress | Increment 1 shipped in PR #273 (2026-11-14): walk-cycle mechanism, derivation recipe (`scripts/pixel_walk_derive.py`, `--review` overlay required) and Res's cycle. Remaining: other roles' cycles after Gemini fix waves 5A/5B pass per-role review (frames must match the master natively; no resizing), then boss/dog/cat. Increment 2 shipped (2026-11-14/15, stacked on PR #273): all eight roles walk (PM/QA/Ops/Designer/Gate from 2x2 walk sheets, uniformly scaled; near/far tone swap), vertical walking reuses the side cycle, halo rule. Remaining: boss/dog/cat; optional sheet-based redo of back/action views. |
 | AVO-124 | Agent appearance customization (sprite cosmetics — hats/accessories/outfits) | product | brand | P3 | — | feature | Pending | AVO-160 for PNG path |
 | AVO-211 | Run a focused Windows CLI smoke job in CI | infra | ci-infra | P3 | — | quick-win | Pending | [CI](../../.github/workflows/ci.yml#L9) currently runs the product jobs on Ubuntu. The [pack smoke spec](npm-pack-install-smoke.md) scoped Windows to local verification. Reuse the existing Windows-aware setup, uninstall, and hook fixtures in a small `windows-latest` job with isolated temporary config directories. |
-| AVO-214 | Prevent held keyboard shortcuts from toggling repeatedly | review-finding | info-density | P3 | — | quick-win | Pending | Source repro: a press and two repeated keydowns invoke [Space pause and L language change](../../src/App.jsx#L21) three times each. Verify held Space and L perform one action while focused controls retain their native keyboard behavior. |
 | AVO-215 | Fit long custom names inside the agent inspector header | review-finding | ui-rendering | P3 | — | quick-win | Pending | Source repro: an 80-character `?agents=` name reaches the [200-unit SVG card](../../src/components/AgentInspector.jsx#L121) and renders as [unbounded header text](../../src/components/AgentInspector.jsx#L157). Check a long Latin and CJK name in full and panel views. Keep the close target clear and the full name available to assistive technology. |
 | AVO-216 | Keep the expanded Activity Feed scrollable in short windows | review-finding | ui-rendering | P3 | — | quick-win | Pending | Source review: the [floating feed](../../src/components/ActivityFeed.jsx#L47) sits below a fixed toggle and header, but its list uses a fixed `max-h-64` rather than the remaining height. Verify a 20-entry feed at 640×360 and 320×300 reaches its last row without covering the bottom controls. |
-| AVO-217 | Keep confirmed agent history visible after ambient activity | review-finding | real-ai-behavior | P3 | — | quick-win | Pending | Source repro: 50 organic updates by another agent evict a confirmed event from the [inspector history](../../src/components/AgentInspector.jsx#L65), while the dedicated event feed retains it. Reuse the real-event buffer for recent status history and verify the existing current-behavior label still works. |
 
 ---
 
@@ -53,6 +51,8 @@ last_updated: 2026-11-22
 
 | # | Feature | Kind | Labels | Priority | Spec File | Tier | Status | Dependencies |
 |---|---------|------|--------|----------|-----------|------|--------|--------------|
+| AVO-214 | Prevent held keyboard shortcuts from toggling repeatedly | review-finding | info-density | P3 | — | quick-win | Shipped | v1.7.2: held Space and L act once per press; focused controls retain native Space behavior. |
+| AVO-217 | Keep confirmed agent history visible after ambient activity | review-finding | real-ai-behavior | P3 | — | quick-win | Shipped | v1.7.2: confirmed inspector history survives 50 ambient entries; current behavior remains visible. |
 | AVO-208 | Make the Settings gear toggle reliably and restore keyboard focus | review-finding | info-density | P2 | — | quick-win | Shipped | Shipped 2026-11-22 (PR #276): the gear counts as inside for click-outside, so its second click closes; open focuses the first menu item; Escape closes and returns focus to the gear and stops there, so an inspector underneath stays open. Verified in headless Chrome. |
 | AVO-209 | Keep Settings visible and clickable in short windows | review-finding | info-density | P2 | — | quick-win | Shipped | Shipped 2026-11-22 (PR #276): inner scroll box bounded to `calc(100dvh - 6.5rem)` so its top (56 px) clears the collapsed Activity Feed toggle (52 px), popover `z-[60]`; at 640x360 and 320x300 every row hit-tests to itself at left/centre/right; menu unchanged at 1280x800. |
 | AVO-210 | Keep the office usable when browser storage is unavailable | review-finding | tech-debt | P2 | — | quick-win | Shipped | Shipped 2026-11-22 (PR #276): `src/utils/safeStorage.js`; the four unguarded sites (i18n language read/write, onboarding read/write) now fall back; every other src/ storage site was already guarded. Verified with a throwing `localStorage` getter in headless Chrome. |

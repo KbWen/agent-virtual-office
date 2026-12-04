@@ -41,6 +41,19 @@ function pathsEqual(a, b) {
   return isWin ? a.toLowerCase() === b.toLowerCase() : a === b
 }
 
+// Producers can stamp either the launch directory or its physical path. Resolve
+// only the configured project, never a path supplied by another session.
+function projectMatcher(projectRoot) {
+  const logical = path.resolve(projectRoot)
+  let physical = logical
+  try { physical = fs.realpathSync.native(logical) } catch { /* Keep literal matching for unavailable roots. */ }
+  return cwd => {
+    if (typeof cwd !== 'string' || !cwd.trim()) return false
+    const candidate = path.resolve(cwd)
+    return pathsEqual(candidate, logical) || pathsEqual(candidate, physical)
+  }
+}
+
 /**
  * The project directory that session files are matched against.
  *
@@ -70,15 +83,14 @@ function hasValidBaseRole(role) {
   return VALID_ROLES.has(base)
 }
 
-function deriveObservedActivity(sessions, resolvedRoot, fromFallback, now) {
+function deriveObservedActivity(sessions, matchesProject, fromFallback, now) {
   if (fromFallback || sessions.length === 0) return null
   let oldestSeq = Infinity
   let sawUnknown = false
   let sawNotIdle = false
 
   for (const { data } of sessions) {
-    if (typeof data._cwd !== 'string' || !data._cwd.trim() ||
-      !pathsEqual(path.resolve(data._cwd), resolvedRoot) ||
+    if (!matchesProject(data._cwd) ||
       typeof data.source !== 'string' || !data.source || data.source === 'file-watcher') return null
 
     // normalizePost keeps its legacy renderer fallback (`idle`) for malformed POST
@@ -181,12 +193,7 @@ export function scanAndMerge(dir, projectRoot) {
   const now = Date.now()
   const sessions = []
   let fromFallback = false
-  // Resolve the project root ONCE — it is invariant across the whole scan. Previously
-  // path.resolve(projectRoot) was recomputed for every status file in both the strict
-  // and fallback passes; with N session files that is 2N redundant path resolutions
-  // per GET/SSE/watcher tick. The per-file _cwd still resolves inside the loop because
-  // it differs per file.
-  const resolvedRoot = path.resolve(projectRoot)
+  const matchesProject = projectMatcher(projectRoot)
 
   function scanDir(strict) {
     if (!fs.existsSync(dir)) return
@@ -201,7 +208,7 @@ export function scanAndMerge(dir, projectRoot) {
         // Skip stale or implausibly far future (e.g. NTP jump)
         if (!seq || now - seq > STALE_MS || seq > now + FUTURE_MS) continue
         if (strict) {
-          if (parsed._cwd && !pathsEqual(path.resolve(parsed._cwd), resolvedRoot)) continue
+          if (parsed._cwd && !matchesProject(parsed._cwd)) continue
           if (!parsed._cwd && file !== 'office-status.json') continue
           // File-watcher fires on every JS edit — exclude from strict to avoid
           // polluting multi-session views. Fallback pass includes it as last resort.
@@ -211,7 +218,7 @@ export function scanAndMerge(dir, projectRoot) {
           // 1. Sessions from a different project (explicit _cwd set but doesn't match)
           // 2. Slugged files with no _cwd that strict mode excluded — they are from old
           //    hook versions or foreign tools and would suppress _hint:'no-hooks'.
-          if (parsed._cwd && !pathsEqual(path.resolve(parsed._cwd), resolvedRoot)) continue
+          if (parsed._cwd && !matchesProject(parsed._cwd)) continue
           if (!parsed._cwd && file !== 'office-status.json' && parsed.source !== 'file-watcher') continue
         }
         const slug = file === 'office-status.json'
@@ -256,7 +263,7 @@ export function scanAndMerge(dir, projectRoot) {
   // Derive trust separately from representative selection: multi-session rendering may
   // intentionally produce no sprites for idle agents, while the source snapshot remains
   // useful evidence when every contributing file is explicitly scoped and fresh.
-  const observedActivity = deriveObservedActivity(sessions, resolvedRoot, fromFallback, now)
+  const observedActivity = deriveObservedActivity(sessions, matchesProject, fromFallback, now)
 
   let merged
   if (sessions.length === 1) {
@@ -398,8 +405,7 @@ export function getSessionStats(dir, projectRoot) {
   let fileWatcherPresent = false
   let files
   try { files = fs.readdirSync(dir) } catch { return { hookSessionCount: 0, fileWatcherPresent: false } }
-  // Resolve the project root once — invariant across the scan (see scanAndMerge).
-  const resolvedRoot = path.resolve(projectRoot)
+  const matchesProject = projectMatcher(projectRoot)
   for (const file of files) {
     if (!STATUS_FILE_RE.test(file)) continue
     try {
@@ -410,7 +416,7 @@ export function getSessionStats(dir, projectRoot) {
       if (parsed.source === 'file-watcher') {
         fileWatcherPresent = true
       } else if (
-        (parsed._cwd && pathsEqual(path.resolve(parsed._cwd), resolvedRoot)) ||
+        matchesProject(parsed._cwd) ||
         (!parsed._cwd && file === 'office-status.json' && parsed.source !== 'file-watcher')
       ) {
         hookSessionCount++

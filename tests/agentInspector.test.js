@@ -58,6 +58,7 @@ async function renderInspectorWithMocks(overrides = {}) {
       statusSource: 'organic',
       integrationSource: null,
       activityLog: [],
+      eventFeed: [],
       dailyDoneLedger: {
         dayKey: '2026-04-08',
         counts: {},
@@ -349,6 +350,34 @@ describe('AgentInspector', () => {
     expect(markup).toContain('Review')
   })
 
+  it('keeps confirmed history visible after ambient activity while retaining current behavior', async () => {
+    const ambient = Array.from({ length: 50 }, (_, i) => ({
+      id: `ambient-${i}`,
+      agentId: 'dev',
+      type: 'behavior',
+      message: `Ambient update ${i}`,
+      timestamp: Date.now() - i,
+      origin: 'organic',
+    }))
+    const confirmed = {
+      id: 'confirmed-dev',
+      agentId: 'dev',
+      type: 'status',
+      status: 'done',
+      message: 'Confirmed done',
+      timestamp: Date.now() - 1000,
+      origin: 'hook',
+    }
+    const markup = await renderInspectorWithMocks({
+      activityLog: ambient,
+      eventFeed: [confirmed],
+    })
+
+    expect(markup).toContain('Confirmed done')
+    expect(markup).toContain('Typing')
+    expect(markup).not.toContain('Ambient update')
+  })
+
   it('hides the workflow row when no active workflow is set', async () => {
     const markup = await renderInspectorWithMocks({ activeWorkflow: null })
 
@@ -557,6 +586,7 @@ describe('AgentInspector — planning status', () => {
         },
         externalStatus: {},
         activityLog: [],
+        eventFeed: [],
         dailyDoneLedger: { dayKey: '2026-04-08', counts: {}, seenEventKeys: [] },
         mood: 'normal',
         activeWorkflow: null,
