@@ -1181,3 +1181,10 @@ Rotated 1 additional entry on 2026-12-16 (SSoT Update Sequence 168 -> 169).
 ### Ship-main-registry-identity-docs-2026-10-30
 - Corrected documentation and mutable Release/PR text: this project distributes via GitHub; the npm same-name package points to another repository. No application/dependency/version/tag changes.
 - Verification: official registry repository metadata, five-doc assertions, diff/whitespace checks and governance PASS. Final docs PR CI/merge recorded externally.
+
+Rotated 1 additional entry on 2026-12-16 (SSoT Update Sequence 169 -> 170).
+
+### Ship-claude-pixel-character-refresh-2026-11-09
+- Feature shipped: AVO-160 optional Classic/Pixel character appearance over unchanged world geometry (atomic 24-file pack, seated back view while working, honesty-gated signature poses, transparent-edge recipe) plus boss/dog routes on the shared navigation model; source 103c1c3.
+- Tests: clean-tree 3093 PASS / 2 failures reproduced on origin/main (Windows tar, watcher timing flake); build PASS; budget re-based (+11.7 KB over main); live checks 20/20; visitors 0 violations; 3 independent reviews PASS.
+- Not shipped: walk/gait frames (AVO-207 art batches). PR CI, merge and any release are recorded externally, not assumed here.
