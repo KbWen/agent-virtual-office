@@ -1,5 +1,5 @@
 ---
-status: frozen
+status: shipped
 title: Desktop worktree sessions get their own status file (launch identity)
 source: internal
 created: 2026-12-16
