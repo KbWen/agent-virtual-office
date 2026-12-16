@@ -1111,7 +1111,6 @@ function processEvent(event) {
     return { ...(t ? { tokens: t } : {}), ...(e ? { effort: e } : {}) }
   }
 
-
   let role, task, status, label, hint = null
   let reasonCode = null  // AVO-110: language-neutral blocked-reason; stamped only on a trusted error
   let activeFile = null  // AVO-106: full path of the file this agent is co-EDITING (Edit/Write only); null otherwise
