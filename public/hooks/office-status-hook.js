@@ -160,14 +160,14 @@ function getSessionSlug(dir = sessionDir()) {
 // session itself works in a linked worktree; the payload's `cwd` names that worktree.
 // Naming the status file from process.cwd() alone made every worktree session of a
 // project share one file (only the latest prompter visible, labelled with main's branch).
-// The session checkout is the git root above the payload cwd, used ONLY when (a) it is the
-// directory the session was LAUNCHED in — Claude Code names the transcript's project folder
-// after that directory, so the identity stays fixed when the session later `cd`s or enters
-// another worktree (it never moves onto, or takes over, another session's file); (b) it is
-// a different checkout (by real path) of the SAME repository as process.cwd() (equal git
-// common dir); and (c) process.cwd() is itself a checkout root. Anything else — missing/
-// relative cwd or transcript path, no repo, a submodule, an unrelated repo such as a
-// git-tracked home folder, or a subdirectory launch — keeps the process.cwd() identity.
+// The session checkout is the git root above the directory the session was LAUNCHED in:
+// the first `cwd` recorded in its transcript (the payload cwd only until the transcript has
+// one). Later `cd`s or EnterWorktree never move the identity, so one session stays on one
+// file and never moves onto, takes over, or deletes another session's file. It is used ONLY
+// when it is a different checkout (by real path) of the SAME repository as process.cwd()
+// (equal git common dir) and process.cwd() is itself a checkout root. Anything else — no
+// usable cwd, no repo, a submodule, an unrelated repo such as a git-tracked home folder, or
+// a subdirectory launch — keeps the process.cwd() identity exactly as before.
 // null = "the process.cwd() checkout", read at call time (unchanged pre-fix semantics).
 let _sessionDir = null
 function sessionDir() { return _sessionDir || process.cwd() }
@@ -212,8 +212,25 @@ function gitCommonDir(dir) {
   } catch { return null }
 }
 
-// Claude Code's transcript project-folder name for a launch directory.
-function projectFolderName(dir) { return path.resolve(dir).replace(/[^a-zA-Z0-9]/g, '-') }
+// The session's launch directory: the first absolute `cwd` in the transcript head. null when
+// the transcript is missing, unreadable or has none yet (the first event of a new session).
+function readLaunchCwd(transcriptPath, headBytes = 65536) {
+  if (typeof transcriptPath !== 'string' || !transcriptPath || !path.isAbsolute(transcriptPath)) return null
+  try {
+    const fd = fs.openSync(transcriptPath, 'r')
+    let buf
+    try {
+      buf = Buffer.alloc(Math.min(headBytes, fs.fstatSync(fd).size))
+      fs.readSync(fd, buf, 0, buf.length, 0)
+    } finally { fs.closeSync(fd) }
+    for (const line of buf.toString('utf-8').split('\n')) {
+      if (!line.includes('"cwd"')) continue
+      let o; try { o = JSON.parse(line) } catch { continue }
+      if (o && typeof o.cwd === 'string' && o.cwd && !o.cwd.includes('\0') && path.isAbsolute(o.cwd)) return o.cwd
+    }
+  } catch {}
+  return null
+}
 
 function _realOrResolved(p) {
   try { return fs.realpathSync.native(p) } catch { return path.resolve(p) }
@@ -221,13 +238,13 @@ function _realOrResolved(p) {
 
 function resolveSessionDir(eventCwd, transcriptPath, procCwd = process.cwd()) {
   try {
-    if (typeof eventCwd !== 'string' || !eventCwd || eventCwd.includes('\0') || !path.isAbsolute(eventCwd)) return procCwd
-    if (typeof transcriptPath !== 'string' || !transcriptPath || !path.isAbsolute(transcriptPath)) return procCwd
-    const root = findGitRoot(eventCwd)
+    let launch = readLaunchCwd(transcriptPath)
+    if (!launch) {
+      if (typeof eventCwd !== 'string' || !eventCwd || eventCwd.includes('\0') || !path.isAbsolute(eventCwd)) return procCwd
+      launch = eventCwd
+    }
+    const root = findGitRoot(launch)
     if (!root || _samePath(root, procCwd) || _samePath(_realOrResolved(root), _realOrResolved(procCwd))) return procCwd
-    // (a) launch-directory anchor: compared case-insensitively (Windows drive/dir casing).
-    const launchFolder = path.basename(path.dirname(transcriptPath))
-    if (projectFolderName(root).toLowerCase() !== launchFolder.toLowerCase()) return procCwd
     const procRoot = findGitRoot(procCwd)
     if (!procRoot || !_samePath(procRoot, procCwd)) return procCwd
     const a = gitCommonDir(root)
@@ -1071,12 +1088,18 @@ function readLatestTokenUsage(transcriptPath, tailBytes) {
           buf = Buffer.concat([more, buf])
           covered = start
         }
+        // Scan backwards: the latest usage line is usually within the last few lines, so
+        // most reads parse very little. Model falls back to the nearest earlier usage line.
         let usage = null, model = null
-        for (const line of buf.toString('utf-8').split('\n')) {
-          if (!line.trim()) continue
+        const lines = buf.toString('utf-8').split('\n')
+        for (let k = lines.length - 1; k >= 0; k--) {
+          const line = lines[k]
+          if (!line.includes('"usage"')) continue
           let o; try { o = JSON.parse(line) } catch { continue }
           const m = o && o.message
-          if (m && m.usage && typeof m.usage === 'object') { usage = m.usage; model = m.model || model }
+          if (!(m && m.usage && typeof m.usage === 'object')) continue
+          if (!usage) usage = m.usage
+          if (m.model) { model = m.model; break }
         }
         if (usage) {
           const ctx = (usage.input_tokens || 0) + (usage.cache_creation_input_tokens || 0) + (usage.cache_read_input_tokens || 0)
@@ -1983,7 +2006,7 @@ if (typeof module !== 'undefined') {
     // office-status-codex.js. Behavior unchanged — this is a test-visibility-only export.
     getSessionSlug,
     // Worktree identity + token continuity (2026-12-16): exported for unit testing.
-    resolveSessionDir, findGitRoot, gitCommonDir, projectFolderName, statusFileFor, removeOwnProcessCwdAlias,
+    resolveSessionDir, findGitRoot, gitCommonDir, readLaunchCwd, statusFileFor, removeOwnProcessCwdAlias,
     carriedTokens, sameSessionOwner, TOKEN_TAIL_WINDOWS,
     _setSessionDirForTest: (dir) => { _sessionDir = dir || null },
   }

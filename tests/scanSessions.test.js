@@ -115,7 +115,9 @@ describe('linked worktrees of the project repository', () => {
       const orig = fs[name]
       return vi.spyOn(fs, name).mockImplementation((p0, ...rest) => { seen.push(String(p0)); return orig.call(fs, p0, ...rest) })
     }
-    const spies = [wrap('statSync'), wrap('readFileSync'), wrap('existsSync'), wrap('realpathSync')]
+    const origNative = fs.realpathSync.native
+    const nativeSpy = vi.spyOn(fs.realpathSync, 'native').mockImplementation((p0, ...rest) => { seen.push(String(p0)); return origNative.call(fs.realpathSync, p0, ...rest) })
+    const spies = [wrap('statSync'), wrap('readFileSync'), wrap('existsSync'), nativeSpy]
     try {
       scanAndMerge(dir, p.main)
     } finally { for (const s of spies) s.mockRestore() }

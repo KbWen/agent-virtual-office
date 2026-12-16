@@ -17,7 +17,7 @@ import { createRequire } from 'node:module'
 const require = createRequire(import.meta.url)
 const hook = require('../public/hooks/office-status-hook.js')
 const {
-  resolveSessionDir, findGitRoot, gitCommonDir, projectFolderName, getSessionSlug, statusFileFor,
+  resolveSessionDir, findGitRoot, gitCommonDir, readLaunchCwd, getSessionSlug, statusFileFor,
   removeOwnProcessCwdAlias, readLatestTokenUsage, carriedTokens, sameSessionOwner,
   processEvent, _setSessionDirForTest,
 } = hook
@@ -29,6 +29,15 @@ function mkRepo(root, branch = 'main') {
   fs.mkdirSync(path.join(root, '.git'), { recursive: true })
   fs.writeFileSync(path.join(root, '.git', 'HEAD'), `ref: refs/heads/${branch}\n`)
   return root
+}
+// A transcript as Claude Code writes it for a session LAUNCHED in `launchDir`: entries carry `cwd`.
+function mkTranscript(base, launchDir) {
+  const p = path.join(base, 'projects', crypto.createHash('md5').update(launchDir).digest('hex'), 's.jsonl')
+  if (!fs.existsSync(p)) {
+    fs.mkdirSync(path.dirname(p), { recursive: true })
+    fs.writeFileSync(p, [JSON.stringify({ type: 'summary' }), JSON.stringify({ type: 'user', cwd: launchDir })].join('\n') + '\n')
+  }
+  return p
 }
 function mkWorktree(main, wtPath, name, branch) {
   const admin = path.join(main, '.git', 'worktrees', name)
@@ -47,8 +56,7 @@ afterEach(() => {
 })
 
 describe('resolveSessionDir — AC-1', () => {
-  // Transcript path Claude Code would use for a session LAUNCHED in `launchDir`.
-  const tp = (launchDir) => path.join(tmp, 'projects', projectFolderName(launchDir), 's.jsonl')
+  const tp = (launchDir) => mkTranscript(tmp, launchDir)
   const rs = (cwd, launchDir, procCwd) => resolveSessionDir(cwd, tp(launchDir), procCwd)
 
   it('uses the linked worktree a session was launched in while process.cwd() is the main checkout', () => {
@@ -59,13 +67,36 @@ describe('resolveSessionDir — AC-1', () => {
     expect(rs(path.join(wt, 'src', 'deep'), wt, main)).toBe(wt)
   })
 
-  it('keeps the launch identity when a session later moves into another checkout (cd / EnterWorktree)', () => {
+  it('keeps the launch identity whatever checkout the session later moves into (cd / EnterWorktree)', () => {
     const main = mkRepo(path.join(tmp, 'main'))
     const a = mkWorktree(main, path.join(tmp, 'wa'), 'wa', 'a')
     const b = mkWorktree(main, path.join(tmp, 'wb'), 'wb', 'b')
-    expect(rs(a, main, main)).toBe(main)  // main session entered worktree a
-    expect(rs(b, a, main)).toBe(main)     // session launched in a, now in b: not b
+    expect(rs(a, main, main)).toBe(main)  // launched in main, now in worktree a
+    expect(rs(b, a, main)).toBe(a)        // launched in a, now in sibling b
+    expect(rs(main, a, main)).toBe(a)     // launched in a, now in main
+    expect(rs(path.join(main), a, main)).toBe(a)
     expect(rs(a, a, main)).toBe(a)
+  })
+
+  it('distinguishes worktrees whose names differ only by punctuation or case', () => {
+    const main = mkRepo(path.join(tmp, 'main'))
+    const u = mkWorktree(main, path.join(tmp, 'wt_y'), 'wt_y', 'u')
+    const d = mkWorktree(main, path.join(tmp, 'wt-y'), 'wt-y', 'd')
+    expect(rs(d, u, main)).toBe(u)
+    expect(rs(u, d, main)).toBe(d)
+  })
+
+  it('reads the launch cwd from the transcript head and falls back to the payload cwd only without one', () => {
+    const main = mkRepo(path.join(tmp, 'main'))
+    const wt = mkWorktree(main, path.join(tmp, 'wt'), 'wt', 'x')
+    expect(readLaunchCwd(tp(wt))).toBe(wt)
+    expect(readLaunchCwd(path.join(tmp, 'missing.jsonl'))).toBeNull()
+    expect(readLaunchCwd('relative.jsonl')).toBeNull()
+    const noCwd = path.join(tmp, 'nocwd.jsonl')
+    fs.writeFileSync(noCwd, JSON.stringify({ type: 'summary' }) + '\n')
+    expect(readLaunchCwd(noCwd)).toBeNull()
+    expect(resolveSessionDir(wt, noCwd, main)).toBe(wt)
+    expect(resolveSessionDir(wt, undefined, main)).toBe(wt)
   })
 
   it('also maps a sibling worktree when process.cwd() is itself a worktree of the same repo', () => {
@@ -119,10 +150,7 @@ describe('resolveSessionDir — AC-1', () => {
     fs.mkdirSync(sub)
     expect(rs(wt, wt, sub)).toBe(sub)
     for (const bad of [undefined, null, '', 42, 'relative/path', `${wt}\0x`, path.join(tmp, 'nope')]) {
-      expect(rs(bad, wt, main)).toBe(main)
-    }
-    for (const badTp of [undefined, null, '', 'relative/s.jsonl']) {
-      expect(resolveSessionDir(wt, badTp, main)).toBe(main)
+      expect(resolveSessionDir(bad, undefined, main)).toBe(main)
     }
   })
 
@@ -269,7 +297,7 @@ describe('token/effort carry-forward — AC-5', () => {
 
 describe('processEvent end to end — worktree identity (AC-1/AC-2, review finding 1)', () => {
   let priorEnv, originalCwd, home, main, wt
-  const tp = (launchDir) => path.join(home, 'projects', projectFolderName(launchDir), 's.jsonl')
+  const tp = (launchDir) => mkTranscript(home, launchDir)
   const ev = (name, sessionId, cwd, launchDir) => ({
     hook_event_name: name, session_id: sessionId, cwd, transcript_path: tp(launchDir),
     tool_name: 'Bash', tool_input: { command: 'ls' },
@@ -321,6 +349,18 @@ describe('processEvent end to end — worktree identity (AC-1/AC-2, review findi
     expect(read(main)._sessionOwnerHash).toBe(sha('M'))
     expect(read(wt)._sessionOwnerHash).toBe(sha('W'))
     expect(read(main)._cwd).toBe(main)
+  })
+
+  it('a worktree session that moves into main neither takes over nor deletes main’s file', () => {
+    processEvent(ev('UserPromptSubmit', 'M', main, main))
+    processEvent(ev('PreToolUse', 'M', main, main))
+    processEvent(ev('UserPromptSubmit', 'W', wt, wt))
+    processEvent(ev('PreToolUse', 'W', wt, wt))
+    processEvent(ev('PreToolUse', 'W', main, wt))         // W cd's into main
+    processEvent(ev('UserPromptSubmit', 'W', main, wt))
+    processEvent(ev('PreToolUse', 'W', wt, wt))           // and back
+    expect(read(main)._sessionOwnerHash).toBe(sha('M'))
+    expect(read(wt)._sessionOwnerHash).toBe(sha('W'))
   })
 
   it('StopFailure drops a meter inherited from a file it cannot prove is this session’s', () => {
