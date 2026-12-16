@@ -116,14 +116,16 @@ process.stdin.on('end', () => {
 
 // Derive a session slug from the current git branch (or CWD basename as fallback).
 // Each worktree writes to its own file so sessions don't overwrite each other.
-function getSessionSlug() {
+// `dir` is the session's checkout (see sessionDir); with no argument it is process.cwd(),
+// read at call time (the Codex hook's slug parity relies on this zero-arg form).
+function getSessionSlug(dir = process.cwd()) {
   // Short hash of CWD for project disambiguation (two repos on the same branch name
   // would otherwise write to the same file and overwrite each other).
-  const cwdHash = require('crypto').createHash('md5').update(process.cwd()).digest('hex').slice(0, 4)
+  const cwdHash = require('crypto').createHash('md5').update(dir).digest('hex').slice(0, 4)
   try {
     // Read .git/HEAD directly — avoids spawning a git process on every hook invocation
     // (git rev-parse adds ~10-30ms latency per Claude Code tool call).
-    const gitEntry = path.join(process.cwd(), '.git')
+    const gitEntry = path.join(dir, '.git')
     let headContent = null
     if (fs.existsSync(gitEntry)) {
       const stat = fs.statSync(gitEntry)
@@ -146,7 +148,7 @@ function getSessionSlug() {
       }
     }
   } catch {}
-  const cwdSlug = (path.basename(process.cwd())
+  const cwdSlug = (path.basename(dir)
     .replace(/[^a-zA-Z0-9]/g, '-')
     .replace(/-+/g, '-')
     .slice(0, 28)
@@ -154,13 +156,223 @@ function getSessionSlug() {
   return `${cwdSlug}-${cwdHash}`
 }
 
-const SESSION_SLUG = getSessionSlug()
-const _STATUS_FILE_DEFAULT = path.join(os.homedir(), '.claude', `office-status-${SESSION_SLUG}.json`)
-// AVO-148 review fix: STATUS_FILE is now a lazy function so tests can set OFFICE_STATUS_FILE env
-// var after module load and have it take effect per-call (production behavior is byte-identical
-// when the env var is absent — returns the same session-slug path as before).
+// ─── Session checkout: launch identity (ADR-002 amendment 2026-12-16 (2)) ───────
+// The Claude desktop app runs global hooks with process.cwd() = the project's MAIN checkout
+// while the session works in a linked worktree (the payload `cwd`). Naming the status file
+// from process.cwd() made every desktop worktree session of a project share one file.
+// Identity is decided ONCE per session: the first event that carries a session_id and an
+// absolute payload cwd writes a launch record keyed by the session owner hash, and every later
+// event reads it back. A mid-session `cd`/EnterWorktree therefore never moves the session onto
+// another checkout's file. Transcripts are never read for identity (lossy folder names, long
+// heads, forked history: spec docs/specs/desktop-worktree-launch-identity.md).
+// null = "the process.cwd() checkout" (the pre-change identity). processEvent sets it per event.
+let _sessionDir = null
+function sessionDir() { return _sessionDir || process.cwd() }
+
+function _samePath(a, b) {
+  const ra = path.resolve(a), rb = path.resolve(b)
+  return process.platform === 'win32' ? ra.toLowerCase() === rb.toLowerCase() : ra === rb
+}
+
+// UNC (`\\server\share`), device (`\\?\`, `\\.\`) and `//host` paths are never inspected: a
+// filesystem probe there can block on the network or hand credentials to a remote host.
+function _isRemoteOrDevicePath(p) { return /^[\\/]{2}/.test(p) }
+
+// Nearest directory at or above `start` that contains a `.git` entry, or null.
+function findGitRoot(start) {
+  let dir = path.resolve(start)
+  for (let i = 0; i < 64; i++) {
+    if (fs.existsSync(path.join(dir, '.git'))) return dir
+    const parent = path.dirname(dir)
+    if (parent === dir) return null
+    dir = parent
+  }
+  return null
+}
+
+// The repository's shared git directory for checkout root `dir`: `<main>/.git` for the main
+// checkout and for every linked worktree (via `commondir`). A submodule resolves to its own
+// `.git/modules/<name>` directory, so it never matches its superproject. null on any error.
+function gitCommonDir(dir) {
+  try {
+    const dotGit = path.join(dir, '.git')
+    const st = fs.statSync(dotGit)
+    let common
+    if (st.isDirectory()) {
+      common = dotGit
+    } else if (st.isFile()) {
+      const m = fs.readFileSync(dotGit, 'utf-8').trim().match(/^gitdir:\s*(.+)$/)
+      if (!m) return null
+      const gitDir = path.resolve(dir, m[1].trim())
+      common = gitDir
+      try { common = path.resolve(gitDir, fs.readFileSync(path.join(gitDir, 'commondir'), 'utf-8').trim()) } catch {}
+    } else {
+      return null
+    }
+    try { return fs.realpathSync.native(common) } catch { return path.resolve(common) }
+  } catch { return null }
+}
+
+function _validLaunchDir(d) {
+  return typeof d === 'string' && d.length > 0 && d.length <= 4096 && !d.includes('\0') && path.isAbsolute(d)
+    && !_isRemoteOrDevicePath(d)
+}
+
+// The checkout a session launched in, from its FIRST event's payload cwd. Returns null when the
+// payload cwd is unusable (missing, relative, NUL) or the hook itself runs from a remote/device
+// path: the caller then records nothing. Otherwise the git root above it when that root is a
+// different checkout of the SAME repository as procCwd and procCwd is itself a checkout root;
+// procCwd in every other case (no repository, another repository, a submodule, a remote payload
+// path, a subdirectory launch) — the pre-change identity.
+function resolveLaunchDir(eventCwd, procCwd = process.cwd()) {
+  if (typeof eventCwd !== 'string' || !eventCwd || eventCwd.includes('\0') || !path.isAbsolute(eventCwd)) return null
+  if (!_validLaunchDir(procCwd)) return null
+  try {
+    if (_isRemoteOrDevicePath(eventCwd)) return procCwd
+    const root = findGitRoot(eventCwd)
+    if (!root || _samePath(root, procCwd)) return procCwd
+    const procRoot = findGitRoot(procCwd)
+    if (!procRoot || !_samePath(procRoot, procCwd)) return procCwd
+    const a = gitCommonDir(root)
+    const b = a && gitCommonDir(procRoot)
+    return a && b && _samePath(a, b) ? root : procCwd
+  } catch { return procCwd }
+}
+
+// Records live next to the status files: ~/.claude, or beside OFFICE_STATUS_FILE when set.
+function launchRecordDir() {
+  const base = process.env.OFFICE_STATUS_FILE
+    ? path.dirname(process.env.OFFICE_STATUS_FILE)
+    : path.join(os.homedir(), '.claude')
+  return path.join(base, 'office-session-launch')
+}
+const LAUNCH_RECORD_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000  // unread this long → pruned
+const LAUNCH_RECORD_TOUCH_MS = 24 * 60 * 60 * 1000         // a read refreshes mtime at most daily
+const LAUNCH_RECORD_NAME = /^[0-9a-f]{64}\.json$/
+const LAUNCH_RECORD_TMP_NAME = /^[0-9a-f]{64}\.json\.[0-9]+\.[0-9a-f]+\.tmp$/
+
+// { state: 'missing' } | { state: 'invalid' } | { state: 'ok', dir, mtimeMs }
+// 'invalid' covers both a read error other than ENOENT (EBUSY/EPERM from an indexer or AV scan
+// on Windows) and content that is empty or not a v1 record.
+function readLaunchRecord(file) {
+  let raw, st
+  try {
+    st = fs.statSync(file)
+    raw = fs.readFileSync(file, 'utf-8')
+  } catch (e) {
+    // ENOTDIR (POSIX: a regular file sits where the record dir should be) means no record either.
+    return { state: e && (e.code === 'ENOENT' || e.code === 'ENOTDIR') ? 'missing' : 'invalid' }
+  }
+  try {
+    const rec = JSON.parse(raw)
+    if (rec && rec.v === 1 && _validLaunchDir(rec.dir)) return { state: 'ok', dir: rec.dir, mtimeMs: st.mtimeMs }
+  } catch {}
+  return { state: 'invalid' }
+}
+
+// Create-once: write a complete temp file, then hard-link it into place. link() fails with
+// EEXIST when a record already exists, so two racing first events yield exactly one record.
+// Where hard links are unsupported, an exclusive create ('wx') of the final name is used.
+// Returns true only when THIS call created the record.
+function createLaunchRecord(file, dir) {
+  const json = JSON.stringify({ v: 1, dir })
+  let created = false
+  const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(tmp, json, { flag: 'wx' })
+    try {
+      fs.linkSync(tmp, file)
+      created = true
+    } catch (e) {
+      if (!e || e.code !== 'EEXIST') {
+        try { fs.writeFileSync(file, json, { flag: 'wx' }); created = true } catch {}
+      }
+    }
+  } catch {
+    // Unwritable record dir → no record; the caller falls back to process.cwd() for this event.
+  } finally {
+    try { fs.unlinkSync(tmp) } catch {}
+  }
+  return created
+}
+
+// Remove records (and crash-orphaned temp files) untouched for LAUNCH_RECORD_MAX_AGE_MS. Only
+// names this hook creates are considered; anything else in the directory is left alone.
+function pruneLaunchRecords(recordDir = launchRecordDir(), now = Date.now()) {
+  try {
+    for (const f of fs.readdirSync(recordDir)) {
+      if (!LAUNCH_RECORD_NAME.test(f) && !LAUNCH_RECORD_TMP_NAME.test(f)) continue
+      const full = path.join(recordDir, f)
+      try {
+        const st = fs.lstatSync(full)
+        if (st.isFile() && now - st.mtimeMs > LAUNCH_RECORD_MAX_AGE_MS) fs.unlinkSync(full)
+      } catch {}
+    }
+  } catch {}
+}
+
+// A record that is present but not (yet) readable is re-read a few times: a transient sharing
+// violation, or the empty instant of the 'wx' fallback, settles within milliseconds.
+const LAUNCH_RECORD_READ_RETRIES = 3
+function readLaunchRecordSettled(file) {
+  let rec = readLaunchRecord(file)
+  for (let i = 0; i < LAUNCH_RECORD_READ_RETRIES && rec.state === 'invalid'; i++) {
+    _syncSleep(25)
+    rec = readLaunchRecord(file)
+  }
+  return rec
+}
+
+// The recorded checkout of this session, creating the record on its first event.
+//   { dir }            — the recorded checkout
+//   { dir: null }      — no record can exist (no session id, unusable payload cwd, or an
+//                        unwritable record dir while the session's checkout IS process.cwd()):
+//                        use process.cwd(), the pre-change identity
+//   { skip: true }     — a record exists but cannot be read: write NOTHING for this event. Falling
+//                        back to process.cwd() here would move a pinned session onto the main
+//                        checkout's file for one event and could take that file over.
+function sessionLaunchDir(sessionOwnerHash, eventCwd) {
+  if (typeof sessionOwnerHash !== 'string' || !/^[a-f0-9]{64}$/.test(sessionOwnerHash)) return { dir: null }
+  const file = path.join(launchRecordDir(), `${sessionOwnerHash}.json`)
+  let rec = readLaunchRecordSettled(file)
+  if (rec.state === 'missing') {
+    const dir = resolveLaunchDir(eventCwd)
+    if (!dir) return { dir: null }
+    if (createLaunchRecord(file, dir)) {
+      pruneLaunchRecords(path.dirname(file))
+      return { dir }
+    }
+    rec = readLaunchRecordSettled(file)  // another first event of this session won the race
+    // The record dir is not writable. A session whose checkout is process.cwd() keeps the
+    // pre-change identity; one resolved to another checkout writes nothing rather than land on
+    // the main checkout's file for this event and switch away from it once a record exists.
+    if (rec.state === 'missing') return _samePath(dir, process.cwd()) ? { dir: null } : { skip: true }
+  }
+  if (rec.state !== 'ok') return { skip: true }
+  if (Date.now() - rec.mtimeMs > LAUNCH_RECORD_TOUCH_MS) {
+    try { const t = new Date(); fs.utimesSync(file, t, t) } catch {}
+  }
+  return { dir: rec.dir }
+}
+
+// Status file per (home, checkout), computed once per process: a hook process handles one
+// event, so the branch read from HEAD stays fixed for that event (as the load-time constant did).
+const _statusFileByKey = new Map()
+function statusFileFor(dir) {
+  const home = os.homedir()
+  const key = `${home}\0${dir}`
+  let f = _statusFileByKey.get(key)
+  if (!f) {
+    f = path.join(home, '.claude', `office-status-${getSessionSlug(dir)}.json`)
+    _statusFileByKey.set(key, f)
+  }
+  return f
+}
+// AVO-148 review fix: STATUS_FILE is a lazy function so tests can set OFFICE_STATUS_FILE env
+// var after module load and have it take effect per-call.
 // All read/write call sites use STATUS_FILE as a value; they now call getStatusFile() instead.
-function getStatusFile() { return process.env.OFFICE_STATUS_FILE || _STATUS_FILE_DEFAULT }
+function getStatusFile() { return process.env.OFFICE_STATUS_FILE || statusFileFor(sessionDir()) }
 
 // ─── Branch-hop ghost cleanup (owner bug 2026-06-11) ──────────────────────────
 // The session slug embeds the git BRANCH, so switching branches mid-session moves the
@@ -173,7 +385,7 @@ function getStatusFile() { return process.env.OFFICE_STATUS_FILE || _STATUS_FILE
 // the same git HEAD per event — so a SLUGGED sibling claiming OUR cwd can only be this
 // checkout's own pre-switch alias. Delete it at the source.
 // Cheap prefilter: the filename's trailing 4-hex cwd-hash must match ours (readdir only);
-// PROOF before unlink: parse the candidate and require _cwd === process.cwd() exactly,
+// PROOF before unlink: parse the candidate and require _cwd === the session checkout exactly,
 // so a 4-hex hash collision with another repo can never delete a foreign live session.
 // The bare office-status.json is NEVER touched (server/POST writes it; scanner has its
 // own bare-file dedup). Fully try/catch'd — cleanup failure never affects processing.
@@ -185,7 +397,7 @@ function cleanupGhostAliases() {
     if (!m) return  // env-overridden / unexpected filename shape → skip the sweep
     const suffix = `-${m[1]}.json`
     const dir = path.dirname(own)
-    const cwd = process.cwd()
+    const cwd = sessionDir()
     for (const f of fs.readdirSync(dir)) {
       if (f === ownName || f === 'office-status.json') continue
       if (!f.startsWith('office-status-') || !f.endsWith(suffix)) continue
@@ -1091,6 +1303,11 @@ function processEvent(event) {
       && (typeof event.tool_name !== 'string' || !event.tool_name.trim())) return
   if (hookEvent === 'Notification' && (typeof event.tool_name !== 'string' || !event.tool_name.trim())) return
 
+  // Which checkout this session works in (launch identity), decided before any status-file path
+  // is derived: the recorded first-event checkout, else process.cwd() as before.
+  const launch = sessionLaunchDir(sessionOwnerHash, event.cwd)
+  _sessionDir = launch.dir && !_samePath(launch.dir, process.cwd()) ? launch.dir : null
+  if (launch.skip) return
   // Sweep our own pre-branch-switch alias files first, so the very first event after
   // a `git checkout` removes the ghost before the scanner's next poll can merge it.
   cleanupGhostAliases()
@@ -1366,7 +1583,7 @@ function processEvent(event) {
           sfData || {},
           {
             _seq: nextSeq(),
-            _cwd: process.cwd(),
+            _cwd: sessionDir(),
             type: 'office-status',
             agents: updatedAgents,
             activeCount: updatedAgents.filter(a => a.status === 'working' || a.status === 'blocked').length,
@@ -1412,7 +1629,7 @@ function processEvent(event) {
           }))
         const output = Object.assign({}, data, {
           _seq: nextSeq(),
-          _cwd: process.cwd(),
+          _cwd: sessionDir(),
           type: 'office-status',
           agents,
           activeCount: 0,
@@ -1471,7 +1688,7 @@ function processEvent(event) {
             _seq: nextSeq(),
             _stopped: true,
             _stoppedAt: Date.now(),
-            _cwd: process.cwd(),
+            _cwd: sessionDir(),
             type: 'office-status',
             agents: doneAgents,
             activeCount,
@@ -1512,7 +1729,7 @@ function processEvent(event) {
             activeCount: 0,
             workflow: null,
             source: 'claude-cli',
-            _cwd: process.cwd(),
+            _cwd: sessionDir(),
             _seq: nextSeq(),
             _stopped: true,
             _stoppedAt: Date.now(),
@@ -1757,7 +1974,7 @@ function processEvent(event) {
   const outEffort = effort || (carryMeter ? existingEffort : null)
   const output = {
     _seq: nextSeq(),
-    _cwd: process.cwd(),
+    _cwd: sessionDir(),
     type: 'office-status',
     agents: newAgents,
     activeCount,
@@ -1878,5 +2095,8 @@ if (typeof module !== 'undefined') {
     getSessionSlug,
     // Token-meter continuity (2026-12-16): exported for unit testing.
     carriedTokens, sameSessionOwner, TOKEN_TAIL_WINDOWS,
+    // Launch identity (2026-12-16, ADR-002 amendment 2): exported for unit testing.
+    resolveLaunchDir, sessionLaunchDir, launchRecordDir, readLaunchRecord, createLaunchRecord,
+    pruneLaunchRecords, getStatusFile, LAUNCH_RECORD_MAX_AGE_MS,
   }
 }

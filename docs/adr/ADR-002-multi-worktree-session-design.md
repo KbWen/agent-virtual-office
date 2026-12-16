@@ -110,3 +110,35 @@ persisted once per session.
 
 **Alternative rejected:** stamping `_cwd` with the main checkout from the hook. A server started
 inside a worktree would then filter out its own sessions.
+
+---
+
+## Amendment — 2026-12-16 (2): launch identity for desktop worktree sessions
+
+**Why:** The first amendment left §1 unchanged, so every Claude desktop worktree session of a
+project still shared the main checkout's file. Spec:
+`docs/specs/desktop-worktree-launch-identity.md`.
+
+**Decision change (§1 Session slug):** the Claude hook takes the slug and `_cwd` from the
+session's *recorded checkout* instead of `process.cwd()`. On the first event that carries a
+`session_id` and an absolute payload `cwd`, the hook writes
+`office-session-launch/<sha256(session_id)>.json` next to the status files. The record holds the
+payload `cwd`'s git root when that root is a linked worktree of the same repository as
+`process.cwd()`, and `process.cwd()` otherwise. Every later event uses the record. The branch is
+still read from that checkout's `HEAD` on each event.
+
+**Invariant:** a session's identity does not change after its first event. A `cd` or
+EnterWorktree cannot move it onto another checkout's file, take that file over, or delete it.
+Two sessions share a file only when they recorded the same checkout, as two sessions in one
+checkout always have. A record that exists but cannot be read makes the event write nothing
+rather than fall back to `process.cwd()`.
+
+**Behavior change:** CLI sessions also keep their first checkout. Before, a CLI session whose hook
+process directory changed (EnterWorktree, launching from another directory) moved to that
+directory's file. `/clear` starts a new session, which records the checkout it is in at that
+moment.
+
+**Alternatives rejected:** re-deriving identity from the payload `cwd` on every event (moves on
+`cd`); the transcript's project-folder name (lossy) or its first `cwd` (past a 64 KB head in 23 of
+993 transcripts; forked history in 14 of 993). These were the withdrawn commits a85aea6, bbc1461
+and ec7421f.
