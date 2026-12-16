@@ -371,7 +371,8 @@ describe('resolveLaunchDir (unit)', () => {
     const orig = fs.existsSync
     fs.existsSync = (p) => { spy.push(String(p)); return orig(p) }
     try {
-      expect(resolveLaunchDir('\\\\server\\share\\repo', main)).toBe(main)
+      // POSIX: a backslash path is not absolute, so it is rejected (null) before any probe.
+      expect(resolveLaunchDir('\\\\server\\share\\repo', main)).toBe(process.platform === 'win32' ? main : null)
       expect(resolveLaunchDir('//server/share/repo', main)).toBe(main)
     } finally { fs.existsSync = orig }
     expect(spy.filter(p => /^[\\/]{2}/.test(p))).toEqual([])
