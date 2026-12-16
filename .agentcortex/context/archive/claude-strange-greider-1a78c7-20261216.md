@@ -24,6 +24,7 @@
 - Session: `2026-12-16 08:09 UTC`
 - Platform: `claude-code`
 - Files Read: `0`
+- Guardrails loaded: `engineering_guardrails.md`, `security_guardrails.md` (Full mode, architecture-change)
 
 ---
 
@@ -103,6 +104,7 @@ none
 
 - 2-Strike ESC (engineering_guardrails §8.1) on hook-side worktree identity. Patch Attempt 1 (bbc1461, transcript project-folder anchor): review round 2 found worktree->main takeover/deletion and lossy encoding. Patch Attempt 2 (ec7421f, first transcript cwd): review round 3 found first cwd past the 64 KB head (23/993 local transcripts) and forked/resumed transcripts starting with another session's history (14/993). Stopped patching; withdrew AC-1/AC-2 from this release (d179818), hook keeps process.cwd() naming. Deferred to the owner as a follow-up (persist the launch dir once per session).
 - Scope reduced, not reclassified: the shipped change (server same-repository matcher + token continuity) still alters the project-isolation boundary, so the classification stays architecture-change.
+- ADR Coverage Check: ADR-002 (multi-worktree session design) covers the isolation boundary; amended 2026-12-16 for same-repository matching (§2 changed, §1 unchanged).
 
 ## Review Feedback
 
@@ -128,6 +130,24 @@ none
 - Shipped scope: server same-repository matcher (src/server/scanSessions.mjs), token tail widening + same-session carry (public/hooks/office-status-hook.js), tests, ADR-002 amendment, spec, v1.7.3 release metadata.
 - Open: desktop worktree identity (withdrawn AC-1/AC-2). Next design: persist the launch dir once per session keyed by owner hash; attempts and review findings in a85aea6/bbc1461/ec7421f and this log's Review Feedback.
 - Open: native Codex token meter (rollout `token_count`).
+
+### Read Map
+
+- `docs/specs/worktree-identity-and-token-continuity.md` (scope, withdrawn ACs, out-of-scope reasons)
+- `docs/adr/ADR-002-multi-worktree-session-design.md` (Amendment 2026-12-16)
+- `src/server/scanSessions.mjs` (`gitCommonDirOf`, `projectMatcher`), `public/hooks/office-status-hook.js` (`readLatestTokenUsage`, `stopMeter`)
+
+### Skip List
+
+- Commits a85aea6/bbc1461/ec7421f hook identity code: withdrawn in d179818; read only when starting the desktop identity follow-up.
+
+### Context Snapshot
+
+- Shipped as v1.7.3 (PR #279). Desktop worktree sessions still share `office-status-main-2595.json` because global hooks run with the main checkout as process cwd.
+
+## Security Findings
+
+- UNC/network paths: the git common-dir lookup rejects `\\` and `//` targets before any filesystem call (spy test asserts no such path is touched). No secrets read or written; token data stays local (counts and model name only).
 
 ## Test Gate Results
 
