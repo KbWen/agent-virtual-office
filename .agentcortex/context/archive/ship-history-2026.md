@@ -1175,3 +1175,9 @@ Rotated 1 additional entry on 2026-11-22 (SSoT Update Sequence 166 -> 167).
 - Delivered:2promotional illustrations and2actual UI GIFs, media-kit/exact generation prompts and compact bilingual README references; source e1eb0053c84207c2a8cfc17c610e04a7dd4e30e5.
 - Verification:PNG/GIF types, dimensions, animated frame diversity, byte budgets, local links, unchanged hero/technical suffix/runtime/dependencies and independent visual reviewPASS. Illustrations are labeled; star is long-press only; card clips edited for pacing with no download claim.
 - Source captures, artifact removal and encoding metadata retained; exact-head CI and external merge disposition are verified in the media PR.
+
+Rotated 1 additional entry on 2026-12-16 (SSoT Update Sequence 168 -> 169).
+
+### Ship-main-registry-identity-docs-2026-10-30
+- Corrected documentation and mutable Release/PR text: this project distributes via GitHub; the npm same-name package points to another repository. No application/dependency/version/tag changes.
+- Verification: official registry repository metadata, five-doc assertions, diff/whitespace checks and governance PASS. Final docs PR CI/merge recorded externally.
