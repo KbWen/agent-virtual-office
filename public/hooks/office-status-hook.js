@@ -116,15 +116,14 @@ process.stdin.on('end', () => {
 
 // Derive a session slug from the current git branch (or CWD basename as fallback).
 // Each worktree writes to its own file so sessions don't overwrite each other.
-// `dir` is the session's checkout (see resolveSessionDir); it defaults to the current one.
-function getSessionSlug(dir = sessionDir()) {
+function getSessionSlug() {
   // Short hash of CWD for project disambiguation (two repos on the same branch name
   // would otherwise write to the same file and overwrite each other).
-  const cwdHash = require('crypto').createHash('md5').update(dir).digest('hex').slice(0, 4)
+  const cwdHash = require('crypto').createHash('md5').update(process.cwd()).digest('hex').slice(0, 4)
   try {
     // Read .git/HEAD directly — avoids spawning a git process on every hook invocation
     // (git rev-parse adds ~10-30ms latency per Claude Code tool call).
-    const gitEntry = path.join(dir, '.git')
+    const gitEntry = path.join(process.cwd(), '.git')
     let headContent = null
     if (fs.existsSync(gitEntry)) {
       const stat = fs.statSync(gitEntry)
@@ -147,7 +146,7 @@ function getSessionSlug(dir = sessionDir()) {
       }
     }
   } catch {}
-  const cwdSlug = (path.basename(dir)
+  const cwdSlug = (path.basename(process.cwd())
     .replace(/[^a-zA-Z0-9]/g, '-')
     .replace(/-+/g, '-')
     .slice(0, 28)
@@ -155,136 +154,13 @@ function getSessionSlug(dir = sessionDir()) {
   return `${cwdSlug}-${cwdHash}`
 }
 
-// ─── Session checkout (worktree identity, ADR-002 amendment 2026-12-16) ─────────
-// The Claude desktop app runs global hooks from the project's MAIN checkout while the
-// session itself works in a linked worktree; the payload's `cwd` names that worktree.
-// Naming the status file from process.cwd() alone made every worktree session of a
-// project share one file (only the latest prompter visible, labelled with main's branch).
-// The session checkout is the git root above the directory the session was LAUNCHED in:
-// the first `cwd` recorded in its transcript (the payload cwd only until the transcript has
-// one). Later `cd`s or EnterWorktree never move the identity, so one session stays on one
-// file and never moves onto, takes over, or deletes another session's file. It is used ONLY
-// when it is a different checkout (by real path) of the SAME repository as process.cwd()
-// (equal git common dir) and process.cwd() is itself a checkout root. Anything else — no
-// usable cwd, no repo, a submodule, an unrelated repo such as a git-tracked home folder, or
-// a subdirectory launch — keeps the process.cwd() identity exactly as before.
-// null = "the process.cwd() checkout", read at call time (unchanged pre-fix semantics).
-let _sessionDir = null
-function sessionDir() { return _sessionDir || process.cwd() }
-
-function _samePath(a, b) {
-  const ra = path.resolve(a), rb = path.resolve(b)
-  return process.platform === 'win32' ? ra.toLowerCase() === rb.toLowerCase() : ra === rb
-}
-
-// Nearest directory at or above `start` that contains a `.git` entry, or null.
-function findGitRoot(start) {
-  let dir = path.resolve(start)
-  for (let i = 0; i < 64; i++) {
-    if (fs.existsSync(path.join(dir, '.git'))) return dir
-    const parent = path.dirname(dir)
-    if (parent === dir) return null
-    dir = parent
-  }
-  return null
-}
-
-// The repository's shared git directory for checkout root `dir`: `<main>/.git` for the
-// main checkout and for every linked worktree (via `commondir`); a submodule resolves to
-// its own `.git/modules/<name>` dir, so it never matches its superproject. null on error.
-function gitCommonDir(dir) {
-  try {
-    const dotGit = path.join(dir, '.git')
-    const st = fs.statSync(dotGit)
-    let common
-    if (st.isDirectory()) {
-      common = dotGit
-    } else if (st.isFile()) {
-      const m = fs.readFileSync(dotGit, 'utf-8').trim().match(/^gitdir:\s*(.+)$/)
-      if (!m) return null
-      const gitDir = path.resolve(dir, m[1].trim())
-      common = gitDir
-      try { common = path.resolve(gitDir, fs.readFileSync(path.join(gitDir, 'commondir'), 'utf-8').trim()) } catch {}
-    } else {
-      return null
-    }
-    try { return fs.realpathSync.native(common) } catch { return path.resolve(common) }
-  } catch { return null }
-}
-
-// The session's launch directory: the first absolute `cwd` in the transcript head. null when
-// the transcript is missing, unreadable or has none yet (the first event of a new session).
-function readLaunchCwd(transcriptPath, headBytes = 65536) {
-  if (typeof transcriptPath !== 'string' || !transcriptPath || !path.isAbsolute(transcriptPath)) return null
-  try {
-    const fd = fs.openSync(transcriptPath, 'r')
-    let buf
-    try {
-      buf = Buffer.alloc(Math.min(headBytes, fs.fstatSync(fd).size))
-      fs.readSync(fd, buf, 0, buf.length, 0)
-    } finally { fs.closeSync(fd) }
-    for (const line of buf.toString('utf-8').split('\n')) {
-      if (!line.includes('"cwd"')) continue
-      let o; try { o = JSON.parse(line) } catch { continue }
-      if (o && typeof o.cwd === 'string' && o.cwd && !o.cwd.includes('\0') && path.isAbsolute(o.cwd)) return o.cwd
-    }
-  } catch {}
-  return null
-}
-
-function _realOrResolved(p) {
-  try { return fs.realpathSync.native(p) } catch { return path.resolve(p) }
-}
-
-function resolveSessionDir(eventCwd, transcriptPath, procCwd = process.cwd()) {
-  try {
-    let launch = readLaunchCwd(transcriptPath)
-    if (!launch) {
-      if (typeof eventCwd !== 'string' || !eventCwd || eventCwd.includes('\0') || !path.isAbsolute(eventCwd)) return procCwd
-      launch = eventCwd
-    }
-    const root = findGitRoot(launch)
-    if (!root || _samePath(root, procCwd) || _samePath(_realOrResolved(root), _realOrResolved(procCwd))) return procCwd
-    const procRoot = findGitRoot(procCwd)
-    if (!procRoot || !_samePath(procRoot, procCwd)) return procCwd
-    const a = gitCommonDir(root)
-    const b = a && gitCommonDir(procRoot)
-    return a && b && _samePath(a, b) ? root : procCwd
-  } catch { return procCwd }
-}
-
-const _statusFileByDir = new Map()
-function statusFileFor(dir) {
-  const home = os.homedir()
-  const key = `${home}\0${dir}`
-  let f = _statusFileByDir.get(key)
-  if (!f) {
-    f = path.join(home, '.claude', `office-status-${getSessionSlug(dir)}.json`)
-    _statusFileByDir.set(key, f)
-  }
-  return f
-}
+const SESSION_SLUG = getSessionSlug()
+const _STATUS_FILE_DEFAULT = path.join(os.homedir(), '.claude', `office-status-${SESSION_SLUG}.json`)
 // AVO-148 review fix: STATUS_FILE is now a lazy function so tests can set OFFICE_STATUS_FILE env
 // var after module load and have it take effect per-call (production behavior is byte-identical
 // when the env var is absent — returns the same session-slug path as before).
 // All read/write call sites use STATUS_FILE as a value; they now call getStatusFile() instead.
-function getStatusFile() { return process.env.OFFICE_STATUS_FILE || statusFileFor(sessionDir()) }
-
-// When this session's checkout differs from process.cwd(), the process.cwd() file may be
-// this same session's earlier alias (written before the switch, or by a pre-fix hook).
-// Remove it ONLY with proof of ownership: written by this hook AND stamped with this
-// session's owner hash. Another session's or producer's file is never touched.
-function removeOwnProcessCwdAlias(sessionOwnerHash) {
-  try {
-    if (process.env.OFFICE_STATUS_FILE || !sessionOwnerHash) return
-    const procCwd = process.cwd()
-    if (_samePath(sessionDir(), procCwd)) return
-    const alias = statusFileFor(procCwd)
-    if (!fs.existsSync(alias)) return
-    const parsed = JSON.parse(fs.readFileSync(alias, 'utf-8'))
-    if (parsed && parsed.source === 'claude-cli' && parsed._sessionOwnerHash === sessionOwnerHash) fs.unlinkSync(alias)
-  } catch {}
-}
+function getStatusFile() { return process.env.OFFICE_STATUS_FILE || _STATUS_FILE_DEFAULT }
 
 // ─── Branch-hop ghost cleanup (owner bug 2026-06-11) ──────────────────────────
 // The session slug embeds the git BRANCH, so switching branches mid-session moves the
@@ -297,7 +173,7 @@ function removeOwnProcessCwdAlias(sessionOwnerHash) {
 // the same git HEAD per event — so a SLUGGED sibling claiming OUR cwd can only be this
 // checkout's own pre-switch alias. Delete it at the source.
 // Cheap prefilter: the filename's trailing 4-hex cwd-hash must match ours (readdir only);
-// PROOF before unlink: parse the candidate and require _cwd === the session checkout exactly,
+// PROOF before unlink: parse the candidate and require _cwd === process.cwd() exactly,
 // so a 4-hex hash collision with another repo can never delete a foreign live session.
 // The bare office-status.json is NEVER touched (server/POST writes it; scanner has its
 // own bare-file dedup). Fully try/catch'd — cleanup failure never affects processing.
@@ -309,7 +185,7 @@ function cleanupGhostAliases() {
     if (!m) return  // env-overridden / unexpected filename shape → skip the sweep
     const suffix = `-${m[1]}.json`
     const dir = path.dirname(own)
-    const cwd = sessionDir()
+    const cwd = process.cwd()
     for (const f of fs.readdirSync(dir)) {
       if (f === ownName || f === 'office-status.json') continue
       if (!f.startsWith('office-status-') || !f.endsWith(suffix)) continue
@@ -1215,11 +1091,6 @@ function processEvent(event) {
       && (typeof event.tool_name !== 'string' || !event.tool_name.trim())) return
   if (hookEvent === 'Notification' && (typeof event.tool_name !== 'string' || !event.tool_name.trim())) return
 
-  // Resolve which checkout this session works in (worktree identity) before any status
-  // file path is derived, then drop this session's own process.cwd() alias if it has one.
-  const resolvedDir = resolveSessionDir(event.cwd, event.transcript_path)
-  _sessionDir = _samePath(resolvedDir, process.cwd()) ? null : resolvedDir
-  removeOwnProcessCwdAlias(sessionOwnerHash)
   // Sweep our own pre-branch-switch alias files first, so the very first event after
   // a `git checkout` removes the ghost before the scanner's next poll can merge it.
   cleanupGhostAliases()
@@ -1239,6 +1110,7 @@ function processEvent(event) {
     const e = effort || (own && HOOK_EFFORT_LEVELS.includes(data.effort) ? data.effort : null)
     return { ...(t ? { tokens: t } : {}), ...(e ? { effort: e } : {}) }
   }
+
 
   let role, task, status, label, hint = null
   let reasonCode = null  // AVO-110: language-neutral blocked-reason; stamped only on a trusted error
@@ -1495,7 +1367,7 @@ function processEvent(event) {
           sfData || {},
           {
             _seq: nextSeq(),
-            _cwd: sessionDir(),
+            _cwd: process.cwd(),
             type: 'office-status',
             agents: updatedAgents,
             activeCount: updatedAgents.filter(a => a.status === 'working' || a.status === 'blocked').length,
@@ -1541,7 +1413,7 @@ function processEvent(event) {
           }))
         const output = Object.assign({}, data, {
           _seq: nextSeq(),
-          _cwd: sessionDir(),
+          _cwd: process.cwd(),
           type: 'office-status',
           agents,
           activeCount: 0,
@@ -1600,7 +1472,7 @@ function processEvent(event) {
             _seq: nextSeq(),
             _stopped: true,
             _stoppedAt: Date.now(),
-            _cwd: sessionDir(),
+            _cwd: process.cwd(),
             type: 'office-status',
             agents: doneAgents,
             activeCount,
@@ -1641,7 +1513,7 @@ function processEvent(event) {
             activeCount: 0,
             workflow: null,
             source: 'claude-cli',
-            _cwd: sessionDir(),
+            _cwd: process.cwd(),
             _seq: nextSeq(),
             _stopped: true,
             _stoppedAt: Date.now(),
@@ -1886,7 +1758,7 @@ function processEvent(event) {
   const outEffort = effort || (carryMeter ? existingEffort : null)
   const output = {
     _seq: nextSeq(),
-    _cwd: sessionDir(),
+    _cwd: process.cwd(),
     type: 'office-status',
     agents: newAgents,
     activeCount,
@@ -2005,9 +1877,7 @@ if (typeof module !== 'undefined') {
     // AVO audit remediation (2026-09-26): exported for unit testing slug parity against
     // office-status-codex.js. Behavior unchanged — this is a test-visibility-only export.
     getSessionSlug,
-    // Worktree identity + token continuity (2026-12-16): exported for unit testing.
-    resolveSessionDir, findGitRoot, gitCommonDir, readLaunchCwd, statusFileFor, removeOwnProcessCwdAlias,
+    // Token-meter continuity (2026-12-16): exported for unit testing.
     carriedTokens, sameSessionOwner, TOKEN_TAIL_WINDOWS,
-    _setSessionDirForTest: (dir) => { _sessionDir = dir || null },
   }
 }

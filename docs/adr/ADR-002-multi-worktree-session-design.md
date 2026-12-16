@@ -92,23 +92,21 @@ Old user-level hooks (without `_cwd`) may write `office-status.json` at the same
 
 ---
 
-## Amendment — 2026-12-16: worktree identity and same-repository isolation
+## Amendment — 2026-12-16: same-repository isolation
 
-**Why:** A live audit showed the Consequences above did not hold. The Claude desktop app runs
-global hooks from the main checkout, so the hook's `process.cwd()` named one shared file for every
-worktree session. A CLI session inside a worktree stamped `_cwd` = worktree path, which the
-exact-path filter rejected. Spec: `docs/specs/worktree-identity-and-token-continuity.md`.
+**Why:** A live audit showed the Consequences above did not hold. A CLI session inside a linked
+worktree stamps `_cwd` = worktree path, which the exact-path filter rejected when the office ran
+from the main checkout. Spec: `docs/specs/worktree-identity-and-token-continuity.md`.
 
-**Decision changes:**
+**Decision change (§2 Project isolation):** the server accepts a `_cwd` that equals the project
+root (literal or physical path) **or** shares the project root's git common directory. Different
+repositories, including other clones of the same remote, and submodules stay isolated.
 
-- §1 Session slug: the hook takes its session directory from the session's launch directory
-  (the first `cwd` in its transcript; the payload `cwd` until there is one), resolved to the
-  nearest ancestor containing `.git`, when that checkout shares the git common directory of
-  `process.cwd()`. Otherwise it keeps `process.cwd()`. The launch anchor keeps one session on one
-  file for its whole life.
-- §2 Project isolation: `_cwd` is the session's checkout. The server accepts a `_cwd` that equals
-  the project root (literal or physical path) **or** shares the project root's git common
-  directory. Different repositories, including other clones of the same remote, stay isolated.
+**Not changed (§1 Session slug):** the Claude hook still names its file from `process.cwd()`. The
+Claude desktop app runs global hooks from the main checkout, so its worktree sessions still share
+one file. Per-event identity sources (payload `cwd`, transcript folder name, first transcript
+`cwd`) each let one session take over another's file in review; a fix needs a launch directory
+persisted once per session.
 
 **Alternative rejected:** stamping `_cwd` with the main checkout from the hook. A server started
 inside a worktree would then filter out its own sessions.

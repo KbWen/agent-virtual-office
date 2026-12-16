@@ -371,10 +371,8 @@ See also: [ADR-002 — Multi-Worktree Session Design](adr/ADR-002-multi-worktree
 
 ### 跨專案隔離（`_cwd` 過濾）
 
-每個 session 文件包含 `_cwd`：該 session 所在的 checkout。Claude hook 以 payload 的 `cwd` 往上找 git
-根目錄；只有在它與 hook 的 `process.cwd()` 屬於同一個 repository（git common dir 相同）時才採用，否則沿用
-`process.cwd()`（ADR-002 2026-12-16 修訂；Claude 桌面版從主 checkout 執行全域 hook）。GET `/api/status`
-handler 過濾規則：
+每個 session 文件包含 `_cwd`（hook 的 `process.cwd()`）。GET `/api/status` handler 過濾規則（同一
+repository 的 worktree 以 git common dir 判定，ADR-002 2026-12-16 修訂）：
 
 ```
 session 文件
