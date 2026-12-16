@@ -75,6 +75,17 @@ Measured on 1,347 `token_count` records in 26 local rollouts (Codex CLI 0.172, 2
 - Codex sessions whose hooks Codex has not trusted (no hook runs, so no meter).
 - `effort` for Codex (present in `turn_context`, not requested here).
 
+## Verification
+
+- Tests and a real-corpus comparison cover AC-1 to AC-4 (see the work log).
+- Office replay: a real rollout went through the new hook into an isolated office (own dev server,
+  empty `OFFICE_STATUS_DIR`, headless Chromium). The chip showed `🪙 169k`, tooltip
+  `Context: 169,070 tokens · last output 163`.
+- **Not done: a live run where Codex itself invokes the hook.** Codex runs a project's hooks only
+  after it trusts them, and the one-run trust bypass (`--dangerously-bypass-hook-trust`) was not
+  used. Owner decision (2026-12-16): ship with the replay evidence. The first real Codex session
+  after install is the live check.
+
 ## Rollback
 
 Revert the commit. The status-file schema is unchanged; old Codex status files simply lack `tokens`.

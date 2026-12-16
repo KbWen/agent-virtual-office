@@ -5,6 +5,23 @@ live in `docs/specs/_shipped-log.md`; this file is the high-level story.
 
 Format loosely follows [Keep a Changelog](https://keepachangelog.com).
 
+## v1.7.4 — 2026-12-16 — Desktop worktree sessions get their own character, and Codex gets a token meter
+
+### Added
+
+- **Native Codex sessions show the token meter.** The Codex hook now reads the latest token count
+  from the session's transcript and shows the same context-size meter as Claude Code sessions.
+  Cached input is already part of Codex's input count, so it is not counted twice; after Codex
+  compacts a conversation, the meter drops to the compacted size. It is a context-size indicator
+  only, with no cost or totals. (#280)
+
+### Fixed
+
+- **Each Claude desktop app worktree session is its own character.** The desktop app runs hooks
+  from the main checkout, so every worktree session of a project used to share one character.
+  Each session now records its checkout once, on its first event, and keeps its own status file
+  for the rest of the session. A later `cd` does not move it. (#281)
+
 ## v1.7.3 — 2026-12-16 — Worktree sessions show up, and the token meter stays put
 
 ### Fixed
