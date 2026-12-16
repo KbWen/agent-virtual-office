@@ -12,9 +12,9 @@
   - Task Isolation: `.agentcortex/context/work/<worklog-key>.md`
   - Active Work Log Path: derive <worklog-key> from the raw branch name using filesystem-safe normalization before any gate checks.
   - Workflows & Policies: `.agent/workflows/*.md`, `.agent/rules/*.md`
-- **Last Updated**: 2026-12-16T10:12:12Z
+- **Last Updated**: 2026-12-16T10:30:43Z
 - **Last Verified**: 2026-12-16
-- **Update Sequence**: 170
+- **Update Sequence**: 171
 - **ADR Index**:
   - docs/adr/ADR-001-vnext-self-managed-architecture.md — vNext self-managed AI architecture
   - docs/adr/ADR-002-multi-worktree-session-design.md — multi-worktree session isolation design
@@ -61,6 +61,7 @@
     - **Session closure** — final retro at `docs/reviews/2026-05-29-session-retro.md` (snapshot, not authoritative). 27 commits ahead of `origin/main`, 0 behind. `main` branch is the canonical state; `_product-backlog.md` lean (14 items: AVO-101..AVO-115 minus done + #20 deferred); `_shipped-log.md` holds 73 prior shipped rows; vitest 960/960; build 887ms clean. All work-log archives in place + INDEX.jsonl up to date. Push to origin pending human confirmation.
   - **Branch status**: All feature branches closed/merged. main is HEAD.
 - **Spec Index**:
+  - [hook-integration] docs/specs/codex-token-meter.md [Shipped] [Updated: 2026-12-16] *(v1.7.4: native Codex sessions show the token meter; ctx = last_token_usage.input_tokens (cached input is a subset, never added again), post-compaction total - output; same progressive tail as the Claude hook; persists only ctx/out integers + model id; live run with Codex invoking the hook not done, replay evidence by owner decision)*
   - [hook-integration] docs/specs/desktop-worktree-launch-identity.md [Shipped] [Updated: 2026-12-16] *(each Claude desktop worktree session records its checkout once on its first event (office-session-launch/<owner hash>.json) and keeps its own status file; ADR-002 amendment (2); unreadable record -> event skipped, never the main file)*
   - [hook-integration] docs/specs/worktree-identity-and-token-continuity.md [Shipped] [Updated: 2026-12-16] *(v1.7.3: server same-repository worktree matching (ADR-002 amendment), token tail widening and same-session token/effort carry; hook-side desktop worktree identity withdrawn under the 2-strike rule and deferred)*
   - [ui-rendering] docs/specs/avo-207-pixel-walk-cycles.md [Shipped] [Updated: 2026-11-14] *(AVO-207 increments 1-2; increment 2: all eight roles walk -- Arch/Dev single-frame cycles (+ near/far tone fixes), PM/QA/Ops/Designer/Gate from 2x2 walk sheets uniformly scaled to master height; vertical walking reuses the side cycle; halo rule. Increment 1: Pixel walk cycle for Res (right frames, mirrored left, front master for up/down + reduced motion) and the raw-frame derivation recipe scripts/pixel_walk_derive.py; other roles join as data after review)*
@@ -88,7 +89,6 @@
   - [game-feel] docs/specs/cozy-micro-interactions.md [Shipped]  *(AVO-125 / chill-fun wave — night desk-lamp halos beneath the status layer; status-tinted monitor glow DROPPED on honesty (desk-fixed glow vs walking agents))*
   - [game-feel] docs/specs/ambient-soundscape.md [Shipped]  *(AVO-122 / chill-fun wave — off-by-default 0-KB procedural Web Audio; clatter∝teamPulse (silent@0) + double-gated rain; coffee gurgle DROPPED on honesty (tea-break is a clock event))*
   - [ui-rendering] docs/specs/dialogue-interaction-layer.md [Shipped]  *(dialogue layer — ADR-007 channel separation + open-ended content + honesty gate; S1/S1b reduction commits, S2–5 killable hypotheses; red-team + expert/PM hardened; Wave B shipped 2026-10-01)*
-  - [ui-rendering] docs/specs/character-roster-lore.md [Shipped]  *(character roster lore & interconnected storylines + automated visual preview asset)*
   - When reading specs: only open files tagged with the current task's module.
   - Older `[Shipped]` index lines are in `## Spec Index Archive` at the bottom of this file. Spec bodies stay in `docs/specs/` — only index lines rotate.
 - **Canonical Commands**:
@@ -157,6 +157,10 @@
 
 ## Ship History
 
+### Ship-feat-codex-token-meter-2026-12-16
+- v1.7.4 release cut (PR #280): native Codex sessions show the token meter (ctx = input_tokens incl. cached; post-compaction total - output; same 64 KB -> 1 MB tail; same-session carry), plus the CHANGELOG for #281 (desktop worktree sessions get their own status file). package.json + both lockfile root fields 1.7.3 -> 1.7.4.
+- Verification: 15 new tests (13/14 red on the old hook); ctx/out equal an independent parse in 19/19 real rollouts; isolated office replay of a real rollout shows the meter. Not done: a live run with Codex invoking the hook (owner decision: ship on replay evidence). Full suite and validator: see the archived log.
+
 ### Ship-claude-kind-tesla-dcd5c1-2026-12-16
 - Desktop worktree sessions get their own status file: the hook records each session's checkout once (first event, keyed by owner hash) and never re-derives it; mid-session cd/EnterWorktree, fork, resume and transcript content cannot move it. Follow-up to the identity withdrawn from v1.7.3.
 - Verification: 3168 passed / 3 skipped; 22 spawned-hook tests on real worktrees (fail when the record is bypassed); live replay of two running desktop sessions -> two files; 2 fresh adversarial reviews, no identity hole.
@@ -193,12 +197,9 @@
 - Release v1.7.0: optional Pixel appearance, seated working view, honesty-gated signature poses, visitor routes on shared navigation (#267), seated chair back (#268) + distribution-provenance docs (#266). package.json and both package-lock version fields 1.6.14 -> 1.7.0; CHANGELOG narrative.
 - Tag, GitHub Release and release-PR merge are recorded externally, not assumed here. No npm publication.
 
-### Ship-fix-seated-chair-back-2026-11-09
-- Quick-win after owner review: seated agents get a low chair back drawn in front of the body (Classic rounded, Pixel stepped), so the waist clip no longer reads as a cut-off half body. Presentation only.
-- Tests: focused 37/37 + full suite in clean worktree; live capture of all 7 desks in both appearances (docs/reviews/2026-11-08-pixel-phase1/seated-chair-back-before-after.jpg).
-
 ## Spec Index Archive
 
+  - [ui-rendering] docs/specs/character-roster-lore.md [Shipped]  *(character roster lore & interconnected storylines + automated visual preview asset)*
   - [ui-rendering] docs/specs/calm-stationery-palette.md [Shipped]  *(warm-oak floor/walls + paper inspector with role-tint header, owner-chosen from rendered candidates; all shell/sign/card colours are tokens in `src/systems/officePalette.js` with enforced legibility rules R1–R5)*
   - [ui-rendering] docs/specs/review-2026-09-19-remediation.md [Shipped]  *(2026-09-19 external review, wave 1 — REV-01/02/03/08/09: panel-mode overlays clamp to the live viewBox; no speech is moved into view for an off-crop speaker (both axes + the #47 clamp); dead page-title status channel deleted; relative times tick every 10 s; PR #236)*
   - [hook-io] docs/specs/hook-robustness-privacy.md [Shipped]  *(2026-09-26 audit remediation: lock TOCTOU identity-verified steal-close (token+mtime post-rename recheck) + orphan `.stale.*` cleanup; `atomicWriteJson` EPERM/EBUSY retry; `WebSearch`/`Agent` privacy-leak fixes (raw query/description no longer surfaced); `bridge.js` client-forgeable `source` field closed; `generic-llm-bridge.js` `--watch`-dir git-diff scope + anchored ignore regex + `--port=` support; `cli.js` symlink-safe settings write + null-guard uninstall)*

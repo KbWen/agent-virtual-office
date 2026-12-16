@@ -52,6 +52,99 @@ function toolAssignment(name) {
   return { role: 'dev', task: 'Work on task' }
 }
 
+// ─── Token meter ───
+// Same idea as readLatestTokenUsage in office-status-hook.js (a standalone copy: this
+// script is installed into .codex/hooks/ without that file). The hook payload carries
+// `transcript_path`, a rollout JSONL whose `event_msg` records of type `token_count` hold
+// `info.last_token_usage` for the latest model request. Only the file tail is read.
+// The tail starts at 64 KB and widens to 256 KB, then 1 MB, ONLY while no usage is found
+// (a large tool output can follow the latest token_count) or, with no payload model, while
+// no turn_context model is found yet. An explicit `tailBytes` reads exactly that window.
+// Returns { ctx, out, model } or null; never throws.
+//
+// ctx = last_token_usage.input_tokens. In Codex (OpenAI convention) cached_input_tokens is
+// a SUBSET of input_tokens: cached <= input and total = input + output held for all 1,339
+// regular records in 1,347 real ones (Codex CLI 0.172), so cached is never added again.
+// That is the prompt size of the latest request, the same quantity as the Claude meter's
+// input + cache_creation + cache_read. The other 8 records follow a `compacted` record and
+// carry only total_tokens (input = output = 0): Codex's own size of the compacted context.
+// For those, ctx = total - output, so the meter drops after compaction instead of reading 0.
+const TOKEN_TAIL_WINDOWS = [65536, 262144, 1048576]
+
+function codexUsageTokens(u) {
+  if (!u || typeof u !== 'object') return null
+  const count = (v) => Number.isSafeInteger(v) && v >= 0 ? v : null
+  const input = count(u.input_tokens)
+  const out = count(u.output_tokens) ?? 0
+  const total = count(u.total_tokens)
+  const ctx = input ? input : total !== null && total > out ? total - out : 0
+  return ctx > 0 || out > 0 ? { ctx, out } : null
+}
+
+function cleanModel(value) {
+  return typeof value === 'string' && value.trim() ? value.trim().slice(0, 200) : null
+}
+
+function readLatestCodexTokenUsage(transcriptPath, payloadModel, tailBytes) {
+  if (!transcriptPath || typeof transcriptPath !== 'string') return null
+  try {
+    const size = fs.statSync(transcriptPath).size
+    const windows = tailBytes ? [tailBytes] : TOKEN_TAIL_WINDOWS
+    const fd = fs.openSync(transcriptPath, 'r')
+    let found = null
+    try {
+      let buf = Buffer.alloc(0)
+      let covered = size  // bytes [covered, size) are already in buf
+      for (const win of windows) {
+        const start = Math.max(0, size - win)
+        if (start < covered) {
+          const more = Buffer.alloc(covered - start)
+          fs.readSync(fd, more, 0, more.length, start)
+          buf = Buffer.concat([more, buf])
+          covered = start
+        }
+        // Scan backwards. The model is the hook payload's, else the nearest turn_context
+        // at or before the usage line.
+        let tokens = null
+        let model = cleanModel(payloadModel)
+        const lines = buf.toString('utf-8').split('\n')
+        for (let k = lines.length - 1; k >= 0; k--) {
+          const line = lines[k]
+          const wantUsage = !tokens && line.includes('"token_count"')
+          const wantModel = tokens && !model && line.includes('"turn_context"')
+          if (!wantUsage && !wantModel) continue
+          let o; try { o = JSON.parse(line) } catch { continue }
+          const p = o && o.payload
+          if (!p || typeof p !== 'object') continue
+          if (wantUsage && o.type === 'event_msg' && p.type === 'token_count') {
+            tokens = codexUsageTokens(p.info && p.info.last_token_usage)
+          } else if (wantModel && o.type === 'turn_context') {
+            model = cleanModel(p.model)
+          }
+          if (tokens && model) break
+        }
+        // Usage without a model keeps widening (when the payload had no model, the last
+        // turn_context can sit far above the latest usage line).
+        if (tokens) found = { ...tokens, model }
+        if (tokens && model) return found
+        if (start === 0) break  // whole file already read; a wider window finds nothing more
+      }
+    } finally { fs.closeSync(fd) }
+    return found
+  } catch { return null }
+}
+
+// A token-usage object previously written by this hook, validated before it is carried
+// forward (the status file is untrusted input on read). Mirrors carriedTokens in
+// office-status-hook.js. The status file is keyed by (cwd, session_id), so a carried
+// meter always belongs to this same session.
+function carriedTokens(t) {
+  if (!t || typeof t !== 'object' || Array.isArray(t)) return null
+  const okInt = (n) => Number.isSafeInteger(n) && n >= 0
+  if (!okInt(t.ctx) || !okInt(t.out)) return null
+  return { ctx: t.ctx, out: t.out, model: typeof t.model === 'string' ? t.model.slice(0, 200) : null }
+}
+
 function validEvent(event) {
   return event && typeof event === 'object' && !Array.isArray(event) &&
     typeof event.hook_event_name === 'string'
@@ -142,6 +235,8 @@ function writeEvent(event) {
     (typeof event.tool_name !== 'string' || !event.tool_name.trim())) return false
   const id = identity(event.cwd, event.session_id)
   if (!id) return false
+  // Read before taking the lock so a wide tail read never holds up a concurrent callback.
+  const freshTokens = readLatestCodexTokenUsage(event.transcript_path, event.model)
   const dir = outputDir()
   fs.mkdirSync(dir, { recursive: true })
   const basename = `office-status-codex-hook-${id.digest}`
@@ -182,9 +277,16 @@ function writeEvent(event) {
     }
     if (!state.roles.includes(state.role)) state.roles.push(state.role)
 
+    let priorTokens = null
     const prior = (() => {
-      try { return JSON.parse(fs.readFileSync(statusPath, 'utf8'))._seq } catch { return 0 }
+      try {
+        const previous = JSON.parse(fs.readFileSync(statusPath, 'utf8'))
+        priorTokens = carriedTokens(previous && previous.tokens)
+        return previous._seq
+      } catch { return 0 }
     })()
+    // This event's reading, else the meter this same session last wrote.
+    const tokens = freshTokens || priorTokens
     const now = Date.now()
     const priorText = typeof prior === 'string' ? prior : Number.isSafeInteger(prior) ? String(prior) : ''
     const priorCandidate = /^\d+$/.test(priorText) ? Number(priorText) : 0
@@ -199,7 +301,7 @@ function writeEvent(event) {
         task: role === state.role && state.status !== 'idle' ? state.task : null,
       })),
     })
-    const output = { ...normalized, _seq: String(lastSeq), _cwd: id.cwd }
+    const output = { ...normalized, ...(tokens ? { tokens } : {}), _seq: String(lastSeq), _cwd: id.cwd }
     const priorStatus = (() => {
       try { return fs.readFileSync(statusPath) } catch { return null }
     })()
@@ -253,4 +355,7 @@ if (require.main === module) main().then(() => { process.exitCode = 0 }, () => {
   process.exitCode = 0
 })
 
-module.exports = { identity, toolAssignment, waitForLock, writeEvent }
+module.exports = {
+  identity, toolAssignment, waitForLock, writeEvent,
+  readLatestCodexTokenUsage, carriedTokens, TOKEN_TAIL_WINDOWS,
+}

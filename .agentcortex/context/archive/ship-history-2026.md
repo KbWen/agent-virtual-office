@@ -1188,3 +1188,9 @@ Rotated 1 additional entry on 2026-12-16 (SSoT Update Sequence 169 -> 170).
 - Feature shipped: AVO-160 optional Classic/Pixel character appearance over unchanged world geometry (atomic 24-file pack, seated back view while working, honesty-gated signature poses, transparent-edge recipe) plus boss/dog routes on the shared navigation model; source 103c1c3.
 - Tests: clean-tree 3093 PASS / 2 failures reproduced on origin/main (Windows tar, watcher timing flake); build PASS; budget re-based (+11.7 KB over main); live checks 20/20; visitors 0 violations; 3 independent reviews PASS.
 - Not shipped: walk/gait frames (AVO-207 art batches). PR CI, merge and any release are recorded externally, not assumed here.
+
+Rotated 1 additional entry on 2026-12-16 (SSoT Update Sequence 170 -> 171).
+
+### Ship-fix-seated-chair-back-2026-11-09
+- Quick-win after owner review: seated agents get a low chair back drawn in front of the body (Classic rounded, Pixel stepped), so the waist clip no longer reads as a cut-off half body. Presentation only.
+- Tests: focused 37/37 + full suite in clean worktree; live capture of all 7 desks in both appearances (docs/reviews/2026-11-08-pixel-phase1/seated-chair-back-before-after.jpg).
