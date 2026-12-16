@@ -122,3 +122,12 @@ source_sha: d53fdf27938cd3e8e9f050e64f0b6c2e08ca461b
 - [CONSTRAINT] Approval requires attributable lifecycle evidence; PermissionDenied is auto-mode-only, and idle/notification signals do not imply approval.
 - [CONSTRAINT] Tool callback completion and Stop are not business-task success. Thinking remains an elapsed-time inference, not direct upstream evidence.
 - [TRADEOFF] Keep coverage honest and partial: do not fabricate work, failure, success, approval, or unsupported cross-provider child-agent visibility.
+
+### [hook-integration][2026-12-16][feat/codex-token-meter]
+source_spec: docs/specs/codex-token-meter.md
+source_sha: e01c8acd9c425b99adc2a6d1c3c173e6fb7ca7e6
+
+- [DECISION] Codex ctx is `last_token_usage.input_tokens` (cached input already inside it); a post-compaction record with input 0 uses `total_tokens - output_tokens`.
+- [DECISION] Only `event_msg`/`token_count` is read for usage; thread totals, `token_usage_record` and `rate_limits` are ignored.
+- [CONSTRAINT] The Codex meter carries forward only from its own (cwd, session_id)-keyed status file; it is a context-size indicator, never cost or history (ADR-006).
+- [CONSTRAINT] Scope of the 2026-10-30 rule "the native Codex adapter does not persist transcript contents": the adapter now reads the rollout transcript tail but persists only two non-negative integers (ctx, out) and a model id (string, at most 200 chars). No message text, tool arguments, output or ids from the transcript are written.

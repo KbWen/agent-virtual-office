@@ -1,5 +1,5 @@
 ---
-status: draft
+status: shipped
 title: Token meter for native Codex sessions
 source: internal
 created: 2026-12-16
