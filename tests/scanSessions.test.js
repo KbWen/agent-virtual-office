@@ -106,6 +106,23 @@ describe('linked worktrees of the project repository', () => {
     expect(result.agents.map(a => a.role)).toEqual(['a-main~dev', 'b-wt~dev'])
   })
 
+  it('never touches a UNC path, whether named by _cwd or by a gitdir: line', () => {
+    const p = layout()
+    session('f-unc', p.unc)
+    session('g-share', '\\\\server\\share\\repo')
+    const seen = []
+    const wrap = (name) => {
+      const orig = fs[name]
+      return vi.spyOn(fs, name).mockImplementation((p0, ...rest) => { seen.push(String(p0)); return orig.call(fs, p0, ...rest) })
+    }
+    const spies = [wrap('statSync'), wrap('readFileSync'), wrap('existsSync'), wrap('realpathSync')]
+    try {
+      scanAndMerge(dir, p.main)
+    } finally { for (const s of spies) s.mockRestore() }
+    expect(seen.length).toBeGreaterThan(0)
+    expect(seen.filter(x => x.startsWith('\\\\') || x.startsWith('//'))).toEqual([])
+  })
+
   it('keeps exact-path matching for a project root that is not a repository', () => {
     const p = layout()
     session('a-plain', p.plain)

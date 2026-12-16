@@ -160,11 +160,14 @@ function getSessionSlug(dir = sessionDir()) {
 // session itself works in a linked worktree; the payload's `cwd` names that worktree.
 // Naming the status file from process.cwd() alone made every worktree session of a
 // project share one file (only the latest prompter visible, labelled with main's branch).
-// The session checkout is the git root above the payload cwd, used ONLY when it is a
-// different checkout of the SAME repository as process.cwd() (equal git common dir) and
-// process.cwd() is itself a checkout root. Anything else — missing/relative cwd, no repo,
-// a submodule, an unrelated repo such as a git-tracked home folder, or a subdirectory
-// launch — keeps the process.cwd() identity exactly as before.
+// The session checkout is the git root above the payload cwd, used ONLY when (a) it is the
+// directory the session was LAUNCHED in — Claude Code names the transcript's project folder
+// after that directory, so the identity stays fixed when the session later `cd`s or enters
+// another worktree (it never moves onto, or takes over, another session's file); (b) it is
+// a different checkout (by real path) of the SAME repository as process.cwd() (equal git
+// common dir); and (c) process.cwd() is itself a checkout root. Anything else — missing/
+// relative cwd or transcript path, no repo, a submodule, an unrelated repo such as a
+// git-tracked home folder, or a subdirectory launch — keeps the process.cwd() identity.
 // null = "the process.cwd() checkout", read at call time (unchanged pre-fix semantics).
 let _sessionDir = null
 function sessionDir() { return _sessionDir || process.cwd() }
@@ -209,11 +212,22 @@ function gitCommonDir(dir) {
   } catch { return null }
 }
 
-function resolveSessionDir(eventCwd, procCwd = process.cwd()) {
+// Claude Code's transcript project-folder name for a launch directory.
+function projectFolderName(dir) { return path.resolve(dir).replace(/[^a-zA-Z0-9]/g, '-') }
+
+function _realOrResolved(p) {
+  try { return fs.realpathSync.native(p) } catch { return path.resolve(p) }
+}
+
+function resolveSessionDir(eventCwd, transcriptPath, procCwd = process.cwd()) {
   try {
     if (typeof eventCwd !== 'string' || !eventCwd || eventCwd.includes('\0') || !path.isAbsolute(eventCwd)) return procCwd
+    if (typeof transcriptPath !== 'string' || !transcriptPath || !path.isAbsolute(transcriptPath)) return procCwd
     const root = findGitRoot(eventCwd)
-    if (!root || _samePath(root, procCwd)) return procCwd
+    if (!root || _samePath(root, procCwd) || _samePath(_realOrResolved(root), _realOrResolved(procCwd))) return procCwd
+    // (a) launch-directory anchor: compared case-insensitively (Windows drive/dir casing).
+    const launchFolder = path.basename(path.dirname(transcriptPath))
+    if (projectFolderName(root).toLowerCase() !== launchFolder.toLowerCase()) return procCwd
     const procRoot = findGitRoot(procCwd)
     if (!procRoot || !_samePath(procRoot, procCwd)) return procCwd
     const a = gitCommonDir(root)
@@ -1047,10 +1061,16 @@ function readLatestTokenUsage(transcriptPath, tailBytes) {
     const windows = tailBytes ? [tailBytes] : TOKEN_TAIL_WINDOWS
     const fd = fs.openSync(transcriptPath, 'r')
     try {
+      let buf = Buffer.alloc(0)
+      let covered = size  // bytes [covered, size) are already in buf
       for (const win of windows) {
         const start = Math.max(0, size - win)
-        const buf = Buffer.alloc(size - start)
-        fs.readSync(fd, buf, 0, buf.length, start)
+        if (start < covered) {
+          const more = Buffer.alloc(covered - start)
+          fs.readSync(fd, more, 0, more.length, start)
+          buf = Buffer.concat([more, buf])
+          covered = start
+        }
         let usage = null, model = null
         for (const line of buf.toString('utf-8').split('\n')) {
           if (!line.trim()) continue
@@ -1174,7 +1194,7 @@ function processEvent(event) {
 
   // Resolve which checkout this session works in (worktree identity) before any status
   // file path is derived, then drop this session's own process.cwd() alias if it has one.
-  const resolvedDir = resolveSessionDir(event.cwd)
+  const resolvedDir = resolveSessionDir(event.cwd, event.transcript_path)
   _sessionDir = _samePath(resolvedDir, process.cwd()) ? null : resolvedDir
   removeOwnProcessCwdAlias(sessionOwnerHash)
   // Sweep our own pre-branch-switch alias files first, so the very first event after
@@ -1457,10 +1477,13 @@ function processEvent(event) {
             agents: updatedAgents,
             activeCount: updatedAgents.filter(a => a.status === 'working' || a.status === 'blocked').length,
             source: 'claude-cli',
-            // The failed turn's latest usage; otherwise the preserved value stands.
-            ...(tokens ? { tokens } : {}),
           },
         )
+        // Meter: this event's values, else the same session's previous ones — never a
+        // value inherited from a file another (or an unknown, legacy) session wrote.
+        delete sfOutput.tokens
+        delete sfOutput.effort
+        Object.assign(sfOutput, stopMeter(sfData))
         const sfDir = path.dirname(getStatusFile())
         if (!fs.existsSync(sfDir)) fs.mkdirSync(sfDir, { recursive: true })
         const sfJson = JSON.stringify(sfOutput, null, 2)
@@ -1960,7 +1983,7 @@ if (typeof module !== 'undefined') {
     // office-status-codex.js. Behavior unchanged — this is a test-visibility-only export.
     getSessionSlug,
     // Worktree identity + token continuity (2026-12-16): exported for unit testing.
-    resolveSessionDir, findGitRoot, gitCommonDir, statusFileFor, removeOwnProcessCwdAlias,
+    resolveSessionDir, findGitRoot, gitCommonDir, projectFolderName, statusFileFor, removeOwnProcessCwdAlias,
     carriedTokens, sameSessionOwner, TOKEN_TAIL_WINDOWS,
     _setSessionDirForTest: (dir) => { _sessionDir = dir || null },
   }

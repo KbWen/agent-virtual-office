@@ -37,9 +37,12 @@ project, and keep the token meter attached to the session it describes. A live a
 
 - AC-1: The Claude hook resolves the session's directory from the payload `cwd`: the nearest
   ancestor that contains `.git`. It uses that directory for the slug, cwd hash, ghost-alias sweep
-  and `_cwd` only when it belongs to the same git repository as `process.cwd()` (equal git common
-  directory). A missing, relative or non-repository `cwd`, a submodule or an unrelated repository
-  (for example a git-tracked home folder) keeps today's `process.cwd()` identity.
+  and `_cwd` only when (a) it is the directory the session was launched in (the transcript's
+  project-folder name, so a later `cd` or EnterWorktree never moves the identity onto another
+  session's file), (b) it is a different checkout by real path, and (c) it belongs to the same git
+  repository as `process.cwd()` (equal git common directory). A missing, relative or non-repository
+  `cwd`, a missing transcript path, a submodule or an unrelated repository (for example a
+  git-tracked home folder) keeps today's `process.cwd()` identity.
 - AC-2: When the hook switches away from the `process.cwd()` identity, it removes that identity's
   status file only if it proves to be this session's own alias (`source === 'claude-cli'` and the
   same `_sessionOwnerHash`). It never removes a file written by another session or producer.

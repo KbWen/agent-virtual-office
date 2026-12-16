@@ -102,8 +102,9 @@ exact-path filter rejected. Spec: `docs/specs/worktree-identity-and-token-contin
 **Decision changes:**
 
 - §1 Session slug: the hook takes its session directory from the payload `cwd` (nearest ancestor
-  containing `.git`) when that directory shares the git common directory of `process.cwd()`.
-  Otherwise it keeps `process.cwd()`.
+  containing `.git`) when that directory is the session's launch directory (the transcript's
+  project folder) and shares the git common directory of `process.cwd()`. Otherwise it keeps
+  `process.cwd()`. The launch anchor keeps one session on one file for its whole life.
 - §2 Project isolation: `_cwd` is the session's checkout. The server accepts a `_cwd` that equals
   the project root (literal or physical path) **or** shares the project root's git common
   directory. Different repositories, including other clones of the same remote, stay isolated.
