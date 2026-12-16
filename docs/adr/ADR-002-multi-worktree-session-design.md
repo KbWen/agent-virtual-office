@@ -89,3 +89,24 @@ Old user-level hooks (without `_cwd`) may write `office-status.json` at the same
 | Single `office-status.json` with a `sessions[]` array | Race conditions when two worktrees write simultaneously without atomic locks |
 | WebSocket push from hooks | Requires persistent process; contradicts "no backend" principle |
 | Polling `git worktree list` from the server | Shell dependency; too slow for sub-second status updates |
+
+---
+
+## Amendment — 2026-12-16: worktree identity and same-repository isolation
+
+**Why:** A live audit showed the Consequences above did not hold. The Claude desktop app runs
+global hooks from the main checkout, so the hook's `process.cwd()` named one shared file for every
+worktree session. A CLI session inside a worktree stamped `_cwd` = worktree path, which the
+exact-path filter rejected. Spec: `docs/specs/worktree-identity-and-token-continuity.md`.
+
+**Decision changes:**
+
+- §1 Session slug: the hook takes its session directory from the payload `cwd` (nearest ancestor
+  containing `.git`) when that directory shares the git common directory of `process.cwd()`.
+  Otherwise it keeps `process.cwd()`.
+- §2 Project isolation: `_cwd` is the session's checkout. The server accepts a `_cwd` that equals
+  the project root (literal or physical path) **or** shares the project root's git common
+  directory. Different repositories, including other clones of the same remote, stay isolated.
+
+**Alternative rejected:** stamping `_cwd` with the main checkout from the hook. A server started
+inside a worktree would then filter out its own sessions.

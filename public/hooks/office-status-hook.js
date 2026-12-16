@@ -116,14 +116,15 @@ process.stdin.on('end', () => {
 
 // Derive a session slug from the current git branch (or CWD basename as fallback).
 // Each worktree writes to its own file so sessions don't overwrite each other.
-function getSessionSlug() {
+// `dir` is the session's checkout (see resolveSessionDir); it defaults to the current one.
+function getSessionSlug(dir = sessionDir()) {
   // Short hash of CWD for project disambiguation (two repos on the same branch name
   // would otherwise write to the same file and overwrite each other).
-  const cwdHash = require('crypto').createHash('md5').update(process.cwd()).digest('hex').slice(0, 4)
+  const cwdHash = require('crypto').createHash('md5').update(dir).digest('hex').slice(0, 4)
   try {
     // Read .git/HEAD directly — avoids spawning a git process on every hook invocation
     // (git rev-parse adds ~10-30ms latency per Claude Code tool call).
-    const gitEntry = path.join(process.cwd(), '.git')
+    const gitEntry = path.join(dir, '.git')
     let headContent = null
     if (fs.existsSync(gitEntry)) {
       const stat = fs.statSync(gitEntry)
@@ -146,7 +147,7 @@ function getSessionSlug() {
       }
     }
   } catch {}
-  const cwdSlug = (path.basename(process.cwd())
+  const cwdSlug = (path.basename(dir)
     .replace(/[^a-zA-Z0-9]/g, '-')
     .replace(/-+/g, '-')
     .slice(0, 28)
@@ -154,13 +155,105 @@ function getSessionSlug() {
   return `${cwdSlug}-${cwdHash}`
 }
 
-const SESSION_SLUG = getSessionSlug()
-const _STATUS_FILE_DEFAULT = path.join(os.homedir(), '.claude', `office-status-${SESSION_SLUG}.json`)
+// ─── Session checkout (worktree identity, ADR-002 amendment 2026-12-16) ─────────
+// The Claude desktop app runs global hooks from the project's MAIN checkout while the
+// session itself works in a linked worktree; the payload's `cwd` names that worktree.
+// Naming the status file from process.cwd() alone made every worktree session of a
+// project share one file (only the latest prompter visible, labelled with main's branch).
+// The session checkout is the git root above the payload cwd, used ONLY when it is a
+// different checkout of the SAME repository as process.cwd() (equal git common dir) and
+// process.cwd() is itself a checkout root. Anything else — missing/relative cwd, no repo,
+// a submodule, an unrelated repo such as a git-tracked home folder, or a subdirectory
+// launch — keeps the process.cwd() identity exactly as before.
+// null = "the process.cwd() checkout", read at call time (unchanged pre-fix semantics).
+let _sessionDir = null
+function sessionDir() { return _sessionDir || process.cwd() }
+
+function _samePath(a, b) {
+  const ra = path.resolve(a), rb = path.resolve(b)
+  return process.platform === 'win32' ? ra.toLowerCase() === rb.toLowerCase() : ra === rb
+}
+
+// Nearest directory at or above `start` that contains a `.git` entry, or null.
+function findGitRoot(start) {
+  let dir = path.resolve(start)
+  for (let i = 0; i < 64; i++) {
+    if (fs.existsSync(path.join(dir, '.git'))) return dir
+    const parent = path.dirname(dir)
+    if (parent === dir) return null
+    dir = parent
+  }
+  return null
+}
+
+// The repository's shared git directory for checkout root `dir`: `<main>/.git` for the
+// main checkout and for every linked worktree (via `commondir`); a submodule resolves to
+// its own `.git/modules/<name>` dir, so it never matches its superproject. null on error.
+function gitCommonDir(dir) {
+  try {
+    const dotGit = path.join(dir, '.git')
+    const st = fs.statSync(dotGit)
+    let common
+    if (st.isDirectory()) {
+      common = dotGit
+    } else if (st.isFile()) {
+      const m = fs.readFileSync(dotGit, 'utf-8').trim().match(/^gitdir:\s*(.+)$/)
+      if (!m) return null
+      const gitDir = path.resolve(dir, m[1].trim())
+      common = gitDir
+      try { common = path.resolve(gitDir, fs.readFileSync(path.join(gitDir, 'commondir'), 'utf-8').trim()) } catch {}
+    } else {
+      return null
+    }
+    try { return fs.realpathSync.native(common) } catch { return path.resolve(common) }
+  } catch { return null }
+}
+
+function resolveSessionDir(eventCwd, procCwd = process.cwd()) {
+  try {
+    if (typeof eventCwd !== 'string' || !eventCwd || eventCwd.includes('\0') || !path.isAbsolute(eventCwd)) return procCwd
+    const root = findGitRoot(eventCwd)
+    if (!root || _samePath(root, procCwd)) return procCwd
+    const procRoot = findGitRoot(procCwd)
+    if (!procRoot || !_samePath(procRoot, procCwd)) return procCwd
+    const a = gitCommonDir(root)
+    const b = a && gitCommonDir(procRoot)
+    return a && b && _samePath(a, b) ? root : procCwd
+  } catch { return procCwd }
+}
+
+const _statusFileByDir = new Map()
+function statusFileFor(dir) {
+  const home = os.homedir()
+  const key = `${home}\0${dir}`
+  let f = _statusFileByDir.get(key)
+  if (!f) {
+    f = path.join(home, '.claude', `office-status-${getSessionSlug(dir)}.json`)
+    _statusFileByDir.set(key, f)
+  }
+  return f
+}
 // AVO-148 review fix: STATUS_FILE is now a lazy function so tests can set OFFICE_STATUS_FILE env
 // var after module load and have it take effect per-call (production behavior is byte-identical
 // when the env var is absent — returns the same session-slug path as before).
 // All read/write call sites use STATUS_FILE as a value; they now call getStatusFile() instead.
-function getStatusFile() { return process.env.OFFICE_STATUS_FILE || _STATUS_FILE_DEFAULT }
+function getStatusFile() { return process.env.OFFICE_STATUS_FILE || statusFileFor(sessionDir()) }
+
+// When this session's checkout differs from process.cwd(), the process.cwd() file may be
+// this same session's earlier alias (written before the switch, or by a pre-fix hook).
+// Remove it ONLY with proof of ownership: written by this hook AND stamped with this
+// session's owner hash. Another session's or producer's file is never touched.
+function removeOwnProcessCwdAlias(sessionOwnerHash) {
+  try {
+    if (process.env.OFFICE_STATUS_FILE || !sessionOwnerHash) return
+    const procCwd = process.cwd()
+    if (_samePath(sessionDir(), procCwd)) return
+    const alias = statusFileFor(procCwd)
+    if (!fs.existsSync(alias)) return
+    const parsed = JSON.parse(fs.readFileSync(alias, 'utf-8'))
+    if (parsed && parsed.source === 'claude-cli' && parsed._sessionOwnerHash === sessionOwnerHash) fs.unlinkSync(alias)
+  } catch {}
+}
 
 // ─── Branch-hop ghost cleanup (owner bug 2026-06-11) ──────────────────────────
 // The session slug embeds the git BRANCH, so switching branches mid-session moves the
@@ -173,7 +266,7 @@ function getStatusFile() { return process.env.OFFICE_STATUS_FILE || _STATUS_FILE
 // the same git HEAD per event — so a SLUGGED sibling claiming OUR cwd can only be this
 // checkout's own pre-switch alias. Delete it at the source.
 // Cheap prefilter: the filename's trailing 4-hex cwd-hash must match ours (readdir only);
-// PROOF before unlink: parse the candidate and require _cwd === process.cwd() exactly,
+// PROOF before unlink: parse the candidate and require _cwd === the session checkout exactly,
 // so a 4-hex hash collision with another repo can never delete a foreign live session.
 // The bare office-status.json is NEVER touched (server/POST writes it; scanner has its
 // own bare-file dedup). Fully try/catch'd — cleanup failure never affects processing.
@@ -185,7 +278,7 @@ function cleanupGhostAliases() {
     if (!m) return  // env-overridden / unexpected filename shape → skip the sweep
     const suffix = `-${m[1]}.json`
     const dir = path.dirname(own)
-    const cwd = process.cwd()
+    const cwd = sessionDir()
     for (const f of fs.readdirSync(dir)) {
       if (f === ownName || f === 'office-status.json') continue
       if (!f.startsWith('office-status-') || !f.endsWith(suffix)) continue
@@ -938,32 +1031,57 @@ function statusForPreToolUse(permissionMode) {
 }
 
 // AVO-108: token usage isn't in the hook payload, but `transcript_path` points to a JSONL
-// whose last assistant message carries `usage`. Read ONLY the file tail (64 KB) so cost is
+// whose last assistant message carries `usage`. Read ONLY the file tail so cost is
 // O(tail), not O(transcript) — a 3.6 MB transcript reads in <1 ms. Returns the current
 // context size (input + cache_creation + cache_read) and the last response's output tokens,
 // or null on any failure (never throws — the hook must stay fast and crash-proof).
-function readLatestTokenUsage(transcriptPath, tailBytes = 65536) {
+// The default tail starts at 64 KB and widens to 256 KB, then 1 MB, ONLY while no usage is
+// found: a tool result larger than 64 KB after the last assistant message hid the usage
+// (8 of 300 real transcripts on 2026-12-16; 0 at 256 KB). An explicit `tailBytes` reads
+// exactly that window.
+const TOKEN_TAIL_WINDOWS = [65536, 262144, 1048576]
+function readLatestTokenUsage(transcriptPath, tailBytes) {
   if (!transcriptPath || typeof transcriptPath !== 'string') return null
   try {
     const size = fs.statSync(transcriptPath).size
-    const start = Math.max(0, size - tailBytes)
+    const windows = tailBytes ? [tailBytes] : TOKEN_TAIL_WINDOWS
     const fd = fs.openSync(transcriptPath, 'r')
-    let buf
     try {
-      buf = Buffer.alloc(size - start)
-      fs.readSync(fd, buf, 0, buf.length, start)
+      for (const win of windows) {
+        const start = Math.max(0, size - win)
+        const buf = Buffer.alloc(size - start)
+        fs.readSync(fd, buf, 0, buf.length, start)
+        let usage = null, model = null
+        for (const line of buf.toString('utf-8').split('\n')) {
+          if (!line.trim()) continue
+          let o; try { o = JSON.parse(line) } catch { continue }
+          const m = o && o.message
+          if (m && m.usage && typeof m.usage === 'object') { usage = m.usage; model = m.model || model }
+        }
+        if (usage) {
+          const ctx = (usage.input_tokens || 0) + (usage.cache_creation_input_tokens || 0) + (usage.cache_read_input_tokens || 0)
+          return { ctx, out: usage.output_tokens || 0, model: model || null }
+        }
+        if (start === 0) break  // whole file already read — a wider window finds nothing more
+      }
     } finally { fs.closeSync(fd) }
-    let usage = null, model = null
-    for (const line of buf.toString('utf-8').split('\n')) {
-      if (!line.trim()) continue
-      let o; try { o = JSON.parse(line) } catch { continue }
-      const m = o && o.message
-      if (m && m.usage && typeof m.usage === 'object') { usage = m.usage; model = m.model || model }
-    }
-    if (!usage) return null
-    const ctx = (usage.input_tokens || 0) + (usage.cache_creation_input_tokens || 0) + (usage.cache_read_input_tokens || 0)
-    return { ctx, out: usage.output_tokens || 0, model: model || null }
+    return null
   } catch { return null }
+}
+
+// A token-usage object previously written by this hook, validated before it is carried
+// forward (the status file is untrusted input on read). null for anything malformed.
+function carriedTokens(t) {
+  if (!t || typeof t !== 'object' || Array.isArray(t)) return null
+  const okInt = (n) => Number.isSafeInteger(n) && n >= 0
+  if (!okInt(t.ctx) || !okInt(t.out)) return null
+  return { ctx: t.ctx, out: t.out, model: typeof t.model === 'string' ? t.model.slice(0, 200) : null }
+}
+
+// True when the existing status file was written for THIS session. Carry-forward of
+// tokens/effort requires it, so a new session never inherits another session's meter.
+function sameSessionOwner(existingOwnerHash, sessionOwnerHash) {
+  return typeof sessionOwnerHash === 'string' && !!sessionOwnerHash && existingOwnerHash === sessionOwnerHash
 }
 
 // AVO-102: the model's effort level for this turn (low|medium|high|xhigh|max), carried on
@@ -1054,6 +1172,11 @@ function processEvent(event) {
       && (typeof event.tool_name !== 'string' || !event.tool_name.trim())) return
   if (hookEvent === 'Notification' && (typeof event.tool_name !== 'string' || !event.tool_name.trim())) return
 
+  // Resolve which checkout this session works in (worktree identity) before any status
+  // file path is derived, then drop this session's own process.cwd() alias if it has one.
+  const resolvedDir = resolveSessionDir(event.cwd)
+  _sessionDir = _samePath(resolvedDir, process.cwd()) ? null : resolvedDir
+  removeOwnProcessCwdAlias(sessionOwnerHash)
   // Sweep our own pre-branch-switch alias files first, so the very first event after
   // a `git checkout` removes the ghost before the scanner's next poll can merge it.
   cleanupGhostAliases()
@@ -1066,6 +1189,13 @@ function processEvent(event) {
   const tokens = readLatestTokenUsage(event.transcript_path)
   // AVO-102: effort level for this turn (drives the thinking aura). null when absent.
   const effort = effortLevel(event)
+  // Stop/StopFailure meter fields: this event's values, else the same session's previous ones.
+  const stopMeter = (data) => {
+    const own = sameSessionOwner(data && data._sessionOwnerHash, sessionOwnerHash)
+    const t = tokens || (own ? carriedTokens(data.tokens) : null)
+    const e = effort || (own && HOOK_EFFORT_LEVELS.includes(data.effort) ? data.effort : null)
+    return { ...(t ? { tokens: t } : {}), ...(e ? { effort: e } : {}) }
+  }
 
   let role, task, status, label, hint = null
   let reasonCode = null  // AVO-110: language-neutral blocked-reason; stamped only on a trusted error
@@ -1322,11 +1452,13 @@ function processEvent(event) {
           sfData || {},
           {
             _seq: nextSeq(),
-            _cwd: process.cwd(),
+            _cwd: sessionDir(),
             type: 'office-status',
             agents: updatedAgents,
             activeCount: updatedAgents.filter(a => a.status === 'working' || a.status === 'blocked').length,
             source: 'claude-cli',
+            // The failed turn's latest usage; otherwise the preserved value stands.
+            ...(tokens ? { tokens } : {}),
           },
         )
         const sfDir = path.dirname(getStatusFile())
@@ -1363,7 +1495,7 @@ function processEvent(event) {
           }))
         const output = Object.assign({}, data, {
           _seq: nextSeq(),
-          _cwd: process.cwd(),
+          _cwd: sessionDir(),
           type: 'office-status',
           agents,
           activeCount: 0,
@@ -1422,7 +1554,7 @@ function processEvent(event) {
             _seq: nextSeq(),
             _stopped: true,
             _stoppedAt: Date.now(),
-            _cwd: process.cwd(),
+            _cwd: sessionDir(),
             type: 'office-status',
             agents: doneAgents,
             activeCount,
@@ -1446,6 +1578,9 @@ function processEvent(event) {
             _sessionOwnerHash: typeof data._sessionOwnerHash === 'string' && /^[a-f0-9]{64}$/.test(data._sessionOwnerHash)
               ? data._sessionOwnerHash : null,
             helpers: [],  // turn over — clear all helpers
+            // Stop is when the turn's FINAL usage is in the transcript. Fall back to this
+            // session's previous value (same owner only) so the file never drops the meter.
+            ...stopMeter(data),
           }
           const dir = path.dirname(getStatusFile())
           if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true })
@@ -1460,11 +1595,12 @@ function processEvent(event) {
             activeCount: 0,
             workflow: null,
             source: 'claude-cli',
-            _cwd: process.cwd(),
+            _cwd: sessionDir(),
             _seq: nextSeq(),
             _stopped: true,
             _stoppedAt: Date.now(),
             helpers: [],  // turn over — clear all helpers
+            ...(tokens ? { tokens } : {}),
           }
           const dir = path.dirname(getStatusFile())
           try {
@@ -1499,6 +1635,8 @@ function processEvent(event) {
   let existingStopped = false
   let existingStoppedAt = null
   let existingHelpers = []
+  let existingTokens = null
+  let existingEffort = null
   try {
     const data = JSON.parse(fs.readFileSync(getStatusFile(), 'utf-8'))
     if (hookEvent !== 'UserPromptSubmit' && sessionOwnerMismatch(data, sessionOwnerHash)) return
@@ -1530,6 +1668,8 @@ function processEvent(event) {
     existingStopped = Boolean(data._stopped)
     existingStoppedAt = typeof data._stoppedAt === 'number' ? data._stoppedAt : null
     existingHelpers = Array.isArray(data.helpers) ? data.helpers.filter(h => h && typeof h.id === 'string') : []
+    existingTokens = carriedTokens(data.tokens)
+    existingEffort = HOOK_EFFORT_LEVELS.includes(data.effort) ? data.effort : null
   } catch {}
 
   // A verified owner change means the shared checkout status file is now representing
@@ -1695,9 +1835,12 @@ function processEvent(event) {
     }
   } catch { outHelpers = existingHelpers }
 
+  const carryMeter = sameSessionOwner(existingSessionOwnerHash, sessionOwnerHash)
+  const outTokens = tokens || (carryMeter ? existingTokens : null)
+  const outEffort = effort || (carryMeter ? existingEffort : null)
   const output = {
     _seq: nextSeq(),
-    _cwd: process.cwd(),
+    _cwd: sessionDir(),
     type: 'office-status',
     agents: newAgents,
     activeCount,
@@ -1706,11 +1849,13 @@ function processEvent(event) {
     _workflowPromptId: outWorkflowPromptId,
     source: 'claude-cli',
     helpers: outHelpers,
-    // AVO-108: session token usage (context size + last output). Omitted when null so the
-    // store keeps its last value (presence semantics) — Stop and failed reads don't blank it.
-    ...(tokens ? { tokens } : {}),
-    // AVO-102: effort level for the thinking aura. Presence semantics like tokens.
-    ...(effort ? { effort } : {}),
+    // AVO-108: session token usage (context size + last output). When this event has none
+    // (failed read, or no assistant reply yet) the file keeps THIS session's previous value;
+    // omitted otherwise. Without the carry, the multi-session merge — which takes tokens from
+    // the most recent active session that has them — showed another session's meter.
+    ...(outTokens ? { tokens: outTokens } : {}),
+    // AVO-102: effort level for the thinking aura. Same presence + same-session carry rule.
+    ...(outEffort ? { effort: outEffort } : {}),
     // Carry _stopped/_stoppedAt forward when they are set: a non-UPS event has no
     // authority to clear Stop's idle signal. Without this, a PostToolUse that wins a
     // last-writer-wins race with Stop erases _stopped=true, re-opening the straggler
@@ -1814,5 +1959,9 @@ if (typeof module !== 'undefined') {
     // AVO audit remediation (2026-09-26): exported for unit testing slug parity against
     // office-status-codex.js. Behavior unchanged — this is a test-visibility-only export.
     getSessionSlug,
+    // Worktree identity + token continuity (2026-12-16): exported for unit testing.
+    resolveSessionDir, findGitRoot, gitCommonDir, statusFileFor, removeOwnProcessCwdAlias,
+    carriedTokens, sameSessionOwner, TOKEN_TAIL_WINDOWS,
+    _setSessionDirForTest: (dir) => { _sessionDir = dir || null },
   }
 }

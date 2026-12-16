@@ -41,16 +41,70 @@ function pathsEqual(a, b) {
   return isWin ? a.toLowerCase() === b.toLowerCase() : a === b
 }
 
+// ─── Same-repository membership (ADR-002 amendment 2026-12-16) ─────────────────
+// A session working in a linked git worktree stamps `_cwd` with that worktree, not the
+// project root. It belongs to the project when both checkouts share one git common dir
+// (`<main>/.git`). Only absolute local paths are inspected — never UNC/device paths, so a
+// crafted `_cwd` or `gitdir:` cannot make the server touch a network share — and results
+// are cached briefly with a bounded size (the matcher runs per session file per scan).
+const GIT_COMMON_TTL_MS = 30_000
+const GIT_COMMON_CACHE_MAX = 256
+const gitCommonCache = new Map()
+
+function isLocalAbsolute(p) {
+  return typeof p === 'string' && path.isAbsolute(p) && !p.startsWith('\\\\') && !p.startsWith('//')
+}
+
+function readGitCommonDir(dir) {
+  const dotGit = path.join(dir, '.git')
+  const st = fs.statSync(dotGit)
+  let common
+  if (st.isDirectory()) {
+    common = dotGit
+  } else if (st.isFile()) {
+    const m = fs.readFileSync(dotGit, 'utf-8').trim().match(/^gitdir:\s*(.+)$/)
+    if (!m) return null
+    const gitDir = path.resolve(dir, m[1].trim())
+    if (!isLocalAbsolute(gitDir)) return null
+    common = gitDir
+    try { common = path.resolve(gitDir, fs.readFileSync(path.join(gitDir, 'commondir'), 'utf-8').trim()) } catch { /* not a linked worktree */ }
+    if (!isLocalAbsolute(common)) return null
+  } else {
+    return null
+  }
+  try { return fs.realpathSync.native(common) } catch { return path.resolve(common) }
+}
+
+export function gitCommonDirOf(dir, now = Date.now()) {
+  if (!isLocalAbsolute(dir)) return null
+  const key = path.resolve(dir)
+  if (!isLocalAbsolute(key)) return null
+  const hit = gitCommonCache.get(key)
+  if (hit && now - hit.at < GIT_COMMON_TTL_MS) return hit.common
+  let common = null
+  try { common = readGitCommonDir(key) } catch { common = null }
+  gitCommonCache.delete(key)
+  if (gitCommonCache.size >= GIT_COMMON_CACHE_MAX) gitCommonCache.delete(gitCommonCache.keys().next().value)
+  gitCommonCache.set(key, { common, at: now })
+  return common
+}
+
 // Producers can stamp either the launch directory or its physical path. Resolve
-// only the configured project, never a path supplied by another session.
+// only the configured project, never a path supplied by another session. A linked
+// worktree (or the main checkout) of the project's repository also matches.
 function projectMatcher(projectRoot) {
   const logical = path.resolve(projectRoot)
   let physical = logical
   try { physical = fs.realpathSync.native(logical) } catch { /* Keep literal matching for unavailable roots. */ }
+  let rootCommon
   return cwd => {
     if (typeof cwd !== 'string' || !cwd.trim()) return false
     const candidate = path.resolve(cwd)
-    return pathsEqual(candidate, logical) || pathsEqual(candidate, physical)
+    if (pathsEqual(candidate, logical) || pathsEqual(candidate, physical)) return true
+    if (rootCommon === undefined) rootCommon = gitCommonDirOf(logical)
+    if (!rootCommon) return false
+    const common = gitCommonDirOf(candidate)
+    return !!common && pathsEqual(common, rootCommon)
   }
 }
 
