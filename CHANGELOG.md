@@ -5,6 +5,23 @@ live in `docs/specs/_shipped-log.md`; this file is the high-level story.
 
 Format loosely follows [Keep a Changelog](https://keepachangelog.com).
 
+## v1.7.3 — 2026-12-16 — Worktree sessions show up, and the token meter stays put
+
+### Fixed
+
+- **Worktree sessions of the same project now appear.** A Claude Code CLI session started inside
+  a git worktree was hidden when the office ran from the main checkout, and the other way round.
+  The office now shows sessions from any checkout of the same repository. Other repositories,
+  other clones and submodules stay separate. (Worktree sessions in the Claude desktop app still
+  share one character; that needs a separate fix.)
+- **The token meter no longer goes missing after large tool output.** When a tool result larger
+  than 64 KB followed the last reply, the hook could not find the token count. It now looks
+  further back (up to 1 MB) only when needed. On this machine, 8 of 300 recent sessions were
+  affected before the fix and none after.
+- **The token meter stays with its own session.** Events without token or effort data no longer
+  remove them from the session's status, and the end of a turn records its final count. With
+  several sessions running, the meter no longer switches to another session's numbers.
+
 ## v1.7.2 — 2026-12-04
 
 ### Fixed

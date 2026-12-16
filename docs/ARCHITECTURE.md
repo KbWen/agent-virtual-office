@@ -371,11 +371,12 @@ See also: [ADR-002 — Multi-Worktree Session Design](adr/ADR-002-multi-worktree
 
 ### 跨專案隔離（`_cwd` 過濾）
 
-每個 session 文件包含 `_cwd`（hook 的 `process.cwd()`）。GET `/api/status` handler 過濾規則：
+每個 session 文件包含 `_cwd`（hook 的 `process.cwd()`）。GET `/api/status` handler 過濾規則（同一
+repository 的 worktree 以 git common dir 判定，ADR-002 2026-12-16 修訂）：
 
 ```
 session 文件
-  ├── _cwd 存在且 resolve 後 ≠ projectRoot → 丟棄（其他專案的 session）
+  ├── _cwd 存在、resolve 後 ≠ projectRoot，且不是同一 repository 的 worktree → 丟棄（其他專案的 session）
   ├── _cwd 不存在且文件名不是 office-status.json → 丟棄
   └── 其他 → 納入合併
 ```

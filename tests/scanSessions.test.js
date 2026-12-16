@@ -50,6 +50,90 @@ it('reads native and logical hook roots through a project directory link', () =>
   }
 })
 
+// ─── same-repository worktrees (ADR-002 amendment 2026-12-16) ─────────────────
+
+describe('linked worktrees of the project repository', () => {
+  let dir
+  beforeEach(() => { dir = fs.realpathSync.native(tmpDir()) })
+  afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }) })
+
+  function layout() {
+    const main = path.join(dir, 'main')
+    fs.mkdirSync(path.join(main, '.git', 'worktrees', 'wt'), { recursive: true })
+    fs.writeFileSync(path.join(main, '.git', 'worktrees', 'wt', 'commondir'), '../..\n')
+    const wt = path.join(main, '.claude', 'worktrees', 'wt')
+    fs.mkdirSync(wt, { recursive: true })
+    fs.writeFileSync(path.join(wt, '.git'), `gitdir: ${path.join(main, '.git', 'worktrees', 'wt')}\n`)
+    const other = path.join(dir, 'other')
+    fs.mkdirSync(path.join(other, '.git'), { recursive: true })
+    const modDir = path.join(main, '.git', 'modules', 'lib')
+    fs.mkdirSync(modDir, { recursive: true })
+    const sub = path.join(main, 'lib')
+    fs.mkdirSync(sub)
+    fs.writeFileSync(path.join(sub, '.git'), `gitdir: ${modDir}\n`)
+    const plain = path.join(dir, 'plain')
+    fs.mkdirSync(plain)
+    const unc = path.join(dir, 'unc')
+    fs.mkdirSync(unc)
+    fs.writeFileSync(path.join(unc, '.git'), 'gitdir: \\\\server\\share\\.git\n')
+    return { main, wt, other, sub, plain, unc }
+  }
+  const session = (name, cwd) => writeSession(dir, `office-status-${name}.json`, {
+    type: 'office-status', source: 'claude-cli', _cwd: cwd, _seq: freshSeq(),
+    agents: [{ role: 'dev', status: 'working' }],
+  })
+
+  it('includes main and worktree sessions and excludes other repos, submodules, non-repos and UNC targets', () => {
+    const p = layout()
+    session('a-main', p.main)
+    session('b-wt', p.wt)
+    session('c-other', p.other)
+    session('d-sub', p.sub)
+    session('e-plain', p.plain)
+    session('f-unc', p.unc)
+    session('g-share', '\\\\server\\share\\repo')
+    const result = scanAndMerge(dir, p.main)
+    expect(result.agents.map(a => a.role)).toEqual(['a-main~dev', 'b-wt~dev'])
+    expect(getSessionStats(dir, p.main).hookSessionCount).toBe(2)
+  })
+
+  it('matches the main checkout and sibling worktrees when the office runs inside a worktree', () => {
+    const p = layout()
+    session('a-main', p.main)
+    session('b-wt', p.wt)
+    session('c-other', p.other)
+    const result = scanAndMerge(dir, p.wt)
+    expect(result.agents.map(a => a.role)).toEqual(['a-main~dev', 'b-wt~dev'])
+  })
+
+  it('never touches a UNC path, whether named by _cwd or by a gitdir: line', () => {
+    const p = layout()
+    session('f-unc', p.unc)
+    session('g-share', '\\\\server\\share\\repo')
+    const seen = []
+    const wrap = (name) => {
+      const orig = fs[name]
+      return vi.spyOn(fs, name).mockImplementation((p0, ...rest) => { seen.push(String(p0)); return orig.call(fs, p0, ...rest) })
+    }
+    const origNative = fs.realpathSync.native
+    const nativeSpy = vi.spyOn(fs.realpathSync, 'native').mockImplementation((p0, ...rest) => { seen.push(String(p0)); return origNative.call(fs.realpathSync, p0, ...rest) })
+    const spies = [wrap('statSync'), wrap('readFileSync'), wrap('existsSync'), nativeSpy]
+    try {
+      scanAndMerge(dir, p.main)
+    } finally { for (const s of spies) s.mockRestore() }
+    expect(seen.length).toBeGreaterThan(0)
+    expect(seen.filter(x => x.startsWith('\\\\') || x.startsWith('//'))).toEqual([])
+  })
+
+  it('keeps exact-path matching for a project root that is not a repository', () => {
+    const p = layout()
+    session('a-plain', p.plain)
+    session('b-main', p.main)
+    const result = scanAndMerge(dir, p.plain)
+    expect(result.agents.map(a => a.role)).toEqual(['dev'])
+  })
+})
+
 // ─── stale / future filtering (M3) ────────────────────────────────────────────
 
 describe('stale / future filtering', () => {

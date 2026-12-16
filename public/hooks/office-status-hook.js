@@ -938,32 +938,69 @@ function statusForPreToolUse(permissionMode) {
 }
 
 // AVO-108: token usage isn't in the hook payload, but `transcript_path` points to a JSONL
-// whose last assistant message carries `usage`. Read ONLY the file tail (64 KB) so cost is
+// whose last assistant message carries `usage`. Read ONLY the file tail so cost is
 // O(tail), not O(transcript) — a 3.6 MB transcript reads in <1 ms. Returns the current
 // context size (input + cache_creation + cache_read) and the last response's output tokens,
 // or null on any failure (never throws — the hook must stay fast and crash-proof).
-function readLatestTokenUsage(transcriptPath, tailBytes = 65536) {
+// The default tail starts at 64 KB and widens to 256 KB, then 1 MB, ONLY while no usage is
+// found: a tool result larger than 64 KB after the last assistant message hid the usage
+// (8 of 300 real transcripts on 2026-12-16; 0 at 256 KB). An explicit `tailBytes` reads
+// exactly that window.
+const TOKEN_TAIL_WINDOWS = [65536, 262144, 1048576]
+function readLatestTokenUsage(transcriptPath, tailBytes) {
   if (!transcriptPath || typeof transcriptPath !== 'string') return null
   try {
     const size = fs.statSync(transcriptPath).size
-    const start = Math.max(0, size - tailBytes)
+    const windows = tailBytes ? [tailBytes] : TOKEN_TAIL_WINDOWS
     const fd = fs.openSync(transcriptPath, 'r')
-    let buf
     try {
-      buf = Buffer.alloc(size - start)
-      fs.readSync(fd, buf, 0, buf.length, start)
+      let buf = Buffer.alloc(0)
+      let covered = size  // bytes [covered, size) are already in buf
+      for (const win of windows) {
+        const start = Math.max(0, size - win)
+        if (start < covered) {
+          const more = Buffer.alloc(covered - start)
+          fs.readSync(fd, more, 0, more.length, start)
+          buf = Buffer.concat([more, buf])
+          covered = start
+        }
+        // Scan backwards: the latest usage line is usually within the last few lines, so
+        // most reads parse very little. Model falls back to the nearest earlier usage line.
+        let usage = null, model = null
+        const lines = buf.toString('utf-8').split('\n')
+        for (let k = lines.length - 1; k >= 0; k--) {
+          const line = lines[k]
+          if (!line.includes('"usage"')) continue
+          let o; try { o = JSON.parse(line) } catch { continue }
+          const m = o && o.message
+          if (!(m && m.usage && typeof m.usage === 'object')) continue
+          if (!usage) usage = m.usage
+          if (m.model) { model = m.model; break }
+        }
+        if (usage) {
+          const ctx = (usage.input_tokens || 0) + (usage.cache_creation_input_tokens || 0) + (usage.cache_read_input_tokens || 0)
+          return { ctx, out: usage.output_tokens || 0, model: model || null }
+        }
+        if (start === 0) break  // whole file already read — a wider window finds nothing more
+      }
     } finally { fs.closeSync(fd) }
-    let usage = null, model = null
-    for (const line of buf.toString('utf-8').split('\n')) {
-      if (!line.trim()) continue
-      let o; try { o = JSON.parse(line) } catch { continue }
-      const m = o && o.message
-      if (m && m.usage && typeof m.usage === 'object') { usage = m.usage; model = m.model || model }
-    }
-    if (!usage) return null
-    const ctx = (usage.input_tokens || 0) + (usage.cache_creation_input_tokens || 0) + (usage.cache_read_input_tokens || 0)
-    return { ctx, out: usage.output_tokens || 0, model: model || null }
+    return null
   } catch { return null }
+}
+
+// A token-usage object previously written by this hook, validated before it is carried
+// forward (the status file is untrusted input on read). null for anything malformed.
+function carriedTokens(t) {
+  if (!t || typeof t !== 'object' || Array.isArray(t)) return null
+  const okInt = (n) => Number.isSafeInteger(n) && n >= 0
+  if (!okInt(t.ctx) || !okInt(t.out)) return null
+  return { ctx: t.ctx, out: t.out, model: typeof t.model === 'string' ? t.model.slice(0, 200) : null }
+}
+
+// True when the existing status file was written for THIS session. Carry-forward of
+// tokens/effort requires it, so a new session never inherits another session's meter.
+function sameSessionOwner(existingOwnerHash, sessionOwnerHash) {
+  return typeof sessionOwnerHash === 'string' && !!sessionOwnerHash && existingOwnerHash === sessionOwnerHash
 }
 
 // AVO-102: the model's effort level for this turn (low|medium|high|xhigh|max), carried on
@@ -1066,6 +1103,13 @@ function processEvent(event) {
   const tokens = readLatestTokenUsage(event.transcript_path)
   // AVO-102: effort level for this turn (drives the thinking aura). null when absent.
   const effort = effortLevel(event)
+  // Stop/StopFailure meter fields: this event's values, else the same session's previous ones.
+  const stopMeter = (data) => {
+    const own = sameSessionOwner(data && data._sessionOwnerHash, sessionOwnerHash)
+    const t = tokens || (own ? carriedTokens(data.tokens) : null)
+    const e = effort || (own && HOOK_EFFORT_LEVELS.includes(data.effort) ? data.effort : null)
+    return { ...(t ? { tokens: t } : {}), ...(e ? { effort: e } : {}) }
+  }
 
   let role, task, status, label, hint = null
   let reasonCode = null  // AVO-110: language-neutral blocked-reason; stamped only on a trusted error
@@ -1329,6 +1373,11 @@ function processEvent(event) {
             source: 'claude-cli',
           },
         )
+        // Meter: this event's values, else the same session's previous ones — never a
+        // value inherited from a file another (or an unknown, legacy) session wrote.
+        delete sfOutput.tokens
+        delete sfOutput.effort
+        Object.assign(sfOutput, stopMeter(sfData))
         const sfDir = path.dirname(getStatusFile())
         if (!fs.existsSync(sfDir)) fs.mkdirSync(sfDir, { recursive: true })
         const sfJson = JSON.stringify(sfOutput, null, 2)
@@ -1446,6 +1495,9 @@ function processEvent(event) {
             _sessionOwnerHash: typeof data._sessionOwnerHash === 'string' && /^[a-f0-9]{64}$/.test(data._sessionOwnerHash)
               ? data._sessionOwnerHash : null,
             helpers: [],  // turn over — clear all helpers
+            // Stop is when the turn's FINAL usage is in the transcript. Fall back to this
+            // session's previous value (same owner only) so the file never drops the meter.
+            ...stopMeter(data),
           }
           const dir = path.dirname(getStatusFile())
           if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true })
@@ -1465,6 +1517,7 @@ function processEvent(event) {
             _stopped: true,
             _stoppedAt: Date.now(),
             helpers: [],  // turn over — clear all helpers
+            ...(tokens ? { tokens } : {}),
           }
           const dir = path.dirname(getStatusFile())
           try {
@@ -1499,6 +1552,8 @@ function processEvent(event) {
   let existingStopped = false
   let existingStoppedAt = null
   let existingHelpers = []
+  let existingTokens = null
+  let existingEffort = null
   try {
     const data = JSON.parse(fs.readFileSync(getStatusFile(), 'utf-8'))
     if (hookEvent !== 'UserPromptSubmit' && sessionOwnerMismatch(data, sessionOwnerHash)) return
@@ -1530,6 +1585,8 @@ function processEvent(event) {
     existingStopped = Boolean(data._stopped)
     existingStoppedAt = typeof data._stoppedAt === 'number' ? data._stoppedAt : null
     existingHelpers = Array.isArray(data.helpers) ? data.helpers.filter(h => h && typeof h.id === 'string') : []
+    existingTokens = carriedTokens(data.tokens)
+    existingEffort = HOOK_EFFORT_LEVELS.includes(data.effort) ? data.effort : null
   } catch {}
 
   // A verified owner change means the shared checkout status file is now representing
@@ -1695,6 +1752,9 @@ function processEvent(event) {
     }
   } catch { outHelpers = existingHelpers }
 
+  const carryMeter = sameSessionOwner(existingSessionOwnerHash, sessionOwnerHash)
+  const outTokens = tokens || (carryMeter ? existingTokens : null)
+  const outEffort = effort || (carryMeter ? existingEffort : null)
   const output = {
     _seq: nextSeq(),
     _cwd: process.cwd(),
@@ -1706,11 +1766,13 @@ function processEvent(event) {
     _workflowPromptId: outWorkflowPromptId,
     source: 'claude-cli',
     helpers: outHelpers,
-    // AVO-108: session token usage (context size + last output). Omitted when null so the
-    // store keeps its last value (presence semantics) — Stop and failed reads don't blank it.
-    ...(tokens ? { tokens } : {}),
-    // AVO-102: effort level for the thinking aura. Presence semantics like tokens.
-    ...(effort ? { effort } : {}),
+    // AVO-108: session token usage (context size + last output). When this event has none
+    // (failed read, or no assistant reply yet) the file keeps THIS session's previous value;
+    // omitted otherwise. Without the carry, the multi-session merge — which takes tokens from
+    // the most recent active session that has them — showed another session's meter.
+    ...(outTokens ? { tokens: outTokens } : {}),
+    // AVO-102: effort level for the thinking aura. Same presence + same-session carry rule.
+    ...(outEffort ? { effort: outEffort } : {}),
     // Carry _stopped/_stoppedAt forward when they are set: a non-UPS event has no
     // authority to clear Stop's idle signal. Without this, a PostToolUse that wins a
     // last-writer-wins race with Stop erases _stopped=true, re-opening the straggler
@@ -1814,5 +1876,7 @@ if (typeof module !== 'undefined') {
     // AVO audit remediation (2026-09-26): exported for unit testing slug parity against
     // office-status-codex.js. Behavior unchanged — this is a test-visibility-only export.
     getSessionSlug,
+    // Token-meter continuity (2026-12-16): exported for unit testing.
+    carriedTokens, sameSessionOwner, TOKEN_TAIL_WINDOWS,
   }
 }
