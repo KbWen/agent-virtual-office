@@ -10,7 +10,7 @@ import path from 'node:path'
 
 vi.setConfig({ testTimeout: 60_000 })
 
-const BARE = /\b(?:npx|bunx|pnpm\s+dlx|yarn\s+dlx|npm\s+(?:i|install|add|exec))(?:\s+-{1,2}[\w-]+)*\s+agent-virtual-office\b/
+const BARE = /\b(?:npx|bunx|pnpm\s+(?:dlx|add|i|install)|yarn\s+(?:dlx|add|global\s+add)|npm\s+(?:i|install|add|exec))(?:\s+-{1,2}[\w-]+)*(?:\s+|\s+--package=)agent-virtual-office\b/
 const read = file => fs.readFileSync(path.resolve(file), 'utf8')
 const walk = dir => fs.readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
   const full = path.join(dir, entry.name)
@@ -18,6 +18,16 @@ const walk = dir => fs.readdirSync(dir, { withFileTypes: true }).flatMap(entry =
 })
 
 describe('install command form', () => {
+  it.each([
+    'yarn add agent-virtual-office', 'yarn global add agent-virtual-office', 'pnpm add -g agent-virtual-office',
+    'npx --package=agent-virtual-office office', 'npm i -g agent-virtual-office', 'npx agent-virtual-office',
+  ])('the guard catches %s', line => expect(BARE.test(line)).toBe(true))
+
+  it('the guard allows the GitHub form', () => {
+    expect(BARE.test('npx github:KbWen/agent-virtual-office setup')).toBe(false)
+    expect(BARE.test('npx --package=github:KbWen/agent-virtual-office office')).toBe(false)
+  })
+
   it('never names the bare npm package in src/, bin/, public/ or server.mjs', () => {
     const offenders = ['src', 'bin', 'public'].flatMap(walk).concat('server.mjs')
       .filter(file => /\.(m?[jt]sx?|cjs|json|html|md|txt|webmanifest|sh|ps1)$/.test(file))
