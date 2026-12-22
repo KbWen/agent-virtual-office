@@ -12,7 +12,7 @@
   - Task Isolation: `.agentcortex/context/work/<worklog-key>.md`
   - Active Work Log Path: derive <worklog-key> from the raw branch name using filesystem-safe normalization before any gate checks.
   - Workflows & Policies: `.agent/workflows/*.md`, `.agent/rules/*.md`
-- **Last Updated**: 2026-12-22T09:05:24Z
+- **Last Updated**: 2026-12-22T09:20:37Z
 - **Last Verified**: 2026-12-22
 - **Update Sequence**: 172
 - **ADR Index**:
@@ -29,7 +29,7 @@
   - docs/adr/ADR-011-signal-driven-planning-location.md — Accepted 2026-10-19: narrowly scoped real-planning location intent; applies_to: planningPod/store/movementSystem/AgentCharacter
   - .agentcortex/adr/ADR-001-vnext-self-managed-architecture.md — framework scaffold mirror of ADR-001
 - **Active Backlog**: `docs/specs/_product-backlog.md`
-  - **As of 2026-12-22** the backlog file is the count of record, not this paragraph: 10 open rows — AVO-202, 205, 204, 203, 201 (In Progress: runtime merged behind `offHoursEnabled=false`, owner capture approval pending), 200, 207 (In Progress), 124, 211, 221. The 2026-06-15 line below is history.
+  - **As of 2026-12-22** the backlog file is the count of record, not this paragraph: 23 open rows after the tidy of that day (order of work and owner decisions are at the top of the file; delivered rows and the 2026-06-19 sections were rotated to `_shipped-log.md`). AVO-201 is In Progress (runtime merged behind `offHoursEnabled=false`, owner capture approval pending); AVO-222 (status from session logs) is the proposed next large item. The 2026-06-15 line below is history.
   - **As of 2026-06-15 cleanup** — **no-"Deferred" hygiene rule**: every item is DO / REFINE / CLOSE, never parked. **3 open on-mission items**: AVO-160 (sprite-asset pipeline, P3) · AVO-124 (sprite cosmetics, P3) · AVO-141 (comms rail optimization, P2). 54 Done/Shipped rows rotated to `_shipped-log.md` (AVO-101+ wave). **11 items Cancelled**: 7 off-mission per **ADR-006** (cost/observability/analytics out of scope) + AVO-142/144 (rejected by ADR-005/004) + AVO-112 (eureka cascade — honesty flaw: real eureka can't cluster in 10s) + AVO-137 (density-layer — glance-default already shipped, zen far-view not a target). Drift reconciled: AVO-147 stale-"In Progress"→Done, AVO-120 stale-"Pending"→Cancelled. The highest next-value work (sprite ART, dialogue/text 台詞文字) is intentionally **unticketed** until scoped — do not backfill busywork (REDUCE-not-add). Pre-AVO historical notes below retained for provenance only.
   - 15 features across 5 themes (historical, pre-AVO): 辦公室生命感、資訊密度、互動性、整合延伸、視覺升級
   - **Done (branch `fix/agent-inspector-hooks-crash`, 2026-04-02)**:
@@ -161,6 +161,7 @@
 ### Ship-claude-hopeful-mahavira-1c200c-2026-12-22
 - Feature wave: AVO-201 runtime behind `offHoursEnabled=false` (quiet night/weekend blinds clipped inside each window, softer room glow, OVERTIME chip only with fresh real work; flag off is today's office); AVO-215 inspector header name cut by measured width before the close target; AVO-216 Activity Feed bounded above the control bar including its "Waiting on you" strip; review of v1.7.1..v1.7.4 fixed Ctrl/Cmd/Alt chords acting as office shortcuts (AVO-218), key-repeat re-poking a focused agent (AVO-219) and load-sensitive test timeouts plus a non-portable tar call (AVO-220); AVO-221 recorded.
 - Verification: 189 files / 3235 tests passed, build and bundle budget PASS (+1.91%); headless Chrome before/after measurements for AVO-215/216 and `scripts/verify-off-hours.mjs` over 4 views x 4 scenarios (docs/reviews/2026-12-22-wave/). Not done: owner approval of the off-hours look (very faint at normal size), flag enablement, merge and release are not assumed here.
+- Backlog: a second review sweep added AVO-222 to AVO-231; 23 shipped rows and three finished sections rotated to the shipped log; AVO-163 and the AVO-184 remainder closed; AVO-168, 170 and 181 refined into open rows.
 
 ### Ship-feat-codex-token-meter-2026-12-16
 - v1.7.4 release cut (PR #280): native Codex sessions show the token meter (ctx = input_tokens incl. cached; post-compaction total - output; same 64 KB -> 1 MB tail; same-session carry), plus the CHANGELOG for #281 (desktop worktree sessions get their own status file). package.json + both lockfile root fields 1.7.3 -> 1.7.4.
