@@ -295,7 +295,8 @@ export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
 
   // ─── Full mode: standard control panel ───
   return (
-    <div className="fixed bottom-0 left-0 right-0 bg-white/90 dark:bg-gray-900/90 backdrop-blur border-t border-gray-200 dark:border-gray-700 px-3 py-1.5 text-xs select-none z-50">
+    // The bar is a stacking context, so it has to outrank the feed button (z-50) while Settings is open.
+    <div className={`fixed bottom-0 left-0 right-0 bg-white/90 dark:bg-gray-900/90 backdrop-blur border-t border-gray-200 dark:border-gray-700 px-3 py-1.5 text-xs select-none ${showSettings ? 'z-[60]' : 'z-50'}`}>
       {/* Onboarding popover */}
       {showInfo && (
         <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-72 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg text-xs z-50">
