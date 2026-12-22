@@ -16,7 +16,7 @@ const statusOptions = ['idle', 'working', 'blocked', 'done']
 // existing importers (NarrowRoster, tests). NOTE: `export { x } from './m'` alone re-exports without
 // binding x into THIS module's scope — the component's internal calls would then crash with
 // "x is not defined" (regression caught only by actually loading the page).
-import { taskChipLabel, blockedReasonLabel, blockedReasonGlyph, formatTokens, agentLineLabel, attentionStripState, controlPanelPresenceRows, shouldShowWatchdogDiag, isRafDebugEnabled, healthDotState, healthDotDetail } from './controlPanelLabels.js'
+import { taskChipLabel, blockedReasonLabel, blockedReasonGlyph, formatTokens, agentLineLabel, attentionStripState, controlPanelPresenceRows, shouldShowWatchdogDiag, isRafDebugEnabled, healthDotState, healthDotDetail, labelToneForStatus } from './controlPanelLabels.js'
 import { requestAppearance } from '../systems/characterAppearance'
 import { safeGet, safeSet } from '../utils/safeStorage.js'
 import { useOfficeAppearance } from './CharacterBody.jsx'
@@ -448,7 +448,8 @@ export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
         <div className="flex items-center gap-3 flex-1 overflow-x-auto">
           {presence.rows.map(({ agent, ext, status }) => {
             const name = agentDisplayName(agent.id)
-            const label = ext ? agentLineLabel(ext, t) : behaviorLabel(agent.behavior)
+            const attentionRow = status === 'blocked' || status === 'awaiting-approval'
+            const label = ext || attentionRow ? agentLineLabel({ ...ext, status }, t) : behaviorLabel(agent.behavior)
             return (
               <div key={agent.id} className="flex items-center gap-1 shrink-0" title={`${name}: ${ext ? (blockedReasonLabel(ext) || taskChipLabel(ext.task) || ext.status) : agent.behavior}`}>
                 <span className="inline-block w-2.5 h-2.5 rounded-full border border-white/50" style={{ backgroundColor: agent.color }} />
@@ -457,7 +458,7 @@ export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
                 {ext && blockedReasonGlyph(ext) && (
                   <span aria-hidden="true" title={blockedReasonLabel(ext) || ''}>{blockedReasonGlyph(ext)}</span>
                 )}
-                <span className={ext ? 'text-emerald-600 dark:text-emerald-400 font-medium' : 'text-gray-500 dark:text-gray-400'}>{label}</span>
+                <span className={ext || attentionRow ? `${labelToneForStatus(status)} font-medium` : 'text-gray-500 dark:text-gray-400'}>{label}</span>
                 <span className="inline-block w-1.5 h-1.5 rounded-full ml-0.5" style={{ backgroundColor: STATUS_COLORS[status] || '#888' }} aria-hidden="true" />
                 <span className="sr-only">{status}</span>
               </div>
