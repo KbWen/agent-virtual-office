@@ -259,6 +259,7 @@ export default function NarrowRoster() {
   const activeCount = sorted.filter((r) => !isIdleStatus(r.status)).length
   const blockedNames = sorted.filter((r) => r.status === 'blocked' || r.status === 'awaiting-approval').map((r) => agentDisplayName(r.id))
   const team = teamStatus({ blockedNames, activeWorkflow, activeCount })
+  const waitingLabel = t('chat.stripLabel', 'Waiting on you:')
   const totalDone = Object.values(doneCounts).reduce((a, b) => a + (b || 0), 0)
   const quiet = activeCount === 0
 
@@ -318,7 +319,7 @@ export default function NarrowRoster() {
           aria-live="polite"
         >
           {team.kind === 'blocked'
-            ? `⚠ ${t('chat.teamBlocked', 'Waiting on you')}: ${team.names.join(', ')}`
+            ? `⚠ ${waitingLabel}${waitingLabel.endsWith('：') ? '' : ' '}${team.names.join(', ')}`
             : team.kind === 'workflow'
               ? `${t('chat.teamNow', 'Now')}: ${team.workflow} · ${team.activeCount} ${t('chat.online', 'active')}`
               : `${team.activeCount} ${t('chat.online', 'active')}`}

@@ -566,7 +566,7 @@ export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
                 )}
                 <span className={ext || attentionRow ? `${labelToneForStatus(status)} font-medium` : 'text-gray-500 dark:text-gray-400'}>{label}</span>
                 <span className="inline-block w-1.5 h-1.5 rounded-full ml-0.5" style={{ backgroundColor: STATUS_COLORS[status] || '#888' }} aria-hidden="true" />
-                <span className="sr-only">{status}</span>
+                <span className="sr-only">{t(`statusLabels.${status}`, status)}</span>
               </div>
             )
           })}

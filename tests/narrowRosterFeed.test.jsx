@@ -25,7 +25,7 @@ vi.mock('../src/systems/store', async (importOriginal) => {
 })
 
 const storeModule = await import('../src/systems/store')
-const { charName } = await import('../src/i18n.js')
+const { charName, setLocale } = await import('../src/i18n.js')
 const { default: NarrowRoster } = await import('../src/components/NarrowRoster.jsx')
 
 const entry = (id, agentId, text) => ({ id, agentId, type: 'status', origin: 'hook', status: 'working', text, label: text, timestamp: Date.now() })
@@ -110,5 +110,15 @@ describe('list view feed rows', () => {
   it('lets a long agent name truncate so the time stays in the row', () => {
     const html = render()
     expect(feedOf(html)).toMatch(new RegExp(`class="[^"]*\\bmin-w-0\\b[^"]*\\btruncate\\b[^"]*"[^>]*>${charName('dev')}<`))
+  })
+})
+
+describe('list view team strip', () => {
+  it('uses a full-width colon in zh-TW', () => {
+    fakeState.externalStatus = { dev: { status: 'blocked' } }
+    setLocale('zh-TW')
+    const html = render()
+    setLocale('en')
+    expect(html).toContain('⚠ 需要你看一眼：開發者')
   })
 })

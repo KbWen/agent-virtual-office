@@ -15,6 +15,7 @@ vi.mock('../src/systems/store', async (importOriginal) => {
   return { ...real, useOfficeStore }
 })
 const { default: ControlPanel } = await import('../src/components/ControlPanel.jsx')
+const { setLocale } = await import('../src/i18n.js')
 
 const agent = (id, status = 'idle') => ({ id, status, behavior: 'typing', color: '#1D9E75' })
 const agents = [agent('pm', 'working'), agent('arch', 'awaiting-approval'), agent('dev', 'working'), agent('ops', 'blocked'), agent('qa', 'blocked'), agent('res', 'awaiting-approval')]
@@ -61,6 +62,16 @@ describe('bar label colour and words', () => {
     expect(html).toContain('<span class="text-emerald-600 dark:text-emerald-400 font-medium">/plan</span>')
     expect(html).toMatch(/title="Architect: Bash"/)
     // The state is still never colour alone: sr-only status text stays.
-    expect(html).toContain('<span class="sr-only">awaiting-approval</span>')
+    expect(html).toContain('<span class="sr-only">Waiting for approval</span>')
+    expect(html).toContain('<span class="sr-only">Blocked</span>')
+  })
+
+  it('reads the status words in the screen language', () => {
+    setLocale('zh-TW')
+    const html = renderToStaticMarkup(<ControlPanel />)
+    setLocale('en')
+    expect(html).toContain('<span class="sr-only">等你核准</span>')
+    expect(html).toContain('<span class="sr-only">卡住了</span>')
+    expect(html).not.toMatch(/<span class="sr-only">(blocked|awaiting-approval)<\/span>/)
   })
 })
