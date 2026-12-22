@@ -19,6 +19,7 @@ import {
   startIdleGapInference,
   _resetIdleGapState,
 } from '../src/inference/idleGapInfer.js'
+import { useOfficeStore } from '../src/systems/store.js'
 
 // Minimal store shim — mimics zustand by putting applyExternalStatus IN state.
 function makeStore(initialAgents = {}) {
@@ -284,5 +285,35 @@ describe('idleGapInfer — stop() prunes evicted agents (fix #3)', () => {
     // Evict all agents
     store.setAgents({})
     expect(() => stop()).not.toThrow()
+  })
+})
+
+describe('idle-gap inference — a guess never extends expiry (AVO-244)', () => {
+  const apply = (updates, meta) => useOfficeStore.getState().applyExternalStatus(updates, meta)
+  const expiresAt = () => useOfficeStore.getState().externalStatus.dev.expiresAt
+  const inferred = { source: 'idle-gap-infer', hasWorkflow: false }
+
+  beforeEach(() => useOfficeStore.setState({ externalStatus: {} }))
+
+  it('keeps the expiry the last real signal set', () => {
+    apply([{ agentId: 'dev', status: 'working', task: 'Bash' }])
+    const real = expiresAt()
+    vi.advanceTimersByTime(60_000)
+    apply([{ agentId: 'dev', status: 'thinking', task: 'Bash' }], inferred)
+    expect(useOfficeStore.getState().externalStatus.dev.status).toBe('thinking')
+    expect(expiresAt()).toBe(real)
+  })
+
+  it('a later real signal still moves it', () => {
+    apply([{ agentId: 'dev', status: 'working', task: 'Bash' }])
+    apply([{ agentId: 'dev', status: 'thinking', task: 'Bash' }], inferred)
+    vi.advanceTimersByTime(60_000)
+    apply([{ agentId: 'dev', status: 'working', task: 'Edit' }])
+    expect(expiresAt()).toBe(Date.now() + 300_000)
+  })
+
+  it('gets the normal expiry when there is no earlier entry', () => {
+    apply([{ agentId: 'dev', status: 'thinking' }], inferred)
+    expect(expiresAt()).toBe(Date.now() + 300_000)
   })
 })

@@ -466,7 +466,9 @@ function buildExtEntry(prevExt, u, now, isInferred = false) {
     ...carryFields,
     activeFile: nextActiveFile,
     activeFileAt,
-    expiresAt: u.status === 'done' ? now + 10000 : now + 300000,
+    // AVO-244: a guess about silence keeps the expiry the last real signal set.
+    expiresAt: isInferred && Number.isFinite(prevExt?.expiresAt) ? prevExt.expiresAt
+      : u.status === 'done' ? now + 10000 : now + 300000,
     changedAt: (sigChanged && !isInferred) ? now : (Number.isFinite(prevExt?.changedAt) ? prevExt.changedAt : now),
   }
   return { entry, sigChanged }
