@@ -149,6 +149,25 @@ The hook auto-detects the current git branch slug, writes `~/.claude/office-stat
 
 ---
 
+### Capture marker (debugging, off by default)
+
+When the file `~/.claude/office-hook-capture` exists, the Claude hook appends every raw event —
+prompts, tool input and tool output included — to `~/.claude/office-hook-capture.jsonl`, rotating
+once to `office-hook-capture.jsonl.1`. Delete the marker to stop capturing. `uninstall` removes the
+marker and both capture files. See [capture mode](../README.md#opt-in-capture-mode-avo-153).
+
+### Uninstall
+
+```bash
+npx github:KbWen/agent-virtual-office uninstall
+```
+
+The hook registrations are removed from `~/.claude/settings.json` first, then the hook script and
+the files the office created under `~/.claude` (status, capture and session-launch files). Hook
+backups are kept and listed. If the settings file cannot be read or written, or an edited hook entry
+still runs the script, the script is kept, the output says what is left, and the command exits
+non-zero.
+
 ### Claude lifecycle coverage and limits
 
 | Evidence | Office behavior | Limits |

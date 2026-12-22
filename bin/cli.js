@@ -118,6 +118,11 @@ function isPlainObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
+// Some Windows editors save a UTF-8 byte-order mark, which JSON.parse rejects.
+function parseJsonSettings(contents) {
+  return JSON.parse(String(contents).replace(/^\uFEFF/, ''))
+}
+
 function shellQuotePowerShell(value) {
   return "'" + value.replace(/'/g, "''") + "'"
 }
@@ -143,7 +148,7 @@ function readGeminiSettings(settingsPath) {
     if (!error || error.code !== 'ENOENT') throw error
   }
   if (exists) {
-    settings = JSON.parse(fs.readFileSync(settingsPath, 'utf8'))
+    settings = parseJsonSettings(fs.readFileSync(settingsPath, 'utf8'))
     if (!isPlainObject(settings)) throw new Error('settings.json root must be an object')
   }
   if (settings.hooks !== undefined && !isPlainObject(settings.hooks)) {
@@ -322,7 +327,7 @@ function validateProjectClaudeSettings(projectRoot) {
     throw new Error('cannot inspect project Claude settings safely')
   }
   if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('unsafe project Claude settings path')
-  const settings = JSON.parse(fs.readFileSync(file, 'utf8'))
+  const settings = parseJsonSettings(fs.readFileSync(file, 'utf8'))
   if (!isPlainObject(settings) || (settings.hooks !== undefined && !isPlainObject(settings.hooks))) {
     throw new Error('unsupported project Claude settings structure')
   }
@@ -417,7 +422,7 @@ function removeKnownProjectClaudeHooks(projectRoot) {
   if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('unsafe project Claude settings path')
   let original
   try { original = fs.readFileSync(file) } catch { throw new Error('cannot read project Claude settings safely') }
-  const settings = JSON.parse(original.toString('utf8'))
+  const settings = parseJsonSettings(original)
   if (!isPlainObject(settings) || (settings.hooks !== undefined && !isPlainObject(settings.hooks))) {
     throw new Error('unsupported project Claude settings structure')
   }
@@ -477,7 +482,7 @@ function readCodexHooks(file) {
   if (exists) {
     const stat = fs.lstatSync(file)
     if (stat.isSymbolicLink() || !stat.isFile()) throw new Error('unsafe hooks.json path')
-    settings = JSON.parse(fs.readFileSync(file, 'utf8'))
+    settings = parseJsonSettings(fs.readFileSync(file, 'utf8'))
     if (!isPlainObject(settings)) throw new Error('hooks.json root must be an object')
   }
   if (settings.hooks !== undefined && !isPlainObject(settings.hooks)) throw new Error('hooks.json hooks must be an object')
@@ -697,7 +702,7 @@ function runCodexProjectCommand(action) {
   else removeCodexRegistrations(parsed.settings, command)
   const updated = JSON.stringify(parsed.settings, null, 2)
   const oldBytes = parsed.exists ? fs.readFileSync(settingsPath) : null
-  const settingsChanged = action === 'setup' || (parsed.exists && JSON.stringify(JSON.parse(oldBytes.toString('utf8'))) !== JSON.stringify(parsed.settings))
+  const settingsChanged = action === 'setup' || (parsed.exists && JSON.stringify(parseJsonSettings(oldBytes)) !== JSON.stringify(parsed.settings))
   let settingsBackupHash = ownership.parsed.settingsBackupHash
   if (action === 'setup') {
     let backupBytes = null
@@ -914,7 +919,7 @@ function runGeminiProjectCommand(action) {
     settingsChanged = !parsed.exists
     // Compare parsed values to avoid changing an already-installed file's bytes on repeat setup.
     if (parsed.exists) {
-      try { settingsChanged = JSON.stringify(JSON.parse(fs.readFileSync(settingsPath, 'utf8'))) !== JSON.stringify(settings) } catch { settingsChanged = true }
+      try { settingsChanged = JSON.stringify(parseJsonSettings(fs.readFileSync(settingsPath, 'utf8'))) !== JSON.stringify(settings) } catch { settingsChanged = true }
     }
   }
 
@@ -1036,7 +1041,7 @@ if (command === 'setup') {
   if (fs.existsSync(settingsPath)) {
     try {
       settingsOriginalBytes = fs.readFileSync(settingsPath)
-      const parsed = JSON.parse(settingsOriginalBytes.toString('utf-8'))
+      const parsed = parseJsonSettings(settingsOriginalBytes)
       if (!isPlainObject(parsed)) throw new Error('settings root must be an object')
       settings = parsed
     } catch (e) {
@@ -1140,6 +1145,101 @@ if (command === 'setup') {
 }
 
 // ─── uninstall: remove hooks ───
+
+// Names this tool creates directly inside ~/.claude. Each pattern is anchored to the tool's own
+// prefix and suffix shape, so a user's file next to them never matches.
+const CLAUDE_OWNED_FILES = [
+  /^office-status(-[^.]+)?\.json(\.(tmp|rollback)\.\d+\.[a-z0-9]+)?$/,
+  /^office-skill-[^.]+\.json(\.tmp\.\d+\.[a-z0-9]+)?$/,
+  /^office-lang(\.tmp\.\d+\.[a-z0-9]+)?$/,
+  /^office-hook-capture(\.jsonl(\.1)?)?$/,
+  /^office-status-hook\.js\.tmp\.\d+\.[a-z0-9]+$/,
+  /^\.office-status-codex-hook-[0-9a-f]{24}\.(state(\.tmp\.\d+\.[0-9a-f]{12})?|lock(\.stale\.\d+\.[0-9a-f]{12})?)$/,
+  /^office-status-gemini-[0-9a-f]{24}\.json(\.lock|\.\d+\.[0-9a-f]{16}\.tmp)$/,
+  /^office-status-antigravity-[0-9a-f]{24}\.json(\.antigravity-lock|\.tmp-[0-9a-f-]{36})$/,
+]
+// The Claude hook's write lock is a directory holding one `owner` file.
+const CLAUDE_LOCK_DIR = /^office-status(-[^.]+)?\.json\.lock(\.stale\.\d+\.\d+\.[a-z0-9]+)?$/
+const LAUNCH_RECORD_FILES = /^[0-9a-f]{64}\.json(\.\d+\.[0-9a-f]+\.tmp)?$/
+const CLAUDE_HOOK_BACKUP = /^office-status-hook\.js\.avo-claude-backup(\.[0-9a-f]{64})?$/
+
+// True when any command under `hooks` still names the script, by full path or a home shorthand.
+function referencesHomeScript(value, scriptPath) {
+  if (typeof value === 'string') {
+    const fold = text => {
+      const slashed = text.replace(/\\/g, '/')
+      return process.platform === 'win32' ? slashed.toLowerCase() : slashed
+    }
+    const text = fold(value)
+    const tail = fold('/.claude/' + path.basename(scriptPath))
+    return text.includes(fold(scriptPath)) ||
+      ['~', '$HOME', '${HOME}', '%USERPROFILE%', '$env:USERPROFILE'].some(home => text.includes(fold(home) + tail))
+  }
+  return value !== null && typeof value === 'object' &&
+    Object.values(value).some(item => referencesHomeScript(item, scriptPath))
+}
+
+// Removes the exact hook registrations. Returns the remaining `hooks` value, or exits before
+// anything has been deleted when the settings cannot be read or written.
+function removeClaudeRegistrations(settingsPath, hookDest) {
+  const abort = reason => {
+    console.error(`  Error: ${reason}: ${settingsPath}`)
+    console.error('  Nothing was removed. Any hook registrations are still in that file, and the hook script stays at:')
+    console.error('    ' + hookDest)
+    console.error('  Fix the file (or delete the office-status-hook entries under "hooks"), then run uninstall again.')
+    process.exit(1)
+  }
+  let original
+  try { original = fs.readFileSync(settingsPath) } catch (error) {
+    if (error && error.code === 'ENOENT') return undefined
+    abort('Cannot read the settings file')
+  }
+  let settings
+  try { settings = parseJsonSettings(original) } catch { abort('The settings file is not valid JSON') }
+  if (!isPlainObject(settings)) abort('The settings file does not hold a JSON object')
+  if (!isPlainObject(settings.hooks)) return settings.hooks
+
+  let changed = false
+  for (const event of CLAUDE_EVENTS) {
+    if (!Array.isArray(settings.hooks[event])) continue
+    // Null-guard both the group and the hook: a malformed or foreign entry (e.g. `null` in the
+    // array, or a hook with no `command`) is left as it is.
+    const retained = []
+    for (const group of settings.hooks[event]) {
+      if (!group || !Array.isArray(group.hooks)) { retained.push(group); continue }
+      const hooks = group.hooks.filter(hh => !(hh && hh.type === 'command' && exactClaudeCommand(hh.command, hookDest)))
+      if (hooks.length !== group.hooks.length) changed = true
+      if (hooks.length) retained.push(hooks.length === group.hooks.length ? group : { ...group, hooks })
+    }
+    if (retained.length) settings.hooks[event] = retained
+    else delete settings.hooks[event]
+  }
+  const remaining = settings.hooks
+  if (!changed) return remaining
+  if (Object.keys(settings.hooks).length === 0) delete settings.hooks
+  // Atomic write through a symlinked settings.json, as `setup` does.
+  if (!atomicWriteSettings(settingsPath, JSON.stringify(settings, null, 2))) abort('Cannot write the settings file')
+  console.log('  Cleaned: ' + settingsPath)
+  return remaining
+}
+
+// One unremovable entry (permissions, a race with a live hook) must not stop the rest.
+function removeOwned(filePath, remove) {
+  try {
+    remove()
+    console.log('  Removed: ' + filePath)
+  } catch (error) {
+    console.warn('  Warning: Could not remove ' + filePath + ' (' + (error && error.message) + ')')
+  }
+}
+
+function listDirectory(directory) {
+  try { return fs.readdirSync(directory) } catch (error) {
+    if (!error || error.code !== 'ENOENT') console.warn('  Warning: Could not clean up files in ' + directory)
+    return []
+  }
+}
+
 if (command === 'uninstall') {
   const claudeDir = path.join(os.homedir(), '.claude')
   const settingsPath = path.join(claudeDir, 'settings.json')
@@ -1147,75 +1247,64 @@ if (command === 'uninstall') {
   const hookDestLegacy = path.join(claudeDir, 'office-status-hook.sh')
   const currentHookSource = (() => { try { return fs.readFileSync(path.join(root, 'public', 'hooks', 'office-status-hook.js')) } catch { return null } })()
 
+  // Registrations first: a script is deleted only once nothing registered points at it.
+  const remainingHooks = removeClaudeRegistrations(settingsPath, hookDest)
+  const stillRegistered = [hookDest, hookDestLegacy].filter(script => referencesHomeScript(remainingHooks, script))
+  const kept = []
+
   // Remove only a byte-identical current hook or a recognizable installed AVO hook.
-  if (fs.existsSync(hookDest)) {
+  if (!stillRegistered.includes(hookDest) && fs.existsSync(hookDest)) {
     try {
       const contents = fs.readFileSync(hookDest)
       if ((currentHookSource && contents.equals(currentHookSource)) || claudeHookIdentity(contents)) {
-        fs.unlinkSync(hookDest)
-        console.log('  Removed: ' + hookDest)
-      }
-    } catch (e) {
-      console.warn('  Warning: Could not inspect or remove ' + hookDest)
+        removeOwned(hookDest, () => fs.unlinkSync(hookDest))
+      } else kept.push(hookDest + ' (not recognized as an unedited Virtual Office hook)')
+    } catch {
+      console.warn('  Warning: Could not inspect ' + hookDest)
     }
   }
 
-  // Clean up status, skill, and preference files. Same per-file guard as above — one
-  // unlinkable file (permission, race with a live hook process) must not stop the rest.
-  try {
-    const files = fs.readdirSync(claudeDir)
-    for (const file of files) {
-      if (/^office-status(-[^.]+)?\.json(\.tmp\.\d+\.[a-z0-9]+)?$/.test(file) ||
-          /^office-skill-[^.]+\.json(\.tmp\.\d+\.[a-z0-9]+)?$/.test(file) ||
-          /^office-lang(\.tmp\.\d+\.[a-z0-9]+)?$/.test(file)) {
-        const filePath = path.join(claudeDir, file)
-        try {
-          fs.unlinkSync(filePath)
-          console.log('  Removed: ' + filePath)
-        } catch (e) {
-          console.warn('  Warning: Could not remove ' + filePath + ' (' + (e && e.message) + ')')
-        }
-      }
-    }
-  } catch (e) {
-    console.warn('  Warning: Could not clean up status files in ' + claudeDir)
-  }
-
-  // Remove from settings.json
-  if (fs.existsSync(settingsPath)) {
-    try {
-      const settings = JSON.parse(fs.readFileSync(settingsPath, 'utf-8'))
-      if (settings.hooks) {
-        for (const event of CLAUDE_EVENTS) {
-          if (settings.hooks[event]) {
-            // Null-guard both `h` and `hh` (finding 6) — a malformed/foreign settings entry
-            // (e.g. `null` sitting in the array, or a hooks-array element with no `command`)
-            // used to throw here and abort the ENTIRE uninstall, including the file cleanup
-            // that already ran above.
-            const retained = []
-            for (const group of settings.hooks[event]) {
-              if (!group || !Array.isArray(group.hooks)) { retained.push(group); continue }
-              const hooks = group.hooks.filter(hh => !(hh && hh.type === 'command' && exactClaudeCommand(hh.command, hookDest)))
-              if (hooks.length) retained.push(hooks.length === group.hooks.length ? group : { ...group, hooks })
-            }
-            settings.hooks[event] = retained
-            if (settings.hooks[event].length === 0) delete settings.hooks[event]
-          }
-        }
-        if (Object.keys(settings.hooks).length === 0) delete settings.hooks
-      }
-      // Atomic write (finding 6) — matches `setup`'s tmp+rename convention (including
-      // symlink-aware target resolution) instead of a bare direct fs.writeFileSync.
-      if (!atomicWriteSettings(settingsPath, JSON.stringify(settings, null, 2))) {
-        throw new Error('write failed')
-      }
-      console.log('  Cleaned: ' + settingsPath)
-    } catch (e) {
-      console.warn('  Warning: Could not update ' + settingsPath)
-      console.warn('  You may need to manually remove office-status-hook entries')
+  for (const name of listDirectory(claudeDir)) {
+    const filePath = path.join(claudeDir, name)
+    if (CLAUDE_HOOK_BACKUP.test(name)) { kept.push(filePath + ' (backup of an earlier hook)'); continue }
+    let isDirectory = false
+    try { isDirectory = fs.lstatSync(filePath).isDirectory() } catch { continue }
+    if (isDirectory && CLAUDE_LOCK_DIR.test(name)) {
+      removeOwned(filePath, () => {
+        try { fs.unlinkSync(path.join(filePath, 'owner')) } catch {}
+        fs.rmdirSync(filePath)
+      })
+    } else if (CLAUDE_OWNED_FILES.some(pattern => pattern.test(name)) || (!isDirectory && CLAUDE_LOCK_DIR.test(name))) {
+      removeOwned(filePath, () => fs.unlinkSync(filePath))
     }
   }
+  if (!stillRegistered.includes(hookDestLegacy) && fs.existsSync(hookDestLegacy)) {
+    removeOwned(hookDestLegacy, () => fs.unlinkSync(hookDestLegacy))
+  }
 
+  // Launch records: only the record names the hook writes; the folder goes once it is empty.
+  const launchDir = path.join(claudeDir, 'office-session-launch')
+  let launchStat = null
+  try { launchStat = fs.lstatSync(launchDir) } catch {}
+  if (launchStat && launchStat.isDirectory()) {
+    for (const name of listDirectory(launchDir)) {
+      if (!LAUNCH_RECORD_FILES.test(name)) continue
+      try { fs.unlinkSync(path.join(launchDir, name)) } catch {}
+    }
+    if (listDirectory(launchDir).length) kept.push(launchDir + ' (holds files that could not be removed or were not created by this tool)')
+    else removeOwned(launchDir, () => fs.rmdirSync(launchDir))
+  }
+
+  const projectBackup = path.join(process.cwd(), '.claude', 'settings.json.avo-claude-backup')
+  if (fs.existsSync(projectBackup)) kept.push(projectBackup + ' (backup of your project settings)')
+  if (kept.length) console.log('\n  Kept on purpose:\n    ' + kept.join('\n    '))
+
+  if (stillRegistered.length) {
+    console.error(`\n  Error: A hook entry in ${settingsPath} was edited, so it was not removed.`)
+    console.error('  The script it runs was kept: ' + stillRegistered.join(', '))
+    console.error('  Delete that entry, then run uninstall again.')
+    process.exit(1)
+  }
   console.log('\n  Virtual Office hooks removed.\n')
   process.exit(0)
 }
