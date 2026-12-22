@@ -10,6 +10,8 @@ Everything needed to wire a real tool into the office. The office has **no backe
 
 > Deploying the office on a server (Docker, Nginx, PM2, TLS, `OFFICE_API_TOKEN`)? See **[deployment/DEPLOYMENT.md](deployment/DEPLOYMENT.md)**.
 
+> The production server needs a built bundle, which the GitHub `npx` install does not include: clone the repository, run `npm run build`, then `node server.mjs`.
+
 ---
 
 ## Status API

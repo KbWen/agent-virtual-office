@@ -25,7 +25,7 @@ function printHelp() {
                                          Remove this project's Codex CLI hooks
     npx github:KbWen/agent-virtual-office uninstall --platform gemini
                                          Remove this project's Gemini CLI hooks
-    npx github:KbWen/agent-virtual-office serve       Serve production build (no Vite needed)
+    node bin/cli.js serve             In a clone: serve the built bundle (no Vite needed)
 
   Options:
     --port=PORT    Port number (default: 5174)
@@ -41,9 +41,9 @@ function printHelp() {
     npx github:KbWen/agent-virtual-office setup   # one-time: install hooks
     npx github:KbWen/agent-virtual-office --no-host  # start locally (dev mode)
 
-  Production / static deploy:
+  Production / static deploy (needs a clone; the GitHub install has no built bundle):
     npm run build                    # build to dist/
-    npx github:KbWen/agent-virtual-office serve   # serve dist/ + /api/status
+    node server.mjs                  # serve dist/ + /api/status
 
   Then use Claude Code in any project — the office lights up automatically.
 `)
@@ -1318,8 +1318,11 @@ if (command === 'serve') {
     process.exit(1)
   }
   if (!fs.existsSync(path.join(root, 'dist', 'index.html'))) {
-    console.error('  Error: production bundle not found. Build first:')
-    console.error('    npm run build')
+    console.error('  Error: production bundle not found. The GitHub install does not include one.')
+    console.error('  Build it in a clone, then start the server there:')
+    console.error('    git clone https://github.com/KbWen/agent-virtual-office.git')
+    console.error('    cd agent-virtual-office && npm install && npm run build')
+    console.error('    node server.mjs')
     process.exit(1)
   }
   // Forward remaining flags to server.mjs

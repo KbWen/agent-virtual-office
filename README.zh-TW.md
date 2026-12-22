@@ -90,6 +90,8 @@ npm install
 npm run dev
 ```
 
+要架 production 伺服器，請在 clone 下來的專案裡執行 `npm run build`，再執行 `node server.mjs`。GitHub `npx` 安裝不含建置好的 bundle，因此 `serve` 需要先 clone。
+
 CLI 旗標：`--port=PORT` · `--lang=en|zh-TW` · `--no-open` · `--no-host`（只綁 localhost；dev 伺服器預設會綁定所有網路介面）。
 
 > GitHub dev 啟動器沒有驗證且預設對 LAN 開放；要只在本機請用 `--no-host`。直接執行 `npm run dev` 則使用 Vite 的 localhost 預設，除非加上 `--host`。production `serve` 預設只綁 localhost，`--host` 才會開放 LAN。`OFFICE_API_TOKEN` 只保護 API 寫入，不保護狀態讀取或 SSE。若狀態需要保持私密，請勿對不可信網路開放 `--host`。

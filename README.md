@@ -96,6 +96,8 @@ npm install
 npm run dev
 ```
 
+For a production server, run `npm run build` in the clone, then `node server.mjs`. The GitHub
+
 CLI flags: `--port=PORT` · `--lang=en|zh-TW` · `--no-open` · `--no-host` (localhost only; the dev
 server otherwise binds all interfaces).
 
