@@ -16,7 +16,7 @@ const statusOptions = ['idle', 'working', 'blocked', 'done']
 // existing importers (NarrowRoster, tests). NOTE: `export { x } from './m'` alone re-exports without
 // binding x into THIS module's scope — the component's internal calls would then crash with
 // "x is not defined" (regression caught only by actually loading the page).
-import { taskChipLabel, blockedReasonLabel, blockedReasonGlyph, formatTokens, agentLineLabel, attentionStripState, controlPanelPresenceRows, shouldShowWatchdogDiag, isRafDebugEnabled, healthDotState, healthDotDetail, labelToneForStatus } from './controlPanelLabels.js'
+import { taskChipLabel, blockedReasonLabel, blockedReasonGlyph, formatTokens, agentLineLabel, attentionStripState, controlPanelPresenceRows, shouldShowWatchdogDiag, isRafDebugEnabled, healthDotState, healthDotDetail, isHookOutdated, labelToneForStatus } from './controlPanelLabels.js'
 import { requestAppearance } from '../systems/characterAppearance'
 import { safeGet, safeSet } from '../utils/safeStorage.js'
 import { useOfficeAppearance } from './CharacterBody.jsx'
@@ -67,22 +67,30 @@ function AppearanceSwitch() {
   )
 }
 
-function HealthDot({ dot, reducedMotion, calm }) {
+function HealthDot(props) {
+  const health = useOfficeStore((s) => s.officeHealth)
+  return <HealthDotView {...props} health={health} />
+}
+
+export function HealthDotView({ dot, reducedMotion, calm, health }) {
   const tone = HEALTH_TONE[dot.tone] || HEALTH_TONE.gray
-  const detail = healthDotDetail(dot, t, calm)
+  const detail = healthDotDetail(dot, t, calm, health)
+  // The outdated-hook text is long: it may wrap so a narrow bar keeps its controls on screen.
+  const outdated = isHookOutdated(dot, health)
+  const inline = dot.trouble || outdated
   const summary = `${t('aria.health', 'Connection status')}: ${detail}`
   return (
-    <div className="relative group shrink-0">
+    <div className={`relative group ${outdated ? 'min-w-0' : 'shrink-0'}`}>
       <button
         type="button"
         className="flex items-center gap-1 rounded px-0.5 focus:outline-none focus-visible:ring-1 focus-visible:ring-gray-400 dark:focus-visible:ring-gray-500"
         aria-label={summary}
         title={detail}
       >
-        <span className={`inline-block w-1.5 h-1.5 rounded-full ${tone.bg} ${dot.pulse && !reducedMotion ? 'animate-pulse' : ''}`} aria-hidden="true" />
-        {dot.trouble && <span className={`text-[10px] font-medium ${tone.text}`}>{detail}</span>}
+        <span className={`inline-block w-1.5 h-1.5 rounded-full ${outdated ? 'shrink-0 ' : ''}${tone.bg} ${dot.pulse && !reducedMotion ? 'animate-pulse' : ''}`} aria-hidden="true" />
+        {inline && <span className={`text-[10px] font-medium ${outdated ? 'text-left leading-tight ' : ''}${tone.text}`}>{detail}</span>}
       </button>
-      {!dot.trouble && (
+      {!inline && (
         <span
           role="tooltip"
           className="pointer-events-none absolute bottom-full right-0 mb-1 whitespace-nowrap rounded bg-gray-800 text-white dark:bg-gray-200 dark:text-gray-900 px-1.5 py-0.5 text-[10px] opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"

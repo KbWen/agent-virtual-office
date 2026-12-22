@@ -305,7 +305,11 @@
   },
   "hint": {
     "noConnection": "No agent signal yet",
-    "noConnectionCommand": "Run: npx github:KbWen/agent-virtual-office setup"
+    "noConnectionCommand": "Run: npx github:KbWen/agent-virtual-office setup",
+    "otherFolder": "Agents are active in another folder",
+    "otherFolderWatching": "This office watches: {0}",
+    "clockAhead": "A session's clock is ahead of this computer",
+    "clockAheadDetail": "Its status is hidden until the clocks agree"
   },
   "onboarding": {
     "description": "This office turns your Claude Code session into a readable room — each character moves with real work signals.",
@@ -325,7 +329,8 @@
     "offline": "offline",
     "apiOffline": "status api offline",
     "apiRetrying": "status api retrying",
-    "local": "Local"
+    "local": "Local",
+    "hookOutdated": "Hook outdated: run setup again"
   },
   "aria": {
     "health": "Connection status",

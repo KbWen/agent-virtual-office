@@ -547,6 +547,49 @@ function startFilePolling(callback, baseIntervalMs = 1000, onProbe = null) {
   return () => { stopped = true; clearTimeout(timer) }
 }
 
+// ─── Office health (/api/health) ───────────────────────────────────────
+// Explains an empty office (another folder, clock ahead) and names an outdated hook.
+
+const HEALTH_FIRST_DELAY_MS = 2000
+const HEALTH_INTERVAL_MS = 60_000
+
+function sanitizeOfficeHealth(data) {
+  if (!data || typeof data.watching !== 'string' || !data.hook || !data.skipped) return null
+  const count = (v) => (Number.isInteger(v) && v > 0 ? v : 0)
+  return {
+    watching: data.watching.slice(0, CAP),
+    hook: {
+      packaged: capStr(data.hook.packaged),
+      seen: capStr(data.hook.seen),
+      outdated: data.hook.outdated === true,
+    },
+    skipped: {
+      otherProject: count(data.skipped.otherProject),
+      futureClock: count(data.skipped.futureClock),
+    },
+  }
+}
+
+// Failures are silent and keep the last known value; readers treat it as unknown while the
+// status API is offline.
+function startHealthPolling(onHealth) {
+  if (typeof window !== 'undefined' && window.location.protocol === 'file:') return () => {}
+  let timer = null
+  let stopped = false
+  async function read() {
+    try {
+      const resp = await fetch('/api/health')
+      if (resp.ok) {
+        const health = sanitizeOfficeHealth(await resp.json())
+        if (health && !stopped) onHealth(health)
+      }
+    } catch { /* unreachable or not JSON: nothing new is known */ }
+    if (!stopped) timer = setTimeout(read, HEALTH_INTERVAL_MS)
+  }
+  timer = setTimeout(read, HEALTH_FIRST_DELAY_MS)
+  return () => { stopped = true; clearTimeout(timer) }
+}
+
 // SSE listener for /api/status/stream — receives push updates instead of polling.
 // Falls back to HTTP polling if EventSource is unavailable or the endpoint errors.
 // onGiveUp is called with no arguments when the SSE connection permanently fails
@@ -1177,6 +1220,7 @@ export function startStatusIntegration(store) {
     listenBroadcastChannel(handleIncoming),           // cross-tab (CLI opens browser)
     startPolling(handleIncoming),                     // window global (CLI injection)
     listenHashChanges(handleIncoming),                // URL hash (passive, any platform)
+    startHealthPolling((health) => store.getState().setOfficeHealth?.(health)),
     () => { if (polling.cleanup) polling.cleanup() }, // /api/status fallback
     () => {                                           // SSE push channel (+ pending retry)
       clearTimeout(sseRetryTimer)

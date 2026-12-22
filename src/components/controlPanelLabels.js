@@ -157,10 +157,19 @@ export function healthDotState({ statusSource, integrationHealth, externalCount 
 }
 
 // AVO-199 changes only the existing detail, never the dot severity/color contract.
-export function healthDotDetail(dot, translate, calm = {}) {
-  const detail = translate(dot.labelKey, dot.level).replace('{0}', dot.labelVal == null ? '' : String(dot.labelVal))
-  if (dot.trouble || !calm.enabled || calm.mode !== 'quiet') return detail
-  return `${detail} · ${translate('status.observedIdle', 'Observed sessions idle')}`
+export function healthDotDetail(dot, translate, calm = {}, health = null) {
+  let detail = translate(dot.labelKey, dot.level).replace('{0}', dot.labelVal == null ? '' : String(dot.labelVal))
+  if (!dot.trouble && calm.enabled && calm.mode === 'quiet') {
+    detail = `${detail} · ${translate('status.observedIdle', 'Observed sessions idle')}`
+  }
+  // AVO-227: added text only; the dot's level and tone stay as they are.
+  if (isHookOutdated(dot, health)) detail = `${detail} · ${translate('status.hookOutdated', 'Hook outdated: run setup again')}`
+  return detail
+}
+
+// Unknown health, or an offline status API, claims nothing.
+export function isHookOutdated(dot, health) {
+  return dot.level !== 'offline' && health?.hook?.outdated === true
 }
 
 // #28 — opt-in debug flag for the RAF-watchdog diagnostic chip. The chip is non-actionable for

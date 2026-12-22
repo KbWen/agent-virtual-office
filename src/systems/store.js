@@ -1132,6 +1132,11 @@ export const useOfficeStore = create((set) => ({
     return prev?.state === next?.state && prev?.expiresAt === next?.expiresAt
       ? {} : { observedActivity: next }
   }),
+  // AVO-243: last health answer from the server ({ watching, hook, skipped }), or null. Transient.
+  officeHealth: null,
+  setOfficeHealth: (next) => set((s) => (
+    JSON.stringify(s.officeHealth) === JSON.stringify(next) ? {} : { officeHealth: next }
+  )),
   externalStatus: {},          // { [agentId]: { status, task, label, expiresAt, reasonCode, activeFile, activeFileAt } }
   // AVO-106: pair-overlay — { a, b, file } when two distinct agents are co-EDITING the byte-identical
   // file (derived by officeLife from externalStatus), else null. PURE OVERLAY: the renderer draws a

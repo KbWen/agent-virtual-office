@@ -14,6 +14,7 @@ import { gateWaiting, GATE_SHEET_CAP } from '../systems/reviewGate'
 import { themeOverlay, cappedThemeOpacity } from '../systems/theme'
 import { SCENE, SIGNS } from '../systems/officePalette'
 import { eventName, agentDisplayName, t, useLocale } from '../i18n'
+import { fitBubbleText } from './BehaviorBubble.jsx'
 import AgentCharacter from './AgentCharacter'
 import PairLinkOverlay from './PairLink'
 import HelperHuddles from './HelperHuddle'
@@ -777,6 +778,52 @@ function FramedArt({ x, y, w = 24, h = 16, hue = '#8888AA', o = 1 }) {
   )
 }
 
+// First-run hint (AVO-243): the same box, with lines that say why the office is empty.
+const HINT_LINE_MAX = 304  // the 318-unit inner box less a 7-unit margin on each side
+
+let hintMeasureCtx = null
+function measureHintLine(s) {
+  if (typeof document !== 'undefined' && hintMeasureCtx === null) {
+    hintMeasureCtx = document.createElement('canvas').getContext('2d') || false
+    if (hintMeasureCtx) hintMeasureCtx.font = '8px monospace'  // the second line's own font
+  }
+  if (hintMeasureCtx) return hintMeasureCtx.measureText(s).width
+  let w = 0
+  for (const ch of s) w += ch.codePointAt(0) > 0x2e7f ? 8 : 4.8
+  return w
+}
+
+function connectionHintLines(health, measure) {
+  if (health?.skipped?.otherProject > 0 && health.watching) {
+    const line = t('hint.otherFolderWatching', 'This office watches: {0}')
+    const name = fitBubbleText(health.watching, HINT_LINE_MAX - measure(line.replace('{0}', '')), measure)
+    return [t('hint.otherFolder', 'Agents are active in another folder'), line.replace('{0}', () => name)]
+  }
+  if (health?.skipped?.futureClock > 0) {
+    return [
+      t('hint.clockAhead', "A session's clock is ahead of this computer"),
+      t('hint.clockAheadDetail', 'Its status is hidden until the clocks agree'),
+    ]
+  }
+  return [t('hint.noConnection'), t('hint.noConnectionCommand', 'npx github:KbWen/agent-virtual-office setup')]
+}
+
+export function ConnectionHint({ health, offline = false, reducedMotion, measure = measureHintLine }) {
+  const [title, detail] = connectionHintLines(offline ? null : health, measure)
+  return (
+    <g className={reducedMotion ? '' : 'animate-pulse'} pointerEvents="none" data-connection-hint="1">
+      <rect x="240" y="14" width="320" height="40" rx="9" fill="#241d15" opacity="0.68" />
+      <rect x="241" y="15" width="318" height="38" rx="8" fill="none" stroke="#f3ead0" strokeOpacity="0.28" />
+      <text x="400" y="30" textAnchor="middle" fontSize="9.5" fill="#fff6dc" fontFamily="monospace" fontWeight="bold">
+        {title}
+      </text>
+      <text x="400" y="43" textAnchor="middle" fontSize="8" fill="#ead9a6" fontFamily="monospace">
+        {detail}
+      </text>
+    </g>
+  )
+}
+
 export default function PixelOffice({ animationQuality = 'full', mode = 'full' }) {
   // Only re-render PixelOffice when agent IDs change, not on every property update.
   // AgentCharacter subscribes to its own agent state independently.
@@ -808,6 +855,8 @@ export default function PixelOffice({ animationQuality = 'full', mode = 'full' }
   const activeEvent = useOfficeStore(useShallow((s) => s.activeEvent))
   const activeWorkflow = useOfficeStore((s) => s.activeWorkflow)
   const hasEverReceivedStatus = useOfficeStore((s) => s.hasEverReceivedStatus)
+  const officeHealth = useOfficeStore((s) => s.officeHealth)
+  const apiOffline = useOfficeStore((s) => s.integrationHealth?.state === 'offline')
   // Weather follows team mood. `mood` is a string enum so primitive equality is
   // fine — no useShallow needed. `reducedMotion` toggles only on user-pref change
   // or pause/resume, so the cost of a wide PixelOffice re-render on those is OK.
@@ -1327,16 +1376,7 @@ export default function PixelOffice({ animationQuality = 'full', mode = 'full' }
 
       {/* ═══ CONNECTION HINT (shown until first external status is received) ═══ */}
       {!hasEverReceivedStatus && (
-        <g className={reducedMotion ? '' : 'animate-pulse'} pointerEvents="none">
-          <rect x="240" y="14" width="320" height="40" rx="9" fill="#241d15" opacity="0.68" />
-          <rect x="241" y="15" width="318" height="38" rx="8" fill="none" stroke="#f3ead0" strokeOpacity="0.28" />
-          <text x="400" y="30" textAnchor="middle" fontSize="9.5" fill="#fff6dc" fontFamily="monospace" fontWeight="bold">
-            {t('hint.noConnection')}
-          </text>
-          <text x="400" y="43" textAnchor="middle" fontSize="8" fill="#ead9a6" fontFamily="monospace">
-            {t('hint.noConnectionCommand', 'npx github:KbWen/agent-virtual-office setup')}
-          </text>
-        </g>
+        <ConnectionHint health={officeHealth} offline={apiOffline} reducedMotion={reducedMotion} />
       )}
 
       {/* ═══ TIME-OF-DAY LIGHTING ═══ (AVO-111 — full-canvas color-grade tint. Painted HERE on

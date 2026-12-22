@@ -75,7 +75,9 @@ beforeEach(() => {
   // applyMessage's own resetStalenessTimer() call, a code path unaffected by the R1/AC1 fix
   // under test). Every call after that returns 304 until fetchState.status is changed.
   fetchState = { calls: 0, status: 304, firstBody: JSON.stringify({ type: 'office-status', agents: [{ role: 'dev', status: 'working', task: null, label: null }] }) }
-  globalThis.fetch = vi.fn(async () => {
+  globalThis.fetch = vi.fn(async (url) => {
+    // The office-health read is a separate endpoint; only status polls are counted here.
+    if (url === '/api/health') return { status: 404, ok: false }
     fetchState.calls++
     if (fetchState.calls === 1) {
       return { status: 200, ok: true, headers: { get: () => '"etag-1"' }, text: async () => fetchState.firstBody }
