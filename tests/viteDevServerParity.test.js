@@ -56,7 +56,7 @@ async function bootDevServer(env = {}) {
   writeFileSync(join(tempRoot, 'index.html'), '<!doctype html><html><body></body></html>')
   const tempStatus = mkdtempTracked('avo-dev-parity-status-')
   const savedEnv = {}
-  const keys = ['OFFICE_PROJECT_ROOT', 'OFFICE_STATUS_DIR', 'OFFICE_DISABLE_FILE_WATCHER', 'OFFICE_API_ALLOWED_ORIGINS', 'OFFICE_API_TOKEN']
+  const keys = ['HOME', 'USERPROFILE', 'OFFICE_PROJECT_ROOT', 'OFFICE_STATUS_DIR', 'OFFICE_DISABLE_FILE_WATCHER', 'OFFICE_API_ALLOWED_ORIGINS', 'OFFICE_API_TOKEN']
   for (const k of keys) savedEnv[k] = process.env[k]
 
   process.env.OFFICE_STATUS_DIR = tempStatus
@@ -170,6 +170,7 @@ describe('F-1 file-watcher fallback scope (must not fabricate status from OFFICE
 
     const savedDir = process.env.OFFICE_STATUS_DIR
     process.env.OFFICE_STATUS_DIR = nestedStatusDir
+    process.env.OFFICE_PROJECT_ROOT = tempRoot
     const server = await createServer({
       configFile: 'vite.config.mjs',
       root: tempRoot,
@@ -180,6 +181,7 @@ describe('F-1 file-watcher fallback scope (must not fabricate status from OFFICE
     await server.listen()
     if (savedDir === undefined) delete process.env.OFFICE_STATUS_DIR
     else process.env.OFFICE_STATUS_DIR = savedDir
+    delete process.env.OFFICE_PROJECT_ROOT
     servers.push(server)
     const base = `http://127.0.0.1:${server.httpServer.address().port}`
 
@@ -205,6 +207,7 @@ describe('F-1 file-watcher fallback scope (must not fabricate status from OFFICE
 
     const savedDir = process.env.OFFICE_STATUS_DIR
     process.env.OFFICE_STATUS_DIR = tempStatus
+    process.env.OFFICE_PROJECT_ROOT = nestedRoot
     const server = await createServer({
       configFile: 'vite.config.mjs',
       root: nestedRoot,
@@ -215,6 +218,7 @@ describe('F-1 file-watcher fallback scope (must not fabricate status from OFFICE
     await server.listen()
     if (savedDir === undefined) delete process.env.OFFICE_STATUS_DIR
     else process.env.OFFICE_STATUS_DIR = savedDir
+    delete process.env.OFFICE_PROJECT_ROOT
     servers.push(server)
     const base = `http://127.0.0.1:${server.httpServer.address().port}`
 
@@ -375,7 +379,8 @@ describe('F-5 status dir is watched at its top level only (never the whole tree 
 
 describe('F-2 fallback overwrite protection outlives 10s (matches the multi-minute stale window)', () => {
   it('a webhook-set blocked status survives past 10s when a file-watcher edit follows', async () => {
-    const { base, tempRoot } = await bootDevServer()
+    const project = mkdtempTracked('avo-dev-parity-project-')
+    const { base } = await bootDevServer({ OFFICE_PROJECT_ROOT: project })
 
     const eventRes = await fetch(`${base}/api/event`, {
       method: 'POST',
@@ -393,7 +398,7 @@ describe('F-2 fallback overwrite protection outlives 10s (matches the multi-minu
     // Trigger the file-watcher fallback via a real project-root edit — inside the isolated
     // temp project root, never the real checkout (R-4: a running dev server elsewhere could
     // otherwise pick up an edit made directly to the repo).
-    const scratchFile = join(tempRoot, `scratch-${process.pid}.jsx`)
+    const scratchFile = join(project, `scratch-${process.pid}.jsx`)
     scratchFiles.push(scratchFile)
     writeFileSync(scratchFile, '// scratch\n')
     await new Promise((r) => setTimeout(r, 200))
@@ -411,7 +416,8 @@ describe('F-2 fallback overwrite protection outlives 10s (matches the multi-minu
 
 describe('R-1 hook-file guard does not silence the fallback for a foreign project (review regression)', () => {
   it('a 30s-old hook file from ANOTHER project (different _cwd) does not suppress this project\'s fallback', async () => {
-    const { base, tempStatus, tempRoot } = await bootDevServer()
+    const project = mkdtempTracked('avo-dev-parity-project-')
+    const { base, tempStatus } = await bootDevServer({ OFFICE_PROJECT_ROOT: project })
 
     // A hook file written by a DIFFERENT project sharing the same status dir (the normal
     // ~/.claude case), 30s old — older than the 10s "hook is live right now" window, younger
@@ -425,7 +431,7 @@ describe('R-1 hook-file guard does not silence the fallback for a foreign projec
       agents: [{ role: 'dev', status: 'idle' }],
     }))
 
-    const scratchFile = join(tempRoot, `r1-scratch-${process.pid}.jsx`)
+    const scratchFile = join(project, `r1-scratch-${process.pid}.jsx`)
     scratchFiles.push(scratchFile)
     writeFileSync(scratchFile, '// r1 scratch\n')
     await new Promise((r) => setTimeout(r, 300))
@@ -536,6 +542,55 @@ describe('AVO-234 the dev server sweeps the status dir', () => {
     expect(existsSync(join(tempStatus, 'office-status.json'))).toBe(true)
     expect(existsSync(join(tempStatus, 'office-status-young.json'))).toBe(true)
   }, 25_000)
+})
+
+// ─── AC-17: the zero-config watcher follows the project, not the Vite root ────
+
+describe('AVO-231 file watcher watches the project folder, not the package folder', () => {
+  const editUntilStatus = async (base, file, ms) => {
+    writeFileSync(file, '// a\n')
+    for (const deadline = Date.now() + ms; Date.now() < deadline;) {
+      await new Promise((r) => setTimeout(r, 500))
+      appendFileSync(file, '// edit\n')
+      const merged = await (await fetch(`${base}/api/status`)).json()
+      if (merged) return merged
+    }
+    return null
+  }
+
+  it('an edit in the project lights the office; an edit in the Vite root does not', async () => {
+    const project = mkdtempTracked('avo-dev-parity-project-')
+    mkdirSync(join(project, 'src'))
+    mkdirSync(join(project, 'dist'))
+    const { base, tempRoot } = await bootDevServer({ OFFICE_PROJECT_ROOT: project })
+
+    expect(await editUntilStatus(base, join(tempRoot, 'package-file.jsx'), 2500)).toBeNull()
+    expect(await editUntilStatus(base, join(project, 'dist', 'built.js'), 2500)).toBeNull()
+    const merged = await editUntilStatus(base, join(project, 'src', 'app.jsx'), 10_000)
+    expect(merged?.source).toBe('file-watcher')
+    expect(merged.agents.find((a) => a.role === 'dev')?.label).toContain('app.jsx')
+  }, 45_000)
+
+  it('a project folder that contains the home folder is not watched', async () => {
+    const project = mkdtempTracked('avo-dev-parity-project-')
+    const home = join(project, 'home')
+    mkdirSync(home)
+    const { server } = await bootDevServer({ OFFICE_PROJECT_ROOT: project, HOME: home, USERPROFILE: home })
+    await new Promise((r) => setTimeout(r, 1000))
+    expect(Object.keys(server.watcher.getWatched())).not.toContain(project)
+  }, 25_000)
+
+  it('a status dir inside the project is never watched', async () => {
+    const project = mkdtempTracked('avo-dev-parity-project-')
+    const status = join(project, '.status-nested')
+    mkdirSync(status)
+    const { base, server } = await bootDevServer({ OFFICE_PROJECT_ROOT: project, OFFICE_STATUS_DIR: status })
+    await new Promise((r) => setTimeout(r, 1000))
+
+    expect(Object.keys(server.watcher.getWatched())).toContain(project)
+    expect(Object.keys(server.watcher.getWatched())).not.toContain(status)
+    expect(await editUntilStatus(base, join(status, 'debug.txt'), 2500)).toBeNull()
+  }, 45_000)
 })
 
 // ─── AC-14: both servers return the same health shape ─────────────────────────
