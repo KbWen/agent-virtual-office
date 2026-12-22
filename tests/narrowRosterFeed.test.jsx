@@ -79,3 +79,10 @@ describe('list view layout contract (AVO-240)', () => {
     expect(html).not.toMatch(/class="[^"]*\bmin-h-0\b[^"]*"[^>]*data-roster-feed="1"/)
   })
 })
+
+describe('list view feed rows', () => {
+  it('lets a long agent name truncate so the time stays in the row', () => {
+    const html = render()
+    expect(feedOf(html)).toMatch(new RegExp(`class="[^"]*\\bmin-w-0\\b[^"]*\\btruncate\\b[^"]*"[^>]*>${charName('dev')}<`))
+  })
+})

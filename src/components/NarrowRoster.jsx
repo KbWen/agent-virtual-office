@@ -154,7 +154,7 @@ function FeedRow({ entry, color, ageMs, now, reducedMotion }) {
     : 'text-gray-600 dark:text-gray-300'
   return (
     <div className="flex items-baseline gap-2 text-[13px] py-1.5 pl-2.5 border-l-2" style={{ borderColor: color, opacity, animation: anim }}>
-      <span className="font-medium text-gray-700 dark:text-gray-200 shrink-0">{charName(entry.agentId)}</span>
+      <span className="font-medium text-gray-700 dark:text-gray-200 shrink-0 min-w-0 max-w-[60%] truncate">{charName(entry.agentId)}</span>
       <span className={`truncate ${tone}`} title={message.title || undefined}>{message.text}</span>
       <span className="ml-auto text-[9px] text-gray-400 shrink-0 tabular-nums">{ago}</span>
     </div>
