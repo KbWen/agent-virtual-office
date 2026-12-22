@@ -38,6 +38,23 @@ const put = (relative, contents = 'x') => {
   return file
 }
 const hex = n => 'a'.repeat(n)
+const LEGACY_SH = '#!/bin/bash\n# Agent Virtual Office — Claude Code Hook\n#\necho\n'
+const register = (command, event = 'Stop') => {
+  const settings = JSON.parse(fs.readFileSync(settingsPath, 'utf8'))
+  settings.hooks[event] = [...(settings.hooks[event] ?? []), { hooks: [{ type: 'command', command }] }]
+  fs.writeFileSync(settingsPath, JSON.stringify(settings))
+}
+const denyUnlink = name => {
+  const preload = path.join(root, 'deny-unlink.cjs')
+  fs.writeFileSync(preload, `const fs = require('node:fs')
+const real = fs.unlinkSync
+fs.unlinkSync = file => {
+  if (require('node:path').basename(String(file)) === ${JSON.stringify(name)}) throw Object.assign(new Error('denied'), { code: 'EPERM' })
+  return real(file)
+}
+`)
+  return ['-r', preload]
+}
 
 describe('uninstall fails loudly and keeps the hook when registrations stay', () => {
   it.each([
@@ -134,7 +151,7 @@ describe('what a successful uninstall removes and keeps', () => {
     install()
     const removed = [
       'office-hook-capture', 'office-hook-capture.jsonl', 'office-hook-capture.jsonl.1',
-      'office-status-hook.sh', `office-status-hook.js.tmp.12.abc123`,
+      `office-status-hook.js.tmp.12.abc123`,
       `.office-status-codex-hook-${hex(24)}.state`, `.office-status-codex-hook-${hex(24)}.lock`,
       `.office-status-codex-hook-${hex(24)}.state.tmp.12.${hex(12)}`,
       `.office-status-codex-hook-${hex(24)}.lock.stale.12.${hex(12)}`,
@@ -142,6 +159,7 @@ describe('what a successful uninstall removes and keeps', () => {
       `office-status-antigravity-${hex(24)}.json.antigravity-lock`,
       `office-session-launch/${hex(64)}.json`, `office-session-launch/${hex(64)}.json.12.${hex(8)}.tmp`,
     ].map(name => put(name))
+    removed.push(put('office-status-hook.sh', LEGACY_SH))
     put('office-status-repo-main-1a2b.json.lock/owner')
     removed.push(path.join(claude, 'office-status-repo-main-1a2b.json.lock'), path.join(claude, 'office-session-launch'))
     const foreign = [
@@ -177,5 +195,128 @@ describe('what a successful uninstall removes and keeps', () => {
     expect(result.status, result.stderr).toBe(0)
     expect(fs.existsSync(hookPath)).toBe(true)
     expect(result.stdout).toContain(hookPath)
+  })
+})
+
+describe('a script is kept while any registration still names it', () => {
+  it.each([
+    'node "$HOME"/.claude/office-status-hook.js',
+    'node "${HOME}"/.claude/office-status-hook.js',
+    'node ~/.claude//office-status-hook.js',
+    'cd ~/.claude && node office-status-hook.js',
+  ])('%s', command => {
+    install()
+    register(command, 'Notification')
+    const result = run(['uninstall'])
+    expect(result.status).toBe(1)
+    expect(fs.existsSync(hookPath)).toBe(true)
+    expect(result.stdout).not.toContain('hooks removed')
+    expect(result.stderr).toContain('hooks.Notification[0].hooks[0].command')
+    expect(result.stderr).toContain(settingsPath)
+  })
+
+  it('a legacy shell registration keeps the script without claiming it was edited', () => {
+    install()
+    const script = put('office-status-hook.sh', LEGACY_SH)
+    register(`bash ${script.replace(/\\/g, '/')}`)
+    const result = run(['uninstall'])
+    expect(result.status).toBe(1)
+    expect(fs.existsSync(script)).toBe(true)
+    expect(result.stderr).toContain(script)
+    expect(result.stderr).toContain('hooks.Stop[0].hooks[0].command')
+    expect(result.stderr).not.toContain('edited')
+    expect(fs.existsSync(hookPath)).toBe(false)
+  })
+
+  it.each([
+    ['codex', ['.codex', 'hooks.json'], ['office-status-codex-hook.js', 'office-status-codex.js']],
+    ['gemini', ['.gemini', 'settings.json'], ['office-status-gemini.js']],
+  ])('%s: an edited owned entry is preserved, listed, and fails the uninstall', (platform, parts, scripts) => {
+    expect(run(['setup', '--platform', platform]).status).toBe(0)
+    const file = path.join(project, ...parts)
+    const settings = JSON.parse(fs.readFileSync(file, 'utf8'))
+    const event = Object.keys(settings.hooks)[0]
+    settings.hooks[event][0].hooks[0].timeout = 9999
+    const edited = settings.hooks[event]
+    fs.writeFileSync(file, JSON.stringify(settings))
+    const result = run(['uninstall', '--platform', platform])
+    expect(result.status).toBe(1)
+    expect(result.stdout).not.toContain('uninstall complete')
+    expect(result.stderr).toContain(`hooks.${event}[0].hooks[0].command`)
+    expect(result.stderr).toContain(file)
+    for (const name of scripts) expect(fs.existsSync(path.join(path.dirname(file), 'hooks', name)), name).toBe(true)
+    expect(JSON.parse(fs.readFileSync(file, 'utf8')).hooks).toEqual({ [event]: edited })
+  })
+
+  it.each([
+    ['codex', 'office-status-codex.js'],
+    ['gemini', 'office-status-gemini.js'],
+  ])('%s: a script that cannot be removed fails the uninstall', (platform, script) => {
+    expect(run(['setup', '--platform', platform]).status).toBe(0)
+    const result = run(['uninstall', '--platform', platform], denyUnlink(script))
+    expect(result.status).toBe(1)
+    expect(result.stdout).not.toContain('uninstall complete')
+    expect(result.stderr).toContain(script)
+  })
+})
+
+describe('the legacy shell hook is removed only when it is recognisably this tool\'s', () => {
+  it('keeps and lists a user file of that name', () => {
+    const mine = put('office-status-hook.sh', '#!/bin/bash\necho mine\n')
+    const result = run(['uninstall'])
+    expect(result.status, result.stderr).toBe(0)
+    expect(fs.existsSync(mine)).toBe(true)
+    expect(result.stdout).toContain(mine)
+  })
+
+  it('removes the shipped script, with CRLF line endings too', () => {
+    const shipped = fs.readFileSync(path.resolve('public/hooks/office-status-hook.sh'), 'utf8')
+    const script = put('office-status-hook.sh', shipped.replace(/\r?\n/g, '\r\n'))
+    const result = run(['uninstall'])
+    expect(result.status, result.stderr).toBe(0)
+    expect(fs.existsSync(script)).toBe(false)
+  })
+})
+
+describe('failed removals', () => {
+  it.each(['office-status-hook.js', 'office-lang', `${hex(64)}.json`])('%s is reported and exits 1', name => {
+    install()
+    const file = name === 'office-status-hook.js' ? hookPath : put(name.endsWith('.json') ? `office-session-launch/${name}` : name)
+    const result = run(['uninstall'], denyUnlink(name))
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain(`Could not remove:\n    ${file}`)
+    expect(result.stdout).not.toContain('hooks removed')
+  })
+
+  it('a directory that only matches a file-name pattern is kept, not a failure', () => {
+    const directory = path.dirname(put('office-status.json/mine.txt'))
+    const launch = path.dirname(put(`office-session-launch/${hex(64)}.json/mine.txt`))
+    const result = run(['uninstall'])
+    expect(result.status, result.stderr).toBe(0)
+    expect(result.stdout).toContain(directory)
+    expect(result.stderr).not.toContain('Could not remove')
+    expect(fs.existsSync(path.join(launch, 'mine.txt'))).toBe(true)
+  })
+})
+
+describe('kept list notes', () => {
+  const cleanRun = env => spawnSync(process.execPath, [cliPath, 'uninstall'], {
+    cwd: project, env: { ...process.env, HOME: home, USERPROFILE: home, OFFICE_STATUS_DIR: '', ...env }, encoding: 'utf8', timeout: 30_000,
+  })
+
+  it('says a custom OFFICE_STATUS_DIR is not cleaned, only when it is set', () => {
+    const custom = path.join(root, 'status')
+    expect(cleanRun({ OFFICE_STATUS_DIR: custom }).stdout).toContain(`${custom} (OFFICE_STATUS_DIR`)
+    expect(cleanRun({}).stdout).not.toContain('OFFICE_STATUS_DIR')
+  })
+
+  it.skipIf(process.platform === 'win32')('says a symlinked launch-record folder is skipped', () => {
+    const elsewhere = path.join(root, 'elsewhere')
+    fs.mkdirSync(elsewhere)
+    const link = path.join(claude, 'office-session-launch')
+    fs.symlinkSync(elsewhere, link)
+    const result = cleanRun({})
+    expect(result.status, result.stderr).toBe(0)
+    expect(result.stdout).toContain(`${link} (symbolic link`)
   })
 })

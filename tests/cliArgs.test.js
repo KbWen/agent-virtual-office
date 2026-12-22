@@ -24,7 +24,7 @@ beforeEach(() => {
   fs.mkdirSync(project)
   preload = path.join(root, 'block-spawn.cjs')
   fs.writeFileSync(preload, `const cp = require('node:child_process')
-cp.spawn = cp.execSync = () => { process.stdout.write('${SPAWNED}'); process.exit(99) }
+cp.spawn = cp.execSync = (file, args) => { process.stdout.write('${SPAWNED} ' + JSON.stringify(args ?? [])); process.exit(99) }
 `)
 })
 afterEach(() => { try { fs.rmSync(root, { recursive: true, force: true }) } catch {} })
@@ -83,5 +83,54 @@ describe('unknown subcommand', () => {
     const result = run(...args)
     expect(result.stderr).not.toContain('Unknown command')
     expect(result.stdout).toContain(SPAWNED)
+  })
+})
+
+describe('subcommand position', () => {
+  it.each([
+    [['--no-open', 'setup']], [['--lang', 'zh-TW', 'setup']], [['--port', '5242', 'uninstall']], [['--no-host', 'serve']],
+  ])('%j is rejected and changes nothing', args => {
+    const result = run(...args)
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('must come first')
+    expect(result.stderr).toContain('Usage:')
+    expect(result.stdout).not.toContain(SPAWNED)
+    expect(snapshot(home)).toEqual([])
+  })
+})
+
+describe('space-separated and value-less flags', () => {
+  it('--port 5242 starts on that port', () => {
+    const result = run('--port', '5242', '--no-open')
+    expect(result.stdout).toContain('"--port","5242"')
+  })
+
+  it('--lang with an unsupported space-separated value is rejected', () => {
+    const result = run('--lang', 'fr')
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('Invalid --lang: fr')
+  })
+
+  it('serve forwards a space-separated port in the form the server reads', () => {
+    const copy = path.join(root, 'package')
+    fs.mkdirSync(path.join(copy, 'bin'), { recursive: true })
+    fs.mkdirSync(path.join(copy, 'dist'))
+    fs.copyFileSync(cliPath, path.join(copy, 'bin', 'cli.js'))
+    fs.writeFileSync(path.join(copy, 'dist', 'index.html'), '')
+    fs.writeFileSync(path.join(copy, 'server.mjs'), 'console.log(JSON.stringify(process.argv.slice(2)))')
+    const result = spawnSync(process.execPath, [path.join(copy, 'bin', 'cli.js'), 'serve', '--port', '5242'], {
+      cwd: project, env: { ...process.env, HOME: home, USERPROFILE: home }, encoding: 'utf8', timeout: 30_000,
+    })
+    expect(result.stdout).toContain('["--port=5242"]')
+  })
+
+  it.each([
+    [['--port'], '--port=5174'], [['--port', '--no-open'], '--port=5174'], [['--lang'], '--lang=zh-TW'],
+    [['--platform'], '--platform=codex'], [['--platform', 'codex'], '--platform=codex'],
+  ])('%j is an error that shows %s', (args, form) => {
+    const result = run(...args)
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain(form)
+    expect(result.stdout).not.toContain(SPAWNED)
   })
 })

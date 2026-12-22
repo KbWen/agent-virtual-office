@@ -58,12 +58,36 @@ if (args.includes('--version') || args.includes('-v')) {
   console.log(require(path.join(root, 'package.json')).version)
   process.exit(0)
 }
-// A mistyped subcommand must not fall through to starting the server.
+// A mistyped or misplaced subcommand must not fall through to starting the server.
 const COMMANDS = ['setup', 'uninstall', 'serve']
+const USAGE = '  Usage: npx github:KbWen/agent-virtual-office [setup|uninstall|serve] [options]  (--help for details)'
+const misplaced = args.slice(1).find(arg => COMMANDS.includes(arg))
+if (misplaced) {
+  console.error(`  Error: The subcommand "${misplaced}" must come first, before any options.`)
+  console.error(USAGE)
+  process.exit(1)
+}
 const positional = args.find((arg, i) => !arg.startsWith('-') && !['--platform', '--port', '--lang'].includes(args[i - 1]))
 if (positional !== undefined && !COMMANDS.includes(positional)) {
   console.error(`  Error: Unknown command "${positional}".`)
-  console.error('  Usage: npx github:KbWen/agent-virtual-office [setup|uninstall|serve] [options]  (--help for details)')
+  console.error(USAGE)
+  process.exit(1)
+}
+
+// `--port 5242` and `--lang zh-TW` are read as their `=` forms, so a value is never silently
+// dropped. `--platform codex` is read by parsePlatformSelector, for setup and uninstall only.
+const FLAG_FORMS = { '--port': '--port=5174', '--lang': '--lang=zh-TW', '--platform': '--platform=codex' }
+for (let i = 0; i < args.length; i++) {
+  if (!Object.prototype.hasOwnProperty.call(FLAG_FORMS, args[i])) continue
+  const platform = args[i] === '--platform'
+  if (platform && (command === 'setup' || command === 'uninstall')) continue
+  if (!platform && args[i + 1] !== undefined && !args[i + 1].startsWith('-')) {
+    args.splice(i, 2, `${args[i]}=${args[i + 1]}`)
+    continue
+  }
+  console.error(platform
+    ? `  Error: --platform applies to setup and uninstall only, for example: setup ${FLAG_FORMS[args[i]]}`
+    : `  Error: ${args[i]} needs a value, for example: ${FLAG_FORMS[args[i]]}`)
   process.exit(1)
 }
 
@@ -258,15 +282,6 @@ function removeGeminiHooks(settings, command) {
   if (Object.keys(settings.hooks).length === 0) delete settings.hooks
 }
 
-function hasGeminiScriptReference(settings, scriptPath) {
-  if (!settings.hooks) return false
-  return Object.values(settings.hooks).some(groups => Array.isArray(groups) && groups.some(group =>
-    isPlainObject(group) && Array.isArray(group.hooks) && group.hooks.some(hook =>
-      isPlainObject(hook) && typeof hook.command === 'string' && hook.command.includes(scriptPath),
-    ),
-  ))
-}
-
 function atomicWriteGeminiSettings(target, contents) {
   const tmp = target + '.tmp.' + process.pid + '.' +
     (Math.random().toString(36).slice(2) + '000000').slice(0, 6)
@@ -278,6 +293,29 @@ function atomicWriteGeminiSettings(target, contents) {
     try { fs.unlinkSync(tmp) } catch {}
     return false
   }
+}
+
+// Every string under `hooks` that names the script's file, as a settings path such as
+// `hooks.Stop[0].hooks[0].command`. Matching the base name covers any way of writing the folder.
+function findScriptRegistrations(value, scriptName, where = 'hooks') {
+  if (typeof value === 'string') return value.toLowerCase().includes(scriptName.toLowerCase()) ? [where] : []
+  if (value === null || typeof value !== 'object') return []
+  return Object.entries(value).flatMap(([key, item]) =>
+    findScriptRegistrations(item, scriptName, Array.isArray(value) ? `${where}[${key}]` : `${where}.${key}`))
+}
+
+// Prints why an uninstall is incomplete. `registered` holds { script, places } for each script
+// that was kept because a registration still names it.
+function reportIncompleteUninstall(settingsPath, registered, failures) {
+  if (registered.length) {
+    console.error(`\n  Error: Hook registrations in ${settingsPath} still name a Virtual Office script, so they were not removed.`)
+    for (const { script, places } of registered) {
+      console.error('  Kept script: ' + script)
+      for (const place of places) console.error('    named by ' + place)
+    }
+    console.error('  Delete those entries, then run uninstall again.')
+  }
+  if (failures.length) console.error('\n  Error: Could not remove:\n    ' + [...new Set(failures)].join('\n    '))
 }
 
 function parsePlatformSelector(argv) {
@@ -612,20 +650,6 @@ function readCodexOwnership(manifestPath) {
   }
 }
 
-function hasCodexScriptReference(settings, scriptPath) {
-  if (!settings.hooks) return false
-  const normalized = scriptPath.replace(/\\/g, '/')
-  return Object.values(settings.hooks).some(groups => Array.isArray(groups) && groups.some(group =>
-    isPlainObject(group) && Array.isArray(group.hooks) && group.hooks.some(hook => {
-      if (!isPlainObject(hook) || typeof hook.command !== 'string') return false
-      const command = hook.command.replace(/\\/g, '/')
-      return process.platform === 'win32'
-        ? command.toLowerCase().includes(normalized.toLowerCase())
-        : command.includes(normalized)
-    }),
-  ))
-}
-
 function runCodexProjectCommand(action) {
   const projectRoot = process.cwd()
   const codexDir = path.join(projectRoot, '.codex')
@@ -813,16 +837,20 @@ function runCodexProjectCommand(action) {
     process.exit(1)
   }
   if (action === 'uninstall') {
-    const adapterStillReferenced = hasCodexScriptReference(parsed.settings, hookDest)
+    const places = names.map(name => findScriptRegistrations(parsed.settings.hooks, name))
+    const failures = []
     const retained = { ...ownership.parsed.files }
     for (let i = 0; i < destinations.length; i++) {
       try {
-        const referenced = hasCodexScriptReference(parsed.settings, destinations[i]) || (i === 1 && adapterStillReferenced)
+        // The adapter loads the helper, so a registered adapter keeps both.
+        const referenced = places[i].length > 0 || (i === 1 && places[0].length > 0)
         if (!referenced && existed[i] && owned[i]) {
           fs.unlinkSync(destinations[i])
           delete retained[names[i]]
         }
-      } catch {}
+      } catch {
+        failures.push(destinations[i])
+      }
     }
     try {
       const settingsBackupVerified = ownership.parsed.settingsBackupHash && (() => {
@@ -839,7 +867,14 @@ function runCodexProjectCommand(action) {
         const temp = stageCodexFile(ownershipPath, JSON.stringify(remainingOwnership, null, 2))
         commitCodexFile(temp, ownershipPath, true)
       } else if (ownership.exists) fs.unlinkSync(ownershipPath)
-    } catch {}
+    } catch {
+      failures.push(ownershipPath)
+    }
+    const registered = destinations.map((script, i) => ({ script, places: places[i] })).filter(entry => entry.places.length)
+    if (registered.length || failures.length) {
+      reportIncompleteUninstall(settingsPath, registered, failures)
+      process.exit(1)
+    }
   }
   const setupGuidance = action === 'setup'
     ? `\n  Desktop hooks are optional. Open or reload a chat for this project; if "Review hook" appears, expand all six entries, verify the project paths, select the intended hooks, and choose "Allow selected items". They stay inactive until approved and the session reloads.\n  Choose "Not now" to leave automatic Codex observation off; the office remains usable. Manual alternatives: docs/INTEGRATIONS.md#native-codex-lifecycle-hooks. This setup applies to this project only. CLI users can review with /hooks.`
@@ -979,17 +1014,24 @@ function runGeminiProjectCommand(action) {
     process.exit(1)
   }
 
-  if (action === 'uninstall' && scriptExists && sourceBytes === null &&
-      !hasGeminiScriptReference(settings, hookDest)) {
-    try { sourceBytes = fs.readFileSync(hookSrc) } catch {}
-    if (sourceBytes) {
+  if (action === 'uninstall') {
+    const places = findScriptRegistrations(settings.hooks, path.basename(hookDest))
+    const failures = []
+    if (scriptExists && !places.length) {
       try {
+        sourceBytes = fs.readFileSync(hookSrc)
         const st = fs.lstatSync(hookDest)
         if (st.isFile() && !st.isSymbolicLink() && fs.readFileSync(hookDest).equals(sourceBytes)) {
           fs.unlinkSync(hookDest)
           console.log('  Removed: ' + hookDest)
         }
-      } catch {}
+      } catch {
+        failures.push(hookDest)
+      }
+    }
+    if (places.length || failures.length) {
+      reportIncompleteUninstall(settingsPath, places.length ? [{ script: hookDest, places }] : [], failures)
+      process.exit(1)
     }
   }
 
@@ -1163,22 +1205,6 @@ const CLAUDE_LOCK_DIR = /^office-status(-[^.]+)?\.json\.lock(\.stale\.\d+\.\d+\.
 const LAUNCH_RECORD_FILES = /^[0-9a-f]{64}\.json(\.\d+\.[0-9a-f]+\.tmp)?$/
 const CLAUDE_HOOK_BACKUP = /^office-status-hook\.js\.avo-claude-backup(\.[0-9a-f]{64})?$/
 
-// True when any command under `hooks` still names the script, by full path or a home shorthand.
-function referencesHomeScript(value, scriptPath) {
-  if (typeof value === 'string') {
-    const fold = text => {
-      const slashed = text.replace(/\\/g, '/')
-      return process.platform === 'win32' ? slashed.toLowerCase() : slashed
-    }
-    const text = fold(value)
-    const tail = fold('/.claude/' + path.basename(scriptPath))
-    return text.includes(fold(scriptPath)) ||
-      ['~', '$HOME', '${HOME}', '%USERPROFILE%', '$env:USERPROFILE'].some(home => text.includes(fold(home) + tail))
-  }
-  return value !== null && typeof value === 'object' &&
-    Object.values(value).some(item => referencesHomeScript(item, scriptPath))
-}
-
 // Removes the exact hook registrations. Returns the remaining `hooks` value, or exits before
 // anything has been deleted when the settings cannot be read or written.
 function removeClaudeRegistrations(settingsPath, hookDest) {
@@ -1223,21 +1249,32 @@ function removeClaudeRegistrations(settingsPath, hookDest) {
   return remaining
 }
 
-// One unremovable entry (permissions, a race with a live hook) must not stop the rest.
-function removeOwned(filePath, remove) {
+// One unremovable entry (permissions, a race with a live hook) must not stop the rest. Every
+// path left behind is recorded in `failures`, which fails the uninstall at the end.
+function removeOwned(filePath, remove, failures) {
   try {
     remove()
     console.log('  Removed: ' + filePath)
   } catch (error) {
+    if (error && error.code === 'ENOENT') return
+    failures.push(filePath)
     console.warn('  Warning: Could not remove ' + filePath + ' (' + (error && error.message) + ')')
   }
 }
 
-function listDirectory(directory) {
+function listDirectory(directory, failures) {
   try { return fs.readdirSync(directory) } catch (error) {
-    if (!error || error.code !== 'ENOENT') console.warn('  Warning: Could not clean up files in ' + directory)
+    if (!error || error.code !== 'ENOENT') {
+      failures.push('files in ' + directory)
+      console.warn('  Warning: Could not clean up files in ' + directory)
+    }
     return []
   }
+}
+
+// The old shell hook predates hook identities; its header comment is what marks it as ours.
+function isLegacyShellHook(contents) {
+  return /^#![^\n]*\n# Agent Virtual Office — Claude Code Hook\n/.test(contents.toString('utf8').replace(/\r\n/g, '\n'))
 }
 
 if (command === 'uninstall') {
@@ -1247,62 +1284,88 @@ if (command === 'uninstall') {
   const hookDestLegacy = path.join(claudeDir, 'office-status-hook.sh')
   const currentHookSource = (() => { try { return fs.readFileSync(path.join(root, 'public', 'hooks', 'office-status-hook.js')) } catch { return null } })()
 
-  // Registrations first: a script is deleted only once nothing registered points at it.
+  // Registrations first: a script is deleted only once nothing registered names it.
   const remainingHooks = removeClaudeRegistrations(settingsPath, hookDest)
-  const stillRegistered = [hookDest, hookDestLegacy].filter(script => referencesHomeScript(remainingHooks, script))
+  const registered = [hookDest, hookDestLegacy]
+    .map(script => ({ script, places: findScriptRegistrations(remainingHooks, path.basename(script)) }))
+    .filter(entry => entry.places.length)
+  const isRegistered = script => registered.some(entry => entry.script === script)
   const kept = []
+  const failures = []
 
   // Remove only a byte-identical current hook or a recognizable installed AVO hook.
-  if (!stillRegistered.includes(hookDest) && fs.existsSync(hookDest)) {
+  if (!isRegistered(hookDest) && fs.existsSync(hookDest)) {
     try {
       const contents = fs.readFileSync(hookDest)
       if ((currentHookSource && contents.equals(currentHookSource)) || claudeHookIdentity(contents)) {
-        removeOwned(hookDest, () => fs.unlinkSync(hookDest))
+        removeOwned(hookDest, () => fs.unlinkSync(hookDest), failures)
       } else kept.push(hookDest + ' (not recognized as an unedited Virtual Office hook)')
-    } catch {
-      console.warn('  Warning: Could not inspect ' + hookDest)
+    } catch (error) {
+      if (error && error.code === 'EISDIR') kept.push(hookDest + ' (a directory, not a hook script)')
+      else {
+        failures.push(hookDest)
+        console.warn('  Warning: Could not inspect ' + hookDest)
+      }
     }
   }
 
-  for (const name of listDirectory(claudeDir)) {
+  for (const name of listDirectory(claudeDir, failures)) {
     const filePath = path.join(claudeDir, name)
     if (CLAUDE_HOOK_BACKUP.test(name)) { kept.push(filePath + ' (backup of an earlier hook)'); continue }
     let isDirectory = false
     try { isDirectory = fs.lstatSync(filePath).isDirectory() } catch { continue }
+    const ownedFileName = CLAUDE_OWNED_FILES.some(pattern => pattern.test(name))
     if (isDirectory && CLAUDE_LOCK_DIR.test(name)) {
       removeOwned(filePath, () => {
         try { fs.unlinkSync(path.join(filePath, 'owner')) } catch {}
         fs.rmdirSync(filePath)
-      })
-    } else if (CLAUDE_OWNED_FILES.some(pattern => pattern.test(name)) || (!isDirectory && CLAUDE_LOCK_DIR.test(name))) {
-      removeOwned(filePath, () => fs.unlinkSync(filePath))
+      }, failures)
+    } else if (isDirectory) {
+      if (ownedFileName) kept.push(filePath + ' (a directory, not a file this tool writes)')
+    } else if (ownedFileName || CLAUDE_LOCK_DIR.test(name)) {
+      removeOwned(filePath, () => fs.unlinkSync(filePath), failures)
     }
   }
-  if (!stillRegistered.includes(hookDestLegacy) && fs.existsSync(hookDestLegacy)) {
-    removeOwned(hookDestLegacy, () => fs.unlinkSync(hookDestLegacy))
+  if (!isRegistered(hookDestLegacy) && fs.existsSync(hookDestLegacy)) {
+    let ours = false
+    try {
+      ours = fs.lstatSync(hookDestLegacy).isFile() && isLegacyShellHook(fs.readFileSync(hookDestLegacy))
+    } catch {}
+    if (ours) removeOwned(hookDestLegacy, () => fs.unlinkSync(hookDestLegacy), failures)
+    else kept.push(hookDestLegacy + ' (not recognized as a Virtual Office hook)')
   }
 
   // Launch records: only the record names the hook writes; the folder goes once it is empty.
   const launchDir = path.join(claudeDir, 'office-session-launch')
   let launchStat = null
   try { launchStat = fs.lstatSync(launchDir) } catch {}
-  if (launchStat && launchStat.isDirectory()) {
-    for (const name of listDirectory(launchDir)) {
+  if (launchStat && launchStat.isSymbolicLink()) {
+    kept.push(launchDir + ' (symbolic link, so it was skipped)')
+  } else if (launchStat && launchStat.isDirectory()) {
+    for (const name of listDirectory(launchDir, failures)) {
       if (!LAUNCH_RECORD_FILES.test(name)) continue
-      try { fs.unlinkSync(path.join(launchDir, name)) } catch {}
+      const record = path.join(launchDir, name)
+      try { if (!fs.lstatSync(record).isDirectory()) fs.unlinkSync(record) } catch (error) {
+        if (!error || error.code !== 'ENOENT') failures.push(record)
+      }
     }
-    if (listDirectory(launchDir).length) kept.push(launchDir + ' (holds files that could not be removed or were not created by this tool)')
-    else removeOwned(launchDir, () => fs.rmdirSync(launchDir))
+    const left = listDirectory(launchDir, failures).map(name => path.join(launchDir, name))
+    if (!left.length) removeOwned(launchDir, () => fs.rmdirSync(launchDir), failures)
+    else if (left.some(entry => !failures.includes(entry))) {
+      kept.push(launchDir + ' (holds files that were not created by this tool)')
+    }
   }
 
+  const customStatusDir = process.env.OFFICE_STATUS_DIR
+  if (customStatusDir && path.resolve(customStatusDir) !== claudeDir) {
+    kept.push(customStatusDir + ' (OFFICE_STATUS_DIR: files there are not cleaned)')
+  }
   const projectBackup = path.join(process.cwd(), '.claude', 'settings.json.avo-claude-backup')
   if (fs.existsSync(projectBackup)) kept.push(projectBackup + ' (backup of your project settings)')
   if (kept.length) console.log('\n  Kept on purpose:\n    ' + kept.join('\n    '))
 
-  if (stillRegistered.length) {
-    console.error(`\n  Error: A hook entry in ${settingsPath} was edited, so it was not removed.`)
-    console.error('  The script it runs was kept: ' + stillRegistered.join(', '))
-    console.error('  Delete that entry, then run uninstall again.')
+  if (registered.length || failures.length) {
+    reportIncompleteUninstall(settingsPath, registered, failures)
     process.exit(1)
   }
   console.log('\n  Virtual Office hooks removed.\n')
@@ -1326,7 +1389,7 @@ if (command === 'serve') {
     process.exit(1)
   }
   // Forward remaining flags to server.mjs
-  const serverArgs = process.argv.slice(3)
+  const serverArgs = args.slice(1)
   const child = spawn(process.execPath, [serverScript, ...serverArgs], {
     cwd: root,
     env: childEnv(),
