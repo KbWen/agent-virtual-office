@@ -1024,7 +1024,7 @@ if (command === 'setup') {
   if (!fs.existsSync(hookSrc)) {
     console.error('  Error: Hook source not found at ' + hookSrc)
     console.error('  Your installation may be corrupted. Try reinstalling:')
-    console.error('    npm install -g agent-virtual-office')
+    console.error('    npx github:KbWen/agent-virtual-office setup')
     process.exit(1)
   }
   let hookBytes
@@ -1314,7 +1314,7 @@ if (command === 'serve') {
   const serverScript = path.join(root, 'server.mjs')
   if (!fs.existsSync(serverScript)) {
     console.error('  Error: server.mjs not found. Your installation may be corrupted.')
-    console.error('    npm install -g agent-virtual-office')
+    console.error('    git clone https://github.com/KbWen/agent-virtual-office.git')
     process.exit(1)
   }
   if (!fs.existsSync(path.join(root, 'dist', 'index.html'))) {
