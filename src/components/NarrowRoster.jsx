@@ -220,6 +220,11 @@ export default function NarrowRoster() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [presenceSig])
 
+  // AVO-224: the agent the feed is filtered to can leave the roster (a worktree session ends), taking
+  // the row that would clear the filter with it. Drop the filter then, during render.
+  const focusId = rows.some((r) => r.id === expandedId) ? expandedId : null
+  if (expandedId !== focusId) setExpandedId(focusId)
+
   const sorted = useMemo(() => [...rows].sort(comparePresence), [rows])
   // The sort is tier-stable: blocked pins to the top; everyone else holds a FIXED id order. So
   // `sorted` only re-orders when an agent crosses the blocked boundary — a rare, meaningful event.
@@ -239,11 +244,11 @@ export default function NarrowRoster() {
   // Phase 3: when a row is expanded, FOCUS the feed on that agent (their events only). Tapping
   // the row again clears it (expandedId toggles). Otherwise the feed shows the whole team.
   const feed = useMemo(() => {
-    const scoped = expandedId
-      ? eventFeed.filter((e) => e.agentId === expandedId || e.from === expandedId || e.to === expandedId)
+    const scoped = focusId
+      ? eventFeed.filter((e) => e.agentId === focusId || e.from === focusId || e.to === focusId)
       : eventFeed
     return scoped.slice(0, 18)
-  }, [eventFeed, expandedId])
+  }, [eventFeed, focusId])
 
   // Memoized subagent counts (was an O(rows·helpers) reduce called per row in the render map).
   const subagentCountById = useMemo(() => {
@@ -341,7 +346,7 @@ export default function NarrowRoster() {
         <div className="flex-1 min-h-0 flex flex-col mt-1 pt-2 border-t border-gray-200 dark:border-gray-700" data-roster-feed="1">
           <div className="text-[11px] uppercase text-gray-400 px-1 pb-1">
             {t('chat.activity', 'Activity')}
-            {expandedId && <span className="normal-case text-gray-500"> · {charName(expandedId)}</span>}
+            {focusId && <span className="normal-case text-gray-500"> · {charName(focusId)}</span>}
           </div>
           <div className="flex flex-col gap-1 overflow-y-auto">
             {feed.map((e) => (
@@ -351,8 +356,8 @@ export default function NarrowRoster() {
         </div>
       ) : (!quiet && (
         <div className="flex-1 text-[12px] text-center text-gray-400 dark:text-gray-500 mt-1 pt-3 border-t border-gray-200 dark:border-gray-700" data-roster-feed="empty">
-          {expandedId
-            ? `${charName(expandedId)} — ${t('chat.feedEmptyFocused', 'no recent activity')}`
+          {focusId
+            ? `${charName(focusId)} — ${t('chat.feedEmptyFocused', 'no recent activity')}`
             : t('chat.feedEmpty', 'No activity yet — waiting for the team…')}
         </div>
       ))}
