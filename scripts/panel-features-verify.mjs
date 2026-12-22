@@ -263,7 +263,7 @@ try {
 
   await stageOffice('dev')
   await page.waitForFunction(() =>
-    Array.from(document.querySelectorAll('svg text')).some((t) => /Awaiting approval · \d/.test(t.textContent || '')),
+    Array.from(document.querySelectorAll('svg text')).some((t) => /Waiting for approval · \d/.test(t.textContent || '')),
     { timeout: 5000 })
   const inspAwait = await page.evaluate(() =>
     Array.from(document.querySelectorAll('svg text')).map(t => t.textContent).filter(t => t && (/·|\d+[smh]\b/.test(t) || /await/i.test(t))))
@@ -285,7 +285,7 @@ try {
   pass = errors.length === 0 && !errorBoundary
     && cyanProbe.awaiting.scoped && cyanProbe.awaiting.cyanStroke > 0 && cyanProbe.awaiting.cyanFill > 0
     && cyanProbe.blocked.scoped && cyanProbe.blocked.cyanStroke === 0 && cyanProbe.blocked.cyanFill === 0
-    && inspBlocked.some(t => /Blocked · \d/.test(t)) && inspAwait.some(t => /Awaiting approval · \d/.test(t))
+    && inspBlocked.some(t => /Blocked · \d/.test(t)) && inspAwait.some(t => /Waiting for approval · \d/.test(t))
 } catch (err) {
   result = { ...(result || {}), error: err.message, stack: err.stack?.split('\n').slice(0, 8) }
 } finally {
