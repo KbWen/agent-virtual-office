@@ -28,7 +28,7 @@
  */
 
 import { describe, it, expect, afterEach } from 'vitest'
-import { createServer } from 'vite'
+import { createServer, loadConfigFromFile, resolveConfig } from 'vite'
 import { mkdtempSync, writeFileSync, appendFileSync, mkdirSync, unlinkSync, rmSync, readFileSync, existsSync, utimesSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -535,6 +535,36 @@ describe('AVO-234 the dev server sweeps the status dir', () => {
     expect(existsSync(join(tempStatus, 'office-status-old.json'))).toBe(false)
     expect(existsSync(join(tempStatus, 'office-status.json'))).toBe(true)
     expect(existsSync(join(tempStatus, 'office-status-young.json'))).toBe(true)
+  }, 25_000)
+})
+
+describe('AVO-234 nothing is swept unless the dev server starts', () => {
+  it('leaves old files alone on config load, build setup and a server that never listens', async () => {
+    const tempStatus = mkdtempTracked('avo-dev-parity-status-')
+    const stale = join(tempStatus, 'office-status-old.json')
+    writeFileSync(stale, '{}')
+    const old = new Date(Date.now() - 2 * 3_600_000)
+    utimesSync(stale, old, old)
+    const saved = process.env.OFFICE_STATUS_DIR
+    process.env.OFFICE_STATUS_DIR = tempStatus
+    try {
+      const inline = { configFile: 'vite.config.mjs', root: mkdtempTracked('avo-dev-parity-root-'), logLevel: 'silent' }
+      await loadConfigFromFile({ command: 'build', mode: 'production' }, join(ROOT, 'vite.config.mjs'))
+      await resolveConfig(inline, 'build')
+      // What a test runner does: create the server, run every configureServer, never listen.
+      servers.push(await createServer({
+        ...inline,
+        optimizeDeps: { noDiscovery: true, include: [] },
+        server: { middlewareMode: true, ws: false },
+      }))
+    } finally {
+      if (saved === undefined) delete process.env.OFFICE_STATUS_DIR
+      else process.env.OFFICE_STATUS_DIR = saved
+    }
+    expect(existsSync(stale)).toBe(true)
+
+    await bootDevServer({ OFFICE_STATUS_DIR: tempStatus, OFFICE_DISABLE_FILE_WATCHER: '1' })
+    expect(existsSync(stale)).toBe(false)
   }, 25_000)
 })
 

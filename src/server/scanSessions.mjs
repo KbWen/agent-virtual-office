@@ -17,6 +17,7 @@
  */
 
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { OBSERVED_ACTIVITY_TTL_MS } from '../utils/statusContract.mjs'
@@ -475,6 +476,17 @@ function compareVersions(a, b) {
   return 0
 }
 
+// Folder name the health response may show, or null when the root is the home folder or above
+// it: that base name is the user name (or says nothing), and the response reaches the LAN.
+function watchedName(projectRoot) {
+  const real = p => {
+    try { return fs.realpathSync.native(p) } catch { return path.resolve(p) }  // missing: literal path
+  }
+  const fromRoot = path.relative(real(projectRoot), real(os.homedir()))
+  const holdsHome = fromRoot !== '..' && !fromRoot.startsWith(`..${path.sep}`) && !path.isAbsolute(fromRoot)
+  return holdsHome ? null : path.basename(path.resolve(projectRoot))
+}
+
 /**
  * Lightweight stats for /api/health — does not do the full merge.
  * The response reaches LAN clients, so it carries counts and one folder base name only:
@@ -483,7 +495,7 @@ function compareVersions(a, b) {
  * @param {string} dir
  * @param {string} projectRoot
  * @param {string|null} [packagedHookVersion]
- * @returns {{ hookSessionCount: number, fileWatcherPresent: boolean, watching: string,
+ * @returns {{ hookSessionCount: number, fileWatcherPresent: boolean, watching: string|null,
  *   hook: { packaged: string|null, seen: string|null, outdated: boolean },
  *   skipped: { otherProject: number, futureClock: number } }}
  */
@@ -526,7 +538,7 @@ export function getSessionStats(dir, projectRoot, packagedHookVersion = null) {
   return {
     hookSessionCount,
     fileWatcherPresent,
-    watching: path.basename(path.resolve(projectRoot)),
+    watching: watchedName(projectRoot),
     hook: { packaged: packagedHookVersion, seen, outdated },
     skipped,
   }

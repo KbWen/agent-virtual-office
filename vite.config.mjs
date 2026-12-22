@@ -226,8 +226,11 @@ function officeStatusPlugin() {
         process.off('exit', stopAntigravity)
       }
       server.httpServer?.once('close', stopAntigravity)
-      const stopSweep = startStatusSweep(STATUS_DIR)
-      server.httpServer?.once('close', stopSweep)
+      // Only a listening server sweeps: test runners run configureServer without ever
+      // listening, and must not delete files from the developer's status dir.
+      server.httpServer?.once('listening', () => {
+        server.httpServer.once('close', startStatusSweep(STATUS_DIR))
+      })
       process.once('SIGTERM', stopAntigravity)
       process.once('exit', stopAntigravity)
       server.middlewares.use('/api/status', (req, res, next) => {

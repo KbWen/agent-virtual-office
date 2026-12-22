@@ -1669,16 +1669,18 @@ function processEvent(event) {
         try {
           const data = JSON.parse(fs.readFileSync(getStatusFile(), 'utf-8'))
           if (sessionOwnerMismatch(data, sessionOwnerHash)) return
+          const helperRunning = Array.isArray(data.helpers) && data.helpers.length > 0
           const doneAgents = (Array.isArray(data.agents) ? data.agents : [])
             .filter(a => a && typeof a === 'object' && VALID_HOOK_ROLES.includes(a.role))
             .map(a => {
-              // AVO-237: a turn cannot end with a permission prompt still open. A blocked
+              // AVO-237: the main turn cannot end with its own permission prompt still open,
+              // but a running helper's prompt can be, so then the role is kept. A blocked
               // role is kept: the turn ended on a failure nobody has answered yet.
-              if (a.status === 'awaiting-approval') return clearedWaitingRole(a.role)
+              if (a.status === 'awaiting-approval' && !helperRunning) return clearedWaitingRole(a.role)
               const wasActive = a.status === 'working' || a.status === 'planning'
               const status = wasActive
                 ? 'done'
-                : ['blocked', 'idle', 'done'].includes(a.status) ? a.status : 'done'
+                : ['blocked', 'awaiting-approval', 'idle', 'done'].includes(a.status) ? a.status : 'done'
               return {
                 role: a.role,
                 task: typeof a.task === 'string' ? a.task.slice(0, 200) : null,
@@ -1693,7 +1695,7 @@ function processEvent(event) {
                 activeFile: null,
               }
             })
-          const activeCount = doneAgents.filter(a => a.status === 'blocked').length
+          const activeCount = doneAgents.filter(a => a.status === 'blocked' || a.status === 'awaiting-approval').length
           const output = {
             _seq: nextSeq(),
             _stopped: true,

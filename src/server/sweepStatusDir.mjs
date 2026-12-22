@@ -10,14 +10,17 @@ import path from 'node:path'
 
 const PRUNE_AGE_MS = 3_600_000
 const TMP_AGE_MS = 600_000
+const CODEX_ORPHAN_AGE_MS = 7 * 24 * 3_600_000
 export const SWEEP_INTERVAL_MS = 600_000
 
 const RULES = [
   // Orphan temp files left behind by a failed atomic rename.
   [/^office-(?:status|skill|lang).*\.tmp\.\d+\.[a-z0-9]+$/, TMP_AGE_MS],
   [/^office-(?:status|skill)-[^.]+\.json$/, PRUNE_AGE_MS],
-  // Per-session state and lock of public/hooks/office-status-codex-hook.js.
-  [/^\.office-status-codex-hook-[0-9a-f]{24}\.(?:state|lock)$/, PRUNE_AGE_MS],
+  // Per-session state and lock of public/hooks/office-status-codex-hook.js. A live turn can be
+  // quiet for hours (open approval, long tool) and the hook drops its later events without
+  // the state file, so only week-old orphans are removed.
+  [/^\.office-status-codex-hook-[0-9a-f]{24}\.(?:state|lock)$/, CODEX_ORPHAN_AGE_MS],
 ]
 
 const logged = new Set()

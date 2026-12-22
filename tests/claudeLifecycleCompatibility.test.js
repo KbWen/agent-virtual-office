@@ -289,11 +289,11 @@ describe('Claude lifecycle compatibility', () => {
     expect(status.agents.find(a => a.role === 'ops')).toMatchObject({
       status: 'blocked', reasonCode: 'blocked-unknown',
     })
-    // AVO-237: a turn cannot end with a permission prompt still open.
-    expect(status.agents.find(a => a.role === 'dev').status).toBe('idle')
+    // AVO-237: the seeded helper is still running, so the open prompt may be its own.
+    expect(status.agents.find(a => a.role === 'dev').status).toBe('awaiting-approval')
     expect(status.agents.find(a => a.role === 'res').status).toBe('idle')
     expect(status.agents.find(a => a.role === 'qa').status).toBe('done')
-    expect(status.activeCount).toBe(1)
+    expect(status.activeCount).toBe(2)
     expect(status._stopped).toBe(true)
   })
 
