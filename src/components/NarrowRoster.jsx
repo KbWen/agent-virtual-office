@@ -274,7 +274,7 @@ export default function NarrowRoster() {
       className="w-full h-full bg-gray-50 dark:bg-gray-900 p-2 pb-11 flex flex-col"
       data-narrow-roster="1"
     >
-      <div className="w-full flex-1 min-h-0 overflow-y-auto flex flex-col gap-2">
+      <div className="w-full flex-1 min-h-0 overflow-y-auto flex flex-col gap-2 [@media(max-height:480px)]:gap-1" data-roster-column="1">
       {/* Team pulse header — static tint (no "breathing" per calm-tech). Global token/effort live
           here (team-wide, not per-agent). */}
       <div className="flex items-center justify-between gap-2 px-2 py-1 text-[13px] text-gray-500 dark:text-gray-400">
@@ -349,14 +349,15 @@ export default function NarrowRoster() {
           (organic theater filtered out), newest first, time-decayed. Static here; the rate-limited
           entrance animation is Phase 3. Honest empty states (no nagging void). */}
       {feed.length > 0 ? (
-        <div className="flex-1 flex flex-col mt-1 pt-2 border-t border-gray-200 dark:border-gray-700" data-roster-feed="1">
+        <div className="flex-1 flex flex-col mt-1 pt-2 [@media(max-height:480px)]:mt-0 [@media(max-height:480px)]:pt-1 border-t border-gray-200 dark:border-gray-700" data-roster-feed="1">
           <div className="text-[11px] uppercase text-gray-400 px-1 pb-1">
             {t('chat.activity', 'Activity')}
             {focusId && <span className="normal-case text-gray-500"> · {charName(focusId)}</span>}
           </div>
           {/* The list is out of flow so its entries never add to the block's height: the block
-              stays at header + 96px when squeezed and takes the spare space otherwise. */}
-          <div className="relative flex-1 min-h-[96px]" data-roster-feed-list="1">
+              stays at header + the minimum when squeezed and takes the spare space otherwise.
+              The minimum is 96px; in a short window it is one row, so waiting cards fit first. */}
+          <div className="relative flex-1 min-h-[96px] [@media(max-height:480px)]:min-h-[2rem]" data-roster-feed-list="1">
             <div className="absolute inset-0 flex flex-col gap-1 overflow-y-auto">
               {feed.map((e) => (
                 <FeedRow key={e.id} entry={e} color={colorById[e.agentId] || colorById[e.from] || '#888'} ageMs={now - e.timestamp} now={now} reducedMotion={reducedMotion} />

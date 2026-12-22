@@ -80,6 +80,19 @@ describe('list view layout contract (AVO-240)', () => {
   })
 })
 
+// At short heights the waiting cards get their room first and the feed takes what is left.
+describe('list view at short window heights', () => {
+  const short = '[@media(max-height:480px)]:'
+  const classesOf = (html, attr) => html.match(new RegExp(`class="([^"]*)"[^>]*${attr}`))[1].split(' ')
+
+  it('lowers the feed list minimum to one row and tightens the gaps around it', () => {
+    const html = render()
+    expect(classesOf(html, 'data-roster-feed-list')).toContain(`${short}min-h-[2rem]`)
+    expect(classesOf(html, 'data-roster-feed="1"')).toEqual(expect.arrayContaining([`${short}mt-0`, `${short}pt-1`]))
+    expect(classesOf(html, 'data-roster-column')).toContain(`${short}gap-1`)
+  })
+})
+
 describe('list view feed rows', () => {
   it('lets a long agent name truncate so the time stays in the row', () => {
     const html = render()
