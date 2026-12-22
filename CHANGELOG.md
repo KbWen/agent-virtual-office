@@ -5,6 +5,72 @@ live in `docs/specs/_shipped-log.md`; this file is the high-level story.
 
 Format loosely follows [Keep a Changelog](https://keepachangelog.com).
 
+## v1.8.0 — 2026-12-22 — You can see who is waiting on you, and the first run tells you what is wrong
+
+**Run `npx github:KbWen/agent-virtual-office setup` again after updating.** The Claude Code hook
+changed (now 1.2.0). The office tells you when it sees status from an older hook.
+
+### Fixed
+
+- **A block or approval request no longer stays on screen after you have answered it.** When a
+  turn ended while an agent was blocked or waiting for approval, the office kept showing "needs
+  you" for up to five minutes into your next prompt. Your next prompt now clears it. An approval
+  request is also cleared when the turn ends, unless a subagent is still running, since its
+  prompt may still be open. (#285)
+- **An agent waiting for your approval stays waiting on screen.** A few seconds after it asked,
+  the agent walked off to pass a document and came back "typing", and the hourglass was gone. It
+  now keeps the hourglass and stays where it is until you answer. (#285)
+- **A guessed "thinking" status no longer keeps an old status alive.** When the office guessed
+  from a quiet gap that an agent was thinking, it also reset the five-minute expiry, so a status
+  could outlive its real signal. A guess now keeps the expiry it had. (#285)
+- **`--help` no longer changes your settings.** `npx … setup --help` and `uninstall --help` ran
+  the command instead of printing help. Help and the new `--version` now print and exit. An
+  unknown command, or a command placed after its options, prints an error instead of starting
+  the office. (#285)
+- **`uninstall` cleans up after itself and reports failures.** It left lock folders, temp files,
+  capture files and session records in `~/.claude`. It now removes the files it created there and
+  lists what it kept. If a hook entry still runs the hook script, the script is kept, the entry is
+  listed, and the command exits with an error, for Claude Code, Codex and Gemini CLI alike. A
+  settings file with a byte-order mark is now read correctly. (#285)
+- **The first-run hint no longer names the wrong package.** The empty office told new users to run
+  `npx agent-virtual-office setup`, which fetches an unrelated npm package. Every message now
+  shows the GitHub form. (#285)
+- **Old status files are cleaned up in the default launch too.** Only `serve` removed status files
+  of sessions that ended long ago. Both servers now share one cleanup, which removes only this
+  tool's own files by age. (#285)
+- **No Antigravity message when Antigravity is not installed.** The default launch printed a line
+  about a missing Antigravity folder on every start. (#285)
+
+### Added
+
+- **Agents with the same role show their branch.** Two worktree developers were both "Developer"
+  in the "Waiting on you" strip, the bar, the feed and notifications. They now read
+  `Developer (feat-login)` and `Developer (fix-cart)` everywhere. (#285)
+- **Waiting agents come first in the bar, with their state in words.** Blocked agents are listed
+  first, then agents waiting for approval, then the rest. A waiting agent shows "Waiting for
+  approval" instead of its last task, in red or blue as well as in words. (#285)
+- **Click a name in the "Waiting on you" strip to select that agent.** Each name is a button and
+  works from the keyboard. The strip says how many are waiting and lists blocked agents first. In
+  a narrow window it scrolls sideways, so every name can be reached. (#285)
+- **The list view says who is blocked and who waits for approval, in words.** A waiting card
+  showed the agent's speech line in place of its status. It now reads "Blocked · Test run" or
+  "Waiting for approval", with blocked agents first. (#285)
+- **The browser tab shows how many agents are waiting**: its title starts with `⚠ 2` while two are waiting,
+  so you can see it from another tab. (#285)
+- **The first-run hint says why the office is empty.** If agent signals come from another folder, or a
+  session's clock is ahead of this computer, the hint says so instead of asking you to run setup
+  again. (#285)
+- **The office tells you when the installed hook is older than the office.** The health dot adds
+  "Hook outdated: run setup again". (#285)
+- **The narrow list view shows the Activity Feed.** In a narrow window the feed opened with no
+  visible entries. It now keeps room for them, and the time labels stay inside the window. (#285)
+- **The Help window closes with Escape and stays inside a short window**, like Settings. (#285)
+
+### Changed
+
+- The README has an "Updating" note, and the Traditional Chinese README now has the Antigravity
+  and Gemini CLI section. `serve` is described as needing a clone of the repository. (#285)
+
 ## v1.7.5 — 2026-12-22 — The office opens promptly on a long-used machine, and long names fit
 
 ### Fixed

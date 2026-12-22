@@ -1,5 +1,5 @@
 ---
-status: frozen
+status: shipped
 title: "v1.8.0 wave: who is waiting on you, and an honest first run"
 source: internal
 created: 2026-12-22
@@ -166,3 +166,27 @@ subdirectory half of AVO-230; AVO-222. Considered and declined: translating scen
 Each row is its own commit on the wave branch; reverting the commit removes the row. The hook
 change is carried by the installed hook file: a user returns to the old behaviour by installing the
 previous release and running `setup`.
+
+## Amendments after the end-to-end run (2026-12-22)
+
+The owner asked for a check that the screen shows what the signals say. The installed hook was
+driven with real event sequences, through the default launch, into a browser, in English and
+Traditional Chinese: first run, signals from another folder, working, approval request, failed
+test, Stop, next prompt, worktree sessions, an older installed hook, the gate tray, a strip click,
+and the list view at 360x640 and 640x360. Thirty-two steps passed. Two faults were found and fixed
+in this wave, both older than it:
+
+- **AC-20 (added).** An agent whose status is `awaiting-approval` keeps the waiting behaviour and
+  its place until the status changes. Before, the ambient behaviour schedule took it over within
+  seconds (`pass-document`, `typing`). The schedule's two side writes also leave it alone: the
+  behaviour queued before a walk ended, and the reading pose given to the target of another
+  agent's pass-document (found by the review of the first fix, in 3 of 8 browser pages).
+  Tests: `tests/awaitingApprovalHold.test.js`.
+- **AC-21 (added).** A list-view card for a blocked or awaiting-approval agent states that status
+  in words whatever the agent is saying, and blocked cards come before awaiting-approval cards.
+  Tests: `tests/narrowRosterWaitingCards.test.jsx`.
+
+Seen and not changed, now on the backlog: AVO-261 (two long branch names read the same), AVO-262
+(the inspector repeats the hook's own label), AVO-263 (the gate tray says "inferred" for a real
+request), AVO-264 (blocked and planning agents on the ambient schedule), AVO-265 (a working card
+under idle ones in the list view), and the wider note on AVO-253 (bubbles overlap at desktop size).

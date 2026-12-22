@@ -1206,3 +1206,9 @@ Rotated 1 additional entry on 2026-12-22 (SSoT Update Sequence 172 -> 173).
 ### Ship-claude-gemini-image-quota-character-actions-23ad2f-2026-11-14
 - Feature shipped: AVO-207 increment 1 — Res walks with a reviewed 4-frame side cycle in the Pixel appearance (mirrored for left; up/down, reduced motion and incomplete sets keep the front master; Classic unchanged) + deterministic raw-frame derivation recipe with a mandatory --review overlay. PR #273 (6b41b58, 9e0484d). Owner approved the same-state before/after.
 - Tests: 3109 PASS / 1 pre-existing Windows tar failure (also on main); build + budget PASS; independent red-team review PASS (M1/L2/L3 fixed, M2/M3 gated by overlay review, L1 recorded).
+
+Rotated 1 additional entry on 2026-12-22 (SSoT Update Sequence 173 -> 174).
+
+### Ship-claude-avo-207-walk-roles-batch-2026-11-14
+- Quick-win shipped: AVO-207 increment 2 -- every Pixel role walks with a reviewed side cycle. Arch/Dev from single-frame waves (near/far tone fix on Arch f2 and Dev f2/f3 shoes; Dev hair specks cleared); PM from walk sheet 7b (rounder face) and QA/Ops/Designer/Gate from walk sheet 7c (PM sheet redrawn per role): 50-grid sheets uniformly scaled to the master height plus a near/far tone swap -- owner-approved exceptions, recipe in PROVENANCE. Walking up/down reuses the side cycle on the last left/right side; recipe halo rule (Res byte-identical). Commit 3035711 + the follow-up commit on this branch (stacked on PR #273). Owner approved each look on the live server.
+- Tests: full suite PASS except the pre-existing Windows tar failure (load-sensitive watcher/hook tests pass alone); new state-matrix test (role x status x behavior x motion: one view by fixed priority; mirror, bob and seat clip only where they belong); build + budget PASS (+1.05%); live: every role cycles walk-side-0..3 (mirrored left) and the action poses/back view show on a staged all-working server.

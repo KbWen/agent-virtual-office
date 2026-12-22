@@ -8,6 +8,9 @@ created: 2026-12-22
 Wireframes for the user-visible parts of `docs/specs/who-is-waiting-wave.md`. Scene geometry, agent
 positions, the 800x560 viewBox and `LABEL_SCALE_MAX` are not touched.
 
+> Built in v1.8.0 (#285). The owner's review of the look is pending, so the status stays `draft`.
+> Rendered captures: `docs/reviews/2026-12-22-who-is-waiting/`.
+
 ## 1. Agent names carry the branch (AVO-223)
 
 One helper returns the display name. A base-roster agent keeps its name. A worktree agent
@@ -24,7 +27,7 @@ after:   ⚠ Waiting on you: Developer (feat-login), Developer (fix-cart)
 - Gate tray: the "inferred" marker is in the tray's header once ("Needs your attention · inferred"),
   so each name has the whole line. A name that is still too wide (a CJK branch is twice as wide)
   wraps: the role on one line, the whole `(branch)` on the next. The tray is 68 units wide so the
-  longest branch the app shows (16 full-width characters) fits uncut. No name is cut by the tray.
+  longest branch the app shows (16 full-width characters) fits uncut. No name the hooks can produce is cut by the tray (their branch slugs are ASCII).
 - Not used in: the in-scene name pill (the branch badge above it already shows the branch) and the
   inspector header text (the header shows the name only; the inspector's dialog label and tooltip
   carry the branch, and the selected character's branch badge is visible in the scene).

@@ -140,3 +140,14 @@ source_sha: 776fffba05dae2a0da0a086cd183d7624e547d8e
 - [CONSTRAINT] Never hand the status dir to a recursive watcher. Its default is `~/.claude`, which holds every transcript: with 6,612 directories there, startup stalled for over a minute and requests timed out.
 - [CONSTRAINT] Vite stays on the patched 8.2 line (`~8.2.6`) until the 8.4 one-server-per-project lock is decided (AVO-235).
 - [TRADEOFF] Changes in folders below the status dir are no longer seen. Only top-level `office-status*.json` files were ever acted on, so no status is lost.
+
+### [hook-integration][2026-12-22][claude/sharp-heisenberg-cv7r7f]
+source_spec: docs/specs/who-is-waiting-wave.md
+source_sha: f7316ce8e43c00e889f6288449cdd19dda68db9b
+
+- [DECISION] Claude hook 1.2.0: `UserPromptSubmit` clears every role left `blocked` or `awaiting-approval` by an earlier turn. `Stop` clears `awaiting-approval` and keeps `blocked`.
+- [CONSTRAINT] `Stop` does not clear `awaiting-approval` while a helper (subagent) is registered: the open prompt may be the helper's. `Stop` empties the helper list, so it leaves the mark `_helperApprovalOpen`, which later events of the same turn carry while a role is still waiting. Only the next prompt drops it.
+- [DECISION] Every status write is stamped `_hookVersion`; a file without it counts as older than any version. `tests/officeStatusHookVersion.test.js` pins the hook file's hash to its version, so a hook edit without a version decision fails.
+- [CONSTRAINT] `uninstall` removes registrations before scripts and keeps a script while any remaining hook entry names its file, on Claude Code, Codex and Gemini CLI. Anything kept or not removable is listed and the exit code is non-zero. A file is removed only when it is recognisably this tool's (name pattern, or header for the legacy `.sh`).
+- [CONSTRAINT] No user-visible text may name the bare npm package `agent-virtual-office` (an unrelated package on the registry); `tests/installCommandForm.test.js` scans for it.
+- [TRADEOFF] Known gaps, not measured against real Claude Code (AVO-249): a denied prompt sends no event; two helpers of one type share a role; `StopFailure` leaves a wait until the next prompt.
