@@ -27,12 +27,23 @@ afterEach(() => {
 })
 
 describe('sweepStatusDir', () => {
-  it('removes old slugged status files and old Codex state and lock files', () => {
+  // A turn can wait on an approval, or run one tool, for hours; without its state file the
+  // Codex hook treats the turn as closed and drops every later event, approval requests too.
+  it('keeps the Codex state and lock of a turn that has been quiet for hours or days', () => {
+    const kept = [
+      put(`.office-status-codex-hook-${HEX}.state`, 2 * HOUR),
+      put(`.office-status-codex-hook-${HEX}.lock`, 6 * 24 * HOUR),
+    ]
+    expect(sweepStatusDir(dir)).toBe(0)
+    for (const f of kept) expect(fs.existsSync(f), f).toBe(true)
+  })
+
+  it('removes old slugged status files and week-old orphan Codex state and lock files', () => {
     const old = [
       put('office-status-main-1a2b.json', 2 * HOUR),
       put(`office-status-codex-hook-${HEX}.json`, 2 * HOUR),
-      put(`.office-status-codex-hook-${HEX}.state`, 2 * HOUR),
-      put(`.office-status-codex-hook-${HEX}.lock`, 2 * HOUR),
+      put(`.office-status-codex-hook-${HEX}.state`, 8 * 24 * HOUR),
+      put(`.office-status-codex-hook-${HEX}.lock`, 8 * 24 * HOUR),
       put('office-skill-abc.json', 2 * HOUR),
       put('office-status-x.json.tmp.12.abc123', 700_000),
     ]
