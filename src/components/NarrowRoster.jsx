@@ -9,6 +9,7 @@ import { formatTimeAgo } from '../utils/formatTime'
 import { useNowTick, NOW_TICK_MS } from '../utils/useNowTick'
 import { activityFeedMessage } from '../utils/activityFeedLabel'
 import { comparePresence, isIdleStatus, teamStatus } from '../systems/rosterModel'
+import { classifyBlockedReason } from '../systems/classify'
 
 // ─── Vertical office: presence rail (COMMS rebuild — Phase 1: the honest, lively spine) ─────────
 // The optional ☰ lens on the office. Instead of a flat declaration-ordered list, this is a PRESENCE
@@ -57,8 +58,9 @@ export function waitingCardLine(status, ext, t) {
   if (status === 'awaiting-approval') return t('statusLabels.awaiting-approval', 'Waiting for approval')
   if (status !== 'blocked') return null
   const word = t('statusLabels.blocked', 'Blocked')
-  const reason = ext ? agentLineLabel({ ...ext, status: 'blocked' }, t) : null
-  return reason && reason !== word ? `${word} · ${reason}` : word
+  // An unknown cause has no reason to add: its label is the status word again (卡住了 · 卡住).
+  if (!ext || classifyBlockedReason(ext.reasonCode).reason === 'blocked-unknown') return word
+  return `${word} · ${agentLineLabel({ ...ext, status: 'blocked' }, t)}`
 }
 
 function ChatCard({ agent, ext, status, doneCount, blockedCount, subagents, expanded, onToggle, reducedMotion, dimmed, now }) {

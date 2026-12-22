@@ -6,6 +6,7 @@ import { charName, setLocale } from '../src/i18n.js'
 import NarrowRoster from '../src/components/NarrowRoster.jsx'
 import { comparePresence } from '../src/systems/rosterModel.js'
 import en from '../src/locales/en.json'
+import zhTW from '../src/locales/zh-TW.json'
 
 // Found by an end-to-end run on 2026-12-22 (installed hook -> server -> browser, list view on):
 // a waiting agent's card showed the agent's speech line where its status belongs, leaving the
@@ -56,6 +57,19 @@ describe('list view cards for agents that wait on the user', () => {
     const card = cards().find((c) => c.name === charName('ops'))
     expect(card.text).toContain(en.statusLabels.blocked)
     expect(card.text).not.toContain(`${en.statusLabels.blocked} · ${en.statusLabels.blocked}`)
+  })
+
+  it('says the status word once in Traditional Chinese when the cause is unknown', () => {
+    setLocale('zh-TW')
+    for (const reasonCode of [undefined, 'not-a-known-code']) {
+      setAgents({ ops: { status: 'blocked', reasonCode, bubble: '嗯' } })
+      const card = cards().find((c) => c.name === charName('ops'))
+      expect(card.text).toContain(zhTW.statusLabels.blocked)
+      expect(card.text).not.toContain(`${zhTW.statusLabels.blocked} · `)
+    }
+    setAgents({ ops: { status: 'blocked', reasonCode: 'test-run-failed' } })
+    expect(cards().find((c) => c.name === charName('ops')).text)
+      .toContain(`${zhTW.statusLabels.blocked} · ${zhTW.blockedReason['test-run-failed'].label}`)
   })
 
   it('keeps the speech line for agents that are not waiting on the user', () => {

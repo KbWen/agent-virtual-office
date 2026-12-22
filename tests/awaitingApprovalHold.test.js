@@ -11,6 +11,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { getNextBehavior } from '../src/systems/behaviorEngine.js'
 import { needsLocationChange, SOCIAL_BEHAVIORS } from '../src/systems/movementSystem.js'
+import { keepsOwnBehavior } from '../src/systems/constants.js'
 
 const WAITING = 'await-approval'
 const ROLES = ['pm', 'arch', 'dev', 'qa', 'ops', 'res', 'gate', 'designer', 'feat-x~dev']
@@ -52,14 +53,45 @@ describe('the organic scheduler does not take over an agent that waits for appro
   })
 })
 
-describe('a walk that ends after the agent started waiting', () => {
-  const source = fs.readFileSync(path.resolve('src/components/AgentCharacter.jsx'), 'utf8')
+describe('keepsOwnBehavior', () => {
+  it('is true for an agent that waits for approval or is in a group event', () => {
+    expect(keepsOwnBehavior({ status: 'awaiting-approval' })).toBe(true)
+    expect(keepsOwnBehavior({ status: 'idle', inGroupEvent: true })).toBe(true)
+  })
 
-  it('does not apply the behaviour queued before the wait', () => {
-    // The arrival handler applies `pendingBehaviorRef` only through this guard.
-    const arrival = source.slice(source.indexOf('// Apply deferred behavior now that character has arrived'))
-    const guard = arrival.slice(0, arrival.indexOf('store.setAgentBehavior(id, pending.behaviorId'))
-    expect(guard).toContain('keepsOwnBehavior(store.agents[id])')
-    expect(source).toMatch(/function keepsOwnBehavior\(agent\) \{\s*return !!agent && \(agent\.inGroupEvent \|\| agent\.status === 'awaiting-approval'\)/)
+  it('is false for every other status, and for a missing agent', () => {
+    for (const status of ['idle', 'working', 'done', 'blocked', 'planning', 'thinking', undefined]) {
+      expect(keepsOwnBehavior({ status }), String(status)).toBe(false)
+    }
+    expect(keepsOwnBehavior(undefined)).toBe(false)
+    expect(keepsOwnBehavior(null)).toBe(false)
+  })
+})
+
+// The component cannot be mounted here (no DOM in this suite), so each of the scheduler's side
+// writes is checked at its call site: it must pass through `keepsOwnBehavior`.
+describe("the scheduler's side writes leave a waiting agent alone", () => {
+  const source = fs.readFileSync(path.resolve('src/components/AgentCharacter.jsx'), 'utf8')
+  const before = (marker, call) => {
+    const from = source.indexOf(marker)
+    expect(from, marker).toBeGreaterThan(-1)
+    const to = source.indexOf(call, from)
+    expect(to, call).toBeGreaterThan(from)
+    return source.slice(from, to)
+  }
+
+  it('a walk that ends after the request does not apply the behaviour queued before it', () => {
+    expect(before('// Apply deferred behavior now that character has arrived', 'store.setAgentBehavior(id, pending.behaviorId'))
+      .toContain('if (!keepsOwnBehavior(store.agents[id]))')
+  })
+
+  it("another agent's pass-document does not turn the waiting agent into a reader", () => {
+    expect(before('// Trigger handoff animation for pass-document', "s.setAgentBehavior(targetId, 'reading-screen'"))
+      .toContain('if (!keepsOwnBehavior(s.agents[targetId]))')
+  })
+
+  it('has no other write of a behaviour to another agent', () => {
+    const foreign = [...source.matchAll(/setAgentBehavior\((?!id\b)([A-Za-z_.]+)/g)].map((m) => m[1])
+    expect(foreign).toEqual(['targetId'])
   })
 })

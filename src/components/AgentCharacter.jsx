@@ -7,7 +7,7 @@ import { BlockedReasonBadge } from './blockedReasonBadge'
 import { recurringInfo } from '../systems/recurringFailure'
 import { selectVisibleBubbles, BUBBLE_VISIBLE_CAP } from '../systems/bubbleVisibility.js'
 import { stepWalkFrame } from '../systems/walkFrame.js'
-import { WALK_SPEED, WALK_FRAME_INTERVAL, BEHAVIOR_STUCK_RETRIES, BEHAVIOR_STUCK_RETRY_MS, WATCHDOG_INTERVAL, WATCHDOG_TIMEOUT, shouldSkipBehaviorWatchdog, BLOCKED_FAMILY } from '../systems/constants.js'
+import { WALK_SPEED, WALK_FRAME_INTERVAL, BEHAVIOR_STUCK_RETRIES, BEHAVIOR_STUCK_RETRY_MS, WATCHDOG_INTERVAL, WATCHDOG_TIMEOUT, shouldSkipBehaviorWatchdog, keepsOwnBehavior, BLOCKED_FAMILY } from '../systems/constants.js'
 import BehaviorBubble, { shouldFlipBubbleBelow, isSpeakerOnScreen } from './BehaviorBubble'
 import OneShotSmil from './OneShotSmil.jsx'
 import { shouldShakeDesk } from '../systems/eventJuice.js'
@@ -487,13 +487,6 @@ export const CharacterPixelSprite = React.memo(function CharacterPixelSprite({ c
 })
 
 // ═══ BEHAVIOR INDICATOR ICONS ═══
-// True when something other than the organic scheduler owns this agent's behaviour: a group event
-// (officeLife) or an open approval prompt (the status update). A behaviour queued before either
-// began must not be applied when the walk it was queued for ends.
-function keepsOwnBehavior(agent) {
-  return !!agent && (agent.inGroupEvent || agent.status === 'awaiting-approval')
-}
-
 // Small pixel-art icons that appear next to the character based on current behavior
 // React.memo: AgentCharacter re-renders on every useLocale / reducedMotion / agentState
 // change. BehaviorIndicator's only prop is `behavior` (a stable string) — memo prevents a
@@ -1452,7 +1445,9 @@ function AgentCharacter({ agent }) {
           store.addHandoff(id, targetId)
           scheduleDeferred(() => {
             const s = useOfficeStore.getState()
-            if (!s.agents[targetId]?.inGroupEvent) {
+            // Not for a target in a group event, nor for one stopped at an approval prompt: it
+            // would show "reading" with a chatty line where the hourglass belongs.
+            if (!keepsOwnBehavior(s.agents[targetId])) {
               s.setAgentBehavior(targetId, 'reading-screen', 'normal', eventBubble('handoff-received'))
               scheduleDeferred(() => s.clearBubble(targetId), 3000)
             }
