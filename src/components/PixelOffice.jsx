@@ -14,6 +14,7 @@ import { gateWaiting, GATE_SHEET_CAP } from '../systems/reviewGate'
 import { themeOverlay, cappedThemeOpacity } from '../systems/theme'
 import { SCENE, SIGNS } from '../systems/officePalette'
 import { eventName, agentDisplayName, t, useLocale } from '../i18n'
+import { fitBubbleText } from './BehaviorBubble.jsx'
 import AgentCharacter from './AgentCharacter'
 import PairLinkOverlay from './PairLink'
 import HelperHuddles from './HelperHuddle'
@@ -285,6 +286,24 @@ function EventJuice() {
   )
 }
 
+// Gate tray names: the box is 64 units wide and the text starts at x=3; SVG text does not wrap.
+export const GATE_LINE_WIDTH = 59
+let gateMeasureCtx = null
+function measureGateLine(s) {
+  if (typeof document === 'undefined') return [...s].length * 3.6
+  if (gateMeasureCtx === null) {
+    gateMeasureCtx = document.createElement('canvas').getContext('2d') || false
+    // Measured at 10x the 3.6 font size (tiny canvas fonts round badly), in the page's own font.
+    if (gateMeasureCtx) gateMeasureCtx.font = `36px ${getComputedStyle(document.body).fontFamily}`
+  }
+  return gateMeasureCtx ? gateMeasureCtx.measureText(s).width / 10 : [...s].length * 3.6
+}
+// Only the name is cut: the "inferred" marker must stay readable.
+export function gateTrayLine(name, inferred, measure = measureGateLine) {
+  const suffix = ` · ${inferred}`
+  return fitBubbleText(name, GATE_LINE_WIDTH - measure(suffix), measure) + suffix
+}
+
 // AVO-107 — gate "waiting" in-tray. HONEST: driven SOLELY by per-agent `awaiting-approval` (an
 // inferred "waiting on a human" signal — NOT a confirmed review queue), so copy = "waiting on you",
 // styling is soft/inferred, and there is NO per-agent type glyph (only one optional global phase
@@ -332,7 +351,7 @@ function GateWaitingTray() {
           <rect x={0} y={0} width={64} height={7 + names.length * 7} rx={2} fill="#fffdf5" stroke="#cdbf9e" strokeWidth={0.5} />
           <text x={3} y={5.5} fontSize="4" fill="#6b5a3a" fontWeight="bold">{label}</text>
           {names.map((id, i) => (
-            <text key={id} x={3} y={12 + i * 7} fontSize="3.6" fill="#555">{agentDisplayName(id)} · {t('ui.gateInferred', 'inferred')}</text>
+            <text key={id} x={3} y={12 + i * 7} fontSize="3.6" fill="#555">{gateTrayLine(agentDisplayName(id), t('ui.gateInferred', 'inferred'))}</text>
           ))}
         </g>
       )}
