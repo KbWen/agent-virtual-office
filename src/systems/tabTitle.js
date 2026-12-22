@@ -11,7 +11,8 @@ export function tabTitleFor(count, base) {
 
 // Keeps the title in step with the "Waiting on you" strip's list. Returns a stop function that
 // restores the base title. An offline status API means the list is stale, so it is not counted.
-export function startTabTitle(store, doc = document) {
+export function startTabTitle(store, doc = globalThis.document) {
+  if (!doc) return () => {} // no page (server render, unit tests)
   let written = null
   const write = (title) => {
     if (title === written) return
