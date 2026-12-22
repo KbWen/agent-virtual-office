@@ -65,3 +65,21 @@ describe('serve without a bundle', () => {
     expect(read('server.mjs')).toContain('clone')
   })
 })
+
+describe('README update note', () => {
+  it.each([['README.md', '**Updating'], ['README.zh-TW.md', '**更新']])('%s says to re-run setup and check the version', (file, heading) => {
+    const note = read(file).split('\n\n').find(block => block.startsWith(heading)) ?? ''
+    expect(note).toContain('npx github:KbWen/agent-virtual-office setup')
+    expect(note).toContain('--version')
+    expect(read(file)).not.toContain('1.6.14')
+  })
+
+  it('README.zh-TW has the Antigravity and Gemini CLI section', () => {
+    const zh = read('README.zh-TW.md')
+    expect(zh).toMatch(/^### Antigravity 與 Gemini CLI/m)
+    expect(zh).toContain('- **Antigravity 桌面版**')
+    for (const token of ['OFFICE_ANTIGRAVITY_MODE=off', 'OFFICE_ANTIGRAVITY_ROOT', 'uninstall --platform gemini']) {
+      expect(zh).toContain(token)
+    }
+  })
+})
