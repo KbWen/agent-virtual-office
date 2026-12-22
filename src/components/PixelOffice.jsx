@@ -812,10 +812,14 @@ function measureHintLine(s) {
 }
 
 function connectionHintLines(health, measure) {
-  if (health?.skipped?.otherProject > 0 && health.watching) {
+  if (health?.skipped?.otherProject > 0) {
+    // The count is of recent status files, which may be from a session that has since ended,
+    // so the line speaks of signals, not of activity.
+    const title = t('hint.otherFolder', 'Agent signals are coming from another folder')
+    if (!health.watching) return [title, t('hint.otherFolderUnnamed', 'This office watches a different folder')]
     const line = t('hint.otherFolderWatching', 'This office watches: {0}')
     const name = fitBubbleText(health.watching, HINT_LINE_MAX - measure(line.replace('{0}', '')), measure)
-    return [t('hint.otherFolder', 'Agents are active in another folder'), line.replace('{0}', () => name)]
+    return [title, line.replace('{0}', () => name)]
   }
   if (health?.skipped?.futureClock > 0) {
     return [

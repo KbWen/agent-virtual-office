@@ -5,7 +5,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { startStatusIntegration } from '../src/inference/inferStatus.js'
+import { startStatusIntegration, sanitizeOfficeHealth } from '../src/inference/inferStatus.js'
 import { useOfficeStore } from '../src/systems/store.js'
 import { ConnectionHint } from '../src/components/PixelOffice.jsx'
 import { HealthDotView } from '../src/components/ControlPanel.jsx'
@@ -38,7 +38,18 @@ describe('first-run hint', () => {
 
   it('names the watched folder when agents are active elsewhere', () => {
     expect(lines({ health: health({ skipped: { otherProject: 2, futureClock: 0 } }) }))
-      .toEqual(['Agents are active in another folder', 'This office watches: my-project'])
+      .toEqual(['Agent signals are coming from another folder', 'This office watches: my-project'])
+  })
+
+  it('still explains another folder when the server does not name the watched one', () => {
+    expect(lines({ health: health({ watching: null, skipped: { otherProject: 1, futureClock: 0 } }) }))
+      .toEqual(['Agent signals are coming from another folder', 'This office watches a different folder'])
+  })
+
+  it('accepts a health answer whose watched folder is not named', () => {
+    const raw = { watching: null, hook: { packaged: '1.2.0', seen: '1.1.0', outdated: true }, skipped: { otherProject: 0, futureClock: 1 } }
+    expect(sanitizeOfficeHealth(raw)).toMatchObject({ watching: null, hook: { outdated: true }, skipped: { futureClock: 1 } })
+    expect(sanitizeOfficeHealth({ ...raw, watching: 7 })).toBeNull()
   })
 
   it('says a session clock is ahead', () => {
@@ -48,7 +59,7 @@ describe('first-run hint', () => {
 
   it('puts another folder before a clock problem', () => {
     expect(lines({ health: health({ skipped: { otherProject: 1, futureClock: 1 } }) })[0])
-      .toBe('Agents are active in another folder')
+      .toBe('Agent signals are coming from another folder')
   })
 
   it('claims nothing while the status api is offline', () => {

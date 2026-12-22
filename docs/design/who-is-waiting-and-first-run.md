@@ -113,7 +113,7 @@ no signal at all:
   Run: npx github:KbWen/agent-virtual-office setup
 
 signals exist, but from another folder:
-  Agents are active in another folder
+  Agent signals are coming from another folder
   This office watches: my-project
 
 a session's clock is ahead of this machine:

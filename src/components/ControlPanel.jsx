@@ -207,13 +207,14 @@ export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
   const infoRef = React.useRef(null)
   const infoFromMenu = React.useRef(false)
   useEffect(() => {
-    if (!showInfo || showSettings) return // an open Settings menu is on top and takes Escape first
+    // Panel mode does not draw the Help popover; an open Settings menu is on top and takes Escape first.
+    if (!showInfo || showSettings || mode === 'panel') return
     // Opened from the menu: move focus in. The first-run auto-open leaves focus where it is.
     if (infoFromMenu.current) { infoFromMenu.current = false; infoRef.current?.focus({ preventScroll: true }) }
     const onKey = (e) => { handleSettingsKey(e, dismissInfo, gearRef.current) }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [showInfo, showSettings])
+  }, [showInfo, showSettings, mode])
   // Notification permission state (#8). Init from current state; refresh after request.
   const [notifyState, setNotifyState] = useState(() => getNotificationState())
   const handleRequestNotify = async () => {

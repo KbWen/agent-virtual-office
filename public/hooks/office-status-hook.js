@@ -1669,7 +1669,10 @@ function processEvent(event) {
         try {
           const data = JSON.parse(fs.readFileSync(getStatusFile(), 'utf-8'))
           if (sessionOwnerMismatch(data, sessionOwnerHash)) return
-          const helperRunning = Array.isArray(data.helpers) && data.helpers.length > 0
+          // A Stop empties the helper list, so a role it kept waiting is remembered by a flag:
+          // a later Stop (one helper reporting back) must not clear another helper's prompt.
+          const helperRunning = (Array.isArray(data.helpers) && data.helpers.length > 0)
+            || data._helperApprovalOpen === true
           const doneAgents = (Array.isArray(data.agents) ? data.agents : [])
             .filter(a => a && typeof a === 'object' && VALID_HOOK_ROLES.includes(a.role))
             .map(a => {
@@ -1725,6 +1728,7 @@ function processEvent(event) {
             _sessionOwnerHash: typeof data._sessionOwnerHash === 'string' && /^[a-f0-9]{64}$/.test(data._sessionOwnerHash)
               ? data._sessionOwnerHash : null,
             helpers: [],  // turn over — clear all helpers
+            ...(doneAgents.some(a => a.status === 'awaiting-approval') ? { _helperApprovalOpen: true } : {}),
             // Stop is when the turn's FINAL usage is in the transcript. Fall back to this
             // session's previous value (same owner only) so the file never drops the meter.
             ...stopMeter(data),

@@ -306,7 +306,8 @@
   "hint": {
     "noConnection": "No agent signal yet",
     "noConnectionCommand": "Run: npx github:KbWen/agent-virtual-office setup",
-    "otherFolder": "Agents are active in another folder",
+    "otherFolder": "Agent signals are coming from another folder",
+    "otherFolderUnnamed": "This office watches a different folder",
     "otherFolderWatching": "This office watches: {0}",
     "clockAhead": "A session's clock is ahead of this computer",
     "clockAheadDetail": "Its status is hidden until the clocks agree"

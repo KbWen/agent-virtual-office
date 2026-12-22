@@ -120,6 +120,26 @@ describe('AVO-237 — Stop while a helper is still running', () => {
     expect(role('dev')).toMatchObject(CLEARED)
   })
 
+  // A second Stop arrives when one background helper reports back; another helper's prompt may
+  // still be open, and the first Stop already emptied the helper list.
+  it('keeps it across a second Stop, until the next prompt', () => {
+    prompt()
+    run({ hook_event_name: 'SubagentStart', ...sub })
+    run({ hook_event_name: 'SubagentStart', agent_id: 'bg-2', agent_type: 'tester' })
+    askPermission()
+    stop()
+    run({ hook_event_name: 'SubagentStop', ...sub })
+    stop()
+    expect(role('dev').status).toBe('awaiting-approval')
+    expect(read().activeCount).toBe(1)
+
+    prompt()
+    expect(role('dev')).toMatchObject(CLEARED)
+    expect(read()._helperApprovalOpen).toBeUndefined()
+    stop()
+    expect(role('dev').status).not.toBe('awaiting-approval')
+  })
+
   it('clears it once that helper has finished', () => {
     prompt()
     run({ hook_event_name: 'SubagentStart', ...sub })

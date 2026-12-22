@@ -553,11 +553,13 @@ function startFilePolling(callback, baseIntervalMs = 1000, onProbe = null) {
 const HEALTH_FIRST_DELAY_MS = 2000
 const HEALTH_INTERVAL_MS = 60_000
 
-function sanitizeOfficeHealth(data) {
-  if (!data || typeof data.watching !== 'string' || !data.hook || !data.skipped) return null
+// `watching` is null when the server will not name the folder (the home folder or above it).
+export function sanitizeOfficeHealth(data) {
+  if (!data || !data.hook || !data.skipped) return null
+  if (data.watching !== null && typeof data.watching !== 'string') return null
   const count = (v) => (Number.isInteger(v) && v > 0 ? v : 0)
   return {
-    watching: data.watching.slice(0, CAP),
+    watching: data.watching === null ? null : data.watching.slice(0, CAP),
     hook: {
       packaged: capStr(data.hook.packaged),
       seen: capStr(data.hook.seen),

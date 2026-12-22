@@ -306,7 +306,8 @@
   "hint": {
     "noConnection": "還沒收到 Agent 訊號",
     "noConnectionCommand": "執行：npx github:KbWen/agent-virtual-office setup",
-    "otherFolder": "Agent 正在別的資料夾裡工作",
+    "otherFolder": "收到的 Agent 訊號來自別的資料夾",
+    "otherFolderUnnamed": "這間辦公室監看的是另一個資料夾",
     "otherFolderWatching": "這間辦公室監看的是：{0}",
     "clockAhead": "有個工作階段的時鐘比這台電腦快",
     "clockAheadDetail": "兩邊時間一致前，不顯示它的狀態"
