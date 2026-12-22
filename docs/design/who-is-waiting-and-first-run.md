@@ -51,7 +51,7 @@ after:
 
 ```text
 +---------------------------------------------------------------+
-| ⚠ Waiting on you: [Developer (feat-login)], [Architect]       |
+| ⚠ Waiting on you (2): [Developer (feat-login)], [Architect]   |
 +---------------------------------------------------------------+
      each name is a button; click or Enter/Space selects that agent (opens its inspector)
 ```
@@ -60,6 +60,9 @@ after:
   The strip keeps its size, colour, `aria-live="polite"` and position.
 - Activating a name selects the agent when it is not selected; it never deselects (a second click
   leaves the inspector open). It writes nothing but the existing selection.
+- With more than one waiting the label carries the count, and blocked agents are listed before
+  awaiting-approval ones (stable within each group). The line scrolls sideways (a vertical wheel
+  scrolls it too) and fades the edge that has more names past it.
 
 ## 4. Tab title says how many are waiting (AVO-246)
 
@@ -97,8 +100,9 @@ two waiting:      ⚠ 2 · Agent Virtual Office
 +--------------------------+
 ```
 
-- The feed block always has a visible list of at least 96 px (about four rows) above the bottom
-  bar; the roster scrolls in what is left.
+- The feed block always has a visible list above the bottom bar: at least 96 px (two full rows),
+  or one to two rows in a window 480 px tall or less, where the waiting cards get their room first.
+  The roster scrolls in what is left.
 - When the agent the feed is filtered to leaves the roster, the filter is dropped and the feed
   shows everything again.
 
