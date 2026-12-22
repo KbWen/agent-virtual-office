@@ -132,7 +132,7 @@
     "done": "完成",
     "idle": "閒置",
     "planning": "規劃中",
-    "awaiting-approval": "等你批准",
+    "awaiting-approval": "等你核准",
     "thinking": "思考中"
   },
   "skillBubbles": {
@@ -305,7 +305,7 @@
   },
   "hint": {
     "noConnection": "還沒收到 Agent 訊號",
-    "noConnectionCommand": "執行: npx github:KbWen/agent-virtual-office setup",
+    "noConnectionCommand": "執行：npx github:KbWen/agent-virtual-office setup",
     "otherFolder": "Agent 正在別的資料夾裡工作",
     "otherFolderWatching": "這間辦公室監看的是：{0}",
     "clockAhead": "有個工作階段的時鐘比這台電腦快",

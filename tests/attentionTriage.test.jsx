@@ -46,7 +46,7 @@ describe('bar label colour and words', () => {
   it('shows the status words, not the tool chip, for awaiting-approval', () => {
     const t = (path, fallback) => path.split('.').reduce((v, k) => v?.[k], en) ?? fallback
     expect(agentLineLabel({ status: 'awaiting-approval', task: 'Bash' }, t)).toBe('Waiting for approval')
-    expect(zhTW.statusLabels['awaiting-approval']).toBe('等你批准')
+    expect(zhTW.statusLabels['awaiting-approval']).toBe('等你核准')
   })
 
   it('renders each row in its tone, with the tool name still in the awaiting row tooltip', () => {

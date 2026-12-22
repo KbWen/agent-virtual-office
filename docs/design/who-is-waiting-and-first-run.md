@@ -42,7 +42,7 @@ after:
   The order within each group is today's order (stable sort).
 - Label colour follows the status: blocked red (`text-red-600` / dark `text-red-400`),
   awaiting-approval blue (`text-blue-600` / dark `text-blue-400`), everything else stays emerald.
-- An awaiting-approval row shows the localized status words ("Waiting for approval" / 「等你批准」)
+- An awaiting-approval row shows the localized status words ("Waiting for approval" / 「等你核准」)
   instead of the tool chip. The tool name stays in the row's tooltip.
 - The status dot, the role dot, the reason glyph and the `sr-only` status text are unchanged, so
   the state is never carried by colour alone.

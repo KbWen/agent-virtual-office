@@ -133,8 +133,8 @@ curl -X POST http://localhost:5174/api/event -d '{"event":"deploy-success"}'
 
 兩個 adapter 都需要 Node.js ≥ 22，並寫入既有的專案範圍狀態路徑。它們使用通用的動作標籤，不會公開 prompt、回應、指令文字、搜尋文字或檔案內容。兩者都不回報成功完成；idle 只代表目前沒有觀察到活動。
 
-**Antigravity 桌面版：**`serve` 與 Vite dev 伺服器都會以唯讀模式觀察相容的本機 `~/.gemini/antigravity/brain/<session>/.system_generated/logs/transcript.jsonl` 目錄結構。設定 `OFFICE_ANTIGRAVITY_MODE=off` 可停用，或用 `OFFICE_ANTIGRAVITY_ROOT` 指定明確可用的資料根目錄。不會在 Antigravity 裡安裝任何 hook。開啟辦公室時會以檔案結尾（EOF）為起點，因此已在進行中的工作一開始可能看不到。只計入新鮮且綁定本專案的工具紀錄；超過 15 秒沒有另一筆被接受的紀錄，會產生一次中性的 idle 更新，所以長時間沒有輸出的工作可能顯示為 idle。來源不存在或不相容時，就是沒有觀察。檔案工具接受絕對路徑的 `TargetFile`、`AbsolutePath`、`Path` 或 `path`（含一層 JSON 字串）。檔案證據只適用於該筆紀錄；沒有 `Cwd` 的指令需要先前有完全相符根目錄的指令綁定，否則維持未觀察。
-Transcript 格式是私有的且隨版本而異；不宣稱支援任何一般性的版本範圍。
+**Antigravity 桌面版：**`serve` 與 Vite dev 伺服器都會以唯讀模式觀察相容的本機 `~/.gemini/antigravity/brain/<session>/.system_generated/logs/transcript.jsonl` 目錄結構。設定 `OFFICE_ANTIGRAVITY_MODE=off` 可停用，或用 `OFFICE_ANTIGRAVITY_ROOT` 指定確實可用的資料根目錄。不會在 Antigravity 裡安裝任何 hook。開啟辦公室時會以檔案結尾（EOF）為起點，因此已在進行中的工作一開始可能看不到。只計入新鮮且綁定本專案的工具紀錄；超過 15 秒沒有另一筆被接受的紀錄，會產生一次中性的 idle 更新，所以長時間沒有輸出的工作可能顯示為 idle。來源不存在或不相容時，就是沒有觀察。檔案工具接受絕對路徑的 `TargetFile`、`AbsolutePath`、`Path` 或 `path`（含一層 JSON 字串）。檔案證據只適用於該筆紀錄；沒有 `Cwd` 的指令需要先前有完全相符根目錄的指令綁定，否則維持未觀察。
+Transcript 格式是私有的且隨版本而異；不宣稱支援任何版本範圍。
 Docker／遠端使用需要明確掛載相容的根目錄；觀察器不會自行尋找遠端資料。
 
 **Gemini CLI：**在你的專案根目錄執行：
