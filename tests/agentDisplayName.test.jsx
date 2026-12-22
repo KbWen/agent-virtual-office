@@ -62,9 +62,20 @@ describe('agentDisplayName', () => {
     expect(i18n.agentDisplayName('a~b~dev')).toBe('Developer (a~b)')
   })
 
-  it('keeps a 16-character branch and cuts a longer one to 15 plus an ellipsis', () => {
+  it('keeps a 16-character branch and cuts a longer one in the middle to 15 plus an ellipsis', () => {
     expect(i18n.agentDisplayName('abcdefghijklmnop~dev')).toBe('Developer (abcdefghijklmnop)')
-    expect(i18n.agentDisplayName('abcdefghijklmnopq~dev')).toBe('Developer (abcdefghijklmno…)')
+    expect(i18n.agentDisplayName('abcdefghijklmnopq~dev')).toBe('Developer (abcdefghi…lmnopq)')
+  })
+
+  it('keeps the tail that tells two long branches apart', () => {
+    expect(i18n.agentDisplayName('feature/checkout-redesign-v2~dev')).toBe('Developer (feature/c…ign-v2)')
+    expect(i18n.agentDisplayName('feature/checkout-redesign-v3~dev')).toBe('Developer (feature/c…ign-v3)')
+  })
+
+  it('counts code points, never splitting a surrogate pair', () => {
+    expect(i18n.agentDisplayName('功能結帳頁面重新設計第二版本測試分支甲~dev')).toBe('Developer (功能結帳頁面重新設…本測試分支甲)')
+    expect(i18n.agentDisplayName('𠮷'.repeat(16) + '~dev')).toBe(`Developer (${'𠮷'.repeat(16)})`)
+    expect(i18n.agentDisplayName('𠮷'.repeat(17) + '~dev')).toBe(`Developer (${'𠮷'.repeat(9)}…${'𠮷'.repeat(6)})`)
   })
 
   it('lets a custom name win, with no suffix', () => {

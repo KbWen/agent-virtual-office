@@ -102,13 +102,19 @@ export function charName(charId) {
 // Name for lists and labels: a worktree agent ("<branch>~<role>") reads "Name (branch)", so two
 // sessions of one role can be told apart. A custom name already identifies its agent: no suffix.
 const BRANCH_NAME_CAP = 16
+const BRANCH_TAIL = 6
+// Cut in the middle: long branches often differ only at the end. Counts code points.
+function shortBranch(branch) {
+  const chars = Array.from(branch)
+  if (chars.length <= BRANCH_NAME_CAP) return branch
+  return `${chars.slice(0, BRANCH_NAME_CAP - 1 - BRANCH_TAIL).join('')}…${chars.slice(-BRANCH_TAIL).join('')}`
+}
 export function agentDisplayName(charId) {
   const name = charName(charId)
   if (typeof charId !== 'string' || _nameResolver?.(charId)) return name
   const sep = charId.lastIndexOf('~')
   if (sep <= 0) return name
-  const branch = charId.slice(0, sep)
-  return `${name} (${branch.length > BRANCH_NAME_CAP ? branch.slice(0, BRANCH_NAME_CAP - 1) + '…' : branch})`
+  return `${name} (${shortBranch(charId.slice(0, sep))})`
 }
 
 // Convenience: get event display name
