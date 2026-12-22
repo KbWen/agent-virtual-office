@@ -1787,6 +1787,7 @@ function processEvent(event) {
   let existingStopped = false
   let existingStoppedAt = null
   let existingHelpers = []
+  let existingHelperApprovalOpen = false
   let existingTokens = null
   let existingEffort = null
   try {
@@ -1820,6 +1821,7 @@ function processEvent(event) {
     existingStopped = Boolean(data._stopped)
     existingStoppedAt = typeof data._stoppedAt === 'number' ? data._stoppedAt : null
     existingHelpers = Array.isArray(data.helpers) ? data.helpers.filter(h => h && typeof h.id === 'string') : []
+    existingHelperApprovalOpen = data._helperApprovalOpen === true
     existingTokens = carriedTokens(data.tokens)
     existingEffort = HOOK_EFFORT_LEVELS.includes(data.effort) ? data.effort : null
   } catch {}
@@ -1847,6 +1849,7 @@ function processEvent(event) {
     existingWorkflowAgentId = null
     existingWorkflowPromptId = null
     existingHelpers = []
+    existingHelperApprovalOpen = false
   }
 
   // AVO-237: a new prompt is the user's answer to anything an earlier turn left waiting on
@@ -2010,6 +2013,10 @@ function processEvent(event) {
     source: 'claude-cli',
     _hookVersion: HOOK_VERSION,
     helpers: outHelpers,
+    // AVO-237: Stop's "a helper's prompt may still be open" mark outlives later events of the
+    // same turn for as long as a role is still waiting; the next prompt drops it.
+    ...(existingHelperApprovalOpen && hookEvent !== 'UserPromptSubmit'
+      && newAgents.some(a => a.status === 'awaiting-approval') ? { _helperApprovalOpen: true } : {}),
     // AVO-108: session token usage (context size + last output). When this event has none
     // (failed read, or no assistant reply yet) the file keeps THIS session's previous value;
     // omitted otherwise. Without the carry, the multi-session merge — which takes tokens from

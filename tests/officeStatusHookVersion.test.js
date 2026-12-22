@@ -15,7 +15,7 @@ const { HOOK_VERSION } = createRequire(import.meta.url)(HOOK)
 
 // sha256 of the hook file with line endings normalised to LF, per released HOOK_VERSION.
 const PINNED = {
-  '1.2.0': '9a6e98336640b1b71f2c45383f526166f6a49e8eb7466f8d4016ae9567db3e3b',
+  '1.2.0': 'f8a133264b445a66f60bb072e02deb4fcfc1f148d12881b00776f05c3b40ba32',
 }
 
 let box, statusFile

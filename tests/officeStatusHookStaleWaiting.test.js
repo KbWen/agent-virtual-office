@@ -140,6 +140,25 @@ describe('AVO-237 — Stop while a helper is still running', () => {
     expect(role('dev').status).not.toBe('awaiting-approval')
   })
 
+  // Past the 30 s straggler window the helper's own events are written again, so the mark has
+  // to survive them. The file's stop time is moved back to stand in for the wait.
+  it('keeps it when the other helper reports back long after the first Stop', () => {
+    prompt()
+    run({ hook_event_name: 'SubagentStart', ...sub })
+    run({ hook_event_name: 'SubagentStart', agent_id: 'bg-2', agent_type: 'tester' })
+    askPermission()
+    stop()
+    fs.writeFileSync(statusFile, JSON.stringify({ ...read(), _stoppedAt: Date.now() - 60_000 }))
+    run({ hook_event_name: 'SubagentStop', ...sub })
+    stop()
+    expect(role('dev').status).toBe('awaiting-approval')
+    expect(read().activeCount).toBe(1)
+
+    prompt()
+    expect(role('dev')).toMatchObject(CLEARED)
+    expect(read()._helperApprovalOpen).toBeUndefined()
+  })
+
   it('clears it once that helper has finished', () => {
     prompt()
     run({ hook_event_name: 'SubagentStart', ...sub })

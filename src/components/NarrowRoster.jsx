@@ -257,7 +257,8 @@ export default function NarrowRoster() {
     return map
   }, [helpers])
   const activeCount = sorted.filter((r) => !isIdleStatus(r.status)).length
-  const blockedNames = sorted.filter((r) => r.status === 'blocked' || r.status === 'awaiting-approval').map((r) => agentDisplayName(r.id))
+  // Blocked first, then waiting for approval: the same order as the strip and the bar.
+  const blockedNames = [...sorted.filter((r) => r.status === 'blocked'), ...sorted.filter((r) => r.status === 'awaiting-approval')].map((r) => agentDisplayName(r.id))
   const team = teamStatus({ blockedNames, activeWorkflow, activeCount })
   const waitingLabel = t('chat.stripLabel', 'Waiting on you:')
   const totalDone = Object.values(doneCounts).reduce((a, b) => a + (b || 0), 0)

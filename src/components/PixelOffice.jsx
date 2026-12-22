@@ -299,9 +299,18 @@ function measureGateLine(s) {
   return gateMeasureCtx ? gateMeasureCtx.measureText(s).width / 10 : [...s].length * 3.6
 }
 // Only the name is cut: the "inferred" marker must stay readable.
+// The cut is in the middle, since a branch's tail is what tells two worktrees apart.
+const GATE_NAME_TAIL = 7
 export function gateTrayLine(name, inferred, measure = measureGateLine) {
   const suffix = ` · ${inferred}`
-  return fitBubbleText(name, GATE_LINE_WIDTH - measure(suffix), measure) + suffix
+  const budget = GATE_LINE_WIDTH - measure(suffix)
+  if (measure(name) <= budget) return name + suffix
+  const g = Array.from(name)
+  const tail = g.slice(-GATE_NAME_TAIL).join('')
+  let k = 0
+  while (k < g.length - GATE_NAME_TAIL && measure(g.slice(0, k + 1).join('') + '…' + tail) <= budget) k++
+  if (k === 0) return fitBubbleText(name, budget, measure) + suffix
+  return g.slice(0, k).join('').replace(/\s+$/u, '') + '…' + tail + suffix
 }
 
 // AVO-107 — gate "waiting" in-tray. HONEST: driven SOLELY by per-agent `awaiting-approval` (an

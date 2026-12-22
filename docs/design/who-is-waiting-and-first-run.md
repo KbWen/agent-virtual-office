@@ -22,7 +22,8 @@ after:   ⚠ Waiting on you: Developer (feat-login), Developer (fix-cart)
   dialog label and tooltip, the gate tray line, each agent's `aria-label`, the pair-link label and
   the desktop notification text.
 - Not used in: the in-scene name pill (the branch badge above it already shows the branch) and the
-  inspector header text (the header shows the name; the branch is on its own line already).
+  inspector header text (the header shows the name only; the inspector's dialog label and tooltip
+  carry the branch, and the selected character's branch badge is visible in the scene).
 - A custom name set by the user wins and gets no suffix. A branch longer than 16 characters is cut
   in the middle with `…` (start and tail both kept, 16 characters in all), so branches that differ
   only at the end still read differently.
