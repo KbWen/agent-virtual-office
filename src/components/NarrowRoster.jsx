@@ -52,6 +52,15 @@ function DetailChip({ icon, label, value }) {
   )
 }
 
+// "Blocked · Test run" / "Waiting for approval" for a card that waits on the user, else null.
+export function waitingCardLine(status, ext, t) {
+  if (status === 'awaiting-approval') return t('statusLabels.awaiting-approval', 'Waiting for approval')
+  if (status !== 'blocked') return null
+  const word = t('statusLabels.blocked', 'Blocked')
+  const reason = ext ? agentLineLabel({ ...ext, status: 'blocked' }, t) : null
+  return reason && reason !== word ? `${word} · ${reason}` : word
+}
+
 function ChatCard({ agent, ext, status, doneCount, blockedCount, subagents, expanded, onToggle, reducedMotion, dimmed, now }) {
   const name = charName(agent.id)
   const session = agent.session || null // worktree branch slug — the office shows it as a badge
@@ -64,7 +73,10 @@ function ChatCard({ agent, ext, status, doneCount, blockedCount, subagents, expa
   // `now` is the roster's 10s tick (REV-08), so the label keeps counting when nothing else changes.
   const changedAt = lastChangedAt(ext)
   const since = changedAt && now - changedAt >= 10000 ? formatTimeAgo(changedAt, { compact: true, now }) : null
-  const message = agent.bubble || (ext ? agentLineLabel(ext, t) : null) || behaviorLabel(agent.behavior)
+  // A card that waits on the user always says so in words: its speech line would otherwise take
+  // the place of the status and leave the colour dot as the only sign of it.
+  const waitingLine = waitingCardLine(status, ext, t)
+  const message = waitingLine || agent.bubble || (ext ? agentLineLabel(ext, t) : null) || behaviorLabel(agent.behavior)
   const tool = taskChipLabel(ext?.task) || (ext ? agentLineLabel(ext, t) : null) || '—'
 
   return (

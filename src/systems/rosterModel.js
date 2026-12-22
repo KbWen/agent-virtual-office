@@ -27,12 +27,20 @@ export function salienceTier(status) {
   return t === undefined ? 1 : t
 }
 
-// Sort comparator: tier ascending (blocked first), then a STABLE id tiebreak so same-tier rows
+// Sort comparator: tier ascending (needs-a-human first, blocked before awaiting-approval), then a
+// STABLE id tiebreak so same-tier rows
 // keep a fixed order (no jitter, no within-tier churn while agents work).
 export function comparePresence(a, b) {
   const ta = salienceTier(a && a.status)
   const tb = salienceTier(b && b.status)
   if (ta !== tb) return ta - tb
+  // Inside the top tier a block leads an approval request, as in the line above the cards and in
+  // the bottom bar. Neither status flips between turns, so this adds no churn.
+  if (ta === 0) {
+    const ba = a.status === 'blocked' ? 0 : 1
+    const bb = b.status === 'blocked' ? 0 : 1
+    if (ba !== bb) return ba - bb
+  }
   const ia = (a && a.id) || ''
   const ib = (b && b.id) || ''
   return ia < ib ? -1 : ia > ib ? 1 : 0

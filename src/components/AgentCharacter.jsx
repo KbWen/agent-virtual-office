@@ -487,6 +487,13 @@ export const CharacterPixelSprite = React.memo(function CharacterPixelSprite({ c
 })
 
 // ═══ BEHAVIOR INDICATOR ICONS ═══
+// True when something other than the organic scheduler owns this agent's behaviour: a group event
+// (officeLife) or an open approval prompt (the status update). A behaviour queued before either
+// began must not be applied when the walk it was queued for ends.
+function keepsOwnBehavior(agent) {
+  return !!agent && (agent.inGroupEvent || agent.status === 'awaiting-approval')
+}
+
 // Small pixel-art icons that appear next to the character based on current behavior
 // React.memo: AgentCharacter re-renders on every useLocale / reducedMotion / agentState
 // change. BehaviorIndicator's only prop is `behavior` (a stable string) — memo prevents a
@@ -1239,7 +1246,9 @@ function AgentCharacter({ agent }) {
         // effect redirects the in-flight walk), the deferred behavior is stale — applying
         // it would overwrite the group event's behavior/bubble with whatever doSchedule
         // had queued. officeLife owns behavior during group events; drop the pending one.
-        if (!store.agents[id]?.inGroupEvent) {
+        // The same holds when the agent asked for approval mid-walk: the status update already
+        // set the waiting behaviour, and the queued one would claim work that is not happening.
+        if (!keepsOwnBehavior(store.agents[id])) {
           store.setAgentBehavior(id, pending.behaviorId, pending.expression, pending.bubble)
           // Clear bubble after a while
           if (pending.bubble) {
