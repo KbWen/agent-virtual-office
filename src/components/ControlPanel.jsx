@@ -72,15 +72,32 @@ function HealthDot(props) {
   return <HealthDotView {...props} health={health} />
 }
 
+function HealthNotice(props) {
+  const health = useOfficeStore((s) => s.officeHealth)
+  return <HealthNoticeView {...props} health={health} />
+}
+
+// Below `sm` the outdated-hook text gets its own line, so it takes no width from the agent rows.
+// Hidden from assistive tech: the dot's label already carries the same words.
+export function HealthNoticeView({ dot, calm, health }) {
+  if (!isHookOutdated(dot, health)) return null
+  const tone = HEALTH_TONE[dot.tone] || HEALTH_TONE.gray
+  return (
+    <div className={`sm:hidden mb-1 text-[10px] font-medium leading-tight ${tone.text}`} data-health-notice="1" aria-hidden="true">
+      {healthDotDetail(dot, t, calm, health)}
+    </div>
+  )
+}
+
 export function HealthDotView({ dot, reducedMotion, calm, health }) {
   const tone = HEALTH_TONE[dot.tone] || HEALTH_TONE.gray
   const detail = healthDotDetail(dot, t, calm, health)
-  // The outdated-hook text is long: it may wrap so a narrow bar keeps its controls on screen.
+  // The outdated-hook text is long: beside the dot it may wrap; below `sm` HealthNotice shows it.
   const outdated = isHookOutdated(dot, health)
   const inline = dot.trouble || outdated
   const summary = `${t('aria.health', 'Connection status')}: ${detail}`
   return (
-    <div className={`relative group ${outdated ? 'min-w-0' : 'shrink-0'}`}>
+    <div className={`relative group ${outdated ? 'shrink-0 sm:shrink sm:min-w-0' : 'shrink-0'}`}>
       <button
         type="button"
         className="flex items-center gap-1 rounded px-0.5 focus:outline-none focus-visible:ring-1 focus-visible:ring-gray-400 dark:focus-visible:ring-gray-500"
@@ -88,7 +105,7 @@ export function HealthDotView({ dot, reducedMotion, calm, health }) {
         title={detail}
       >
         <span className={`inline-block w-1.5 h-1.5 rounded-full ${outdated ? 'shrink-0 ' : ''}${tone.bg} ${dot.pulse && !reducedMotion ? 'animate-pulse' : ''}`} aria-hidden="true" />
-        {inline && <span className={`text-[10px] font-medium ${outdated ? 'text-left leading-tight ' : ''}${tone.text}`}>{detail}</span>}
+        {inline && <span className={`text-[10px] font-medium ${outdated ? 'max-sm:hidden text-left leading-tight ' : ''}${tone.text}`}>{detail}</span>}
       </button>
       {!inline && (
         <span
@@ -285,6 +302,7 @@ export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
             ⚠ {t('chat.teamBlocked', 'Waiting on you')}: <AttentionNames items={attention.items} />
           </div>
         )}
+        <HealthNotice dot={dotState} calm={{ mode: calmMode, enabled: calmEnabled }} />
         <div className="flex items-center gap-2">
           <div className="flex items-center gap-1.5 flex-1 overflow-x-auto">
             {agentList.map((agent) => {
@@ -497,6 +515,8 @@ export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
           <span className={`min-w-0 ${STRIP_SCROLL}`}>{t('chat.teamBlocked', 'Waiting on you')}: <AttentionNames items={attention.items} /></span>
         </div>
       )}
+
+      <HealthNotice dot={dotState} calm={{ mode: calmMode, enabled: calmEnabled }} />
 
       <div className="flex items-center gap-3">
         <div className="text-gray-500 dark:text-gray-400 font-mono min-w-[42px]">

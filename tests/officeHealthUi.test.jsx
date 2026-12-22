@@ -8,7 +8,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { startStatusIntegration, sanitizeOfficeHealth } from '../src/inference/inferStatus.js'
 import { useOfficeStore } from '../src/systems/store.js'
 import { ConnectionHint } from '../src/components/PixelOffice.jsx'
-import { HealthDotView } from '../src/components/ControlPanel.jsx'
+import { HealthDotView, HealthNoticeView } from '../src/components/ControlPanel.jsx'
 import { healthDotState, healthDotDetail } from '../src/components/controlPanelLabels.js'
 import { setLocale } from '../src/i18n'
 import en from '../src/locales/en.json'
@@ -106,6 +106,20 @@ describe('outdated hook in the health dot', () => {
     expect(html).toContain('bg-emerald-500')
     expect(html).toMatch(/<span class="text-\[10px\][^"]*">Live · Hook outdated: run setup again<\/span>/)
     expect(html).not.toContain('role="tooltip"')
+  })
+
+  // A narrow bar has no room for the long text beside the agent rows: it gets its own line there.
+  it('takes the text out of the row in a narrow bar', () => {
+    const html = view(live, outdated)
+    expect(html).toMatch(/<span class="[^"]*\bmax-sm:hidden\b[^"]*">Live · Hook outdated: run setup again<\/span>/)
+    expect(html).toMatch(/<div class="relative group shrink-0 sm:shrink sm:min-w-0">/)
+  })
+
+  it('draws that line only below sm, and only when outdated', () => {
+    const notice = (dot, h) => renderToStaticMarkup(<HealthNoticeView dot={dot} calm={{}} health={h} />)
+    expect(notice(live, outdated)).toMatch(/<div class="[^"]*\bsm:hidden\b[^"]*" data-health-notice="1" aria-hidden="true">Live · Hook outdated: run setup again<\/div>/)
+    expect(notice(live, health())).toBe('')
+    expect(notice(live, null)).toBe('')
   })
 
   it('renders exactly as before when not outdated', () => {
