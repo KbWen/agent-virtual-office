@@ -286,8 +286,8 @@ function EventJuice() {
   )
 }
 
-// Gate tray names: the box is 64 units wide and the text starts at x=3; SVG text does not wrap.
-export const GATE_LINE_WIDTH = 59
+// Gate tray names: the box is GATE_LINE_WIDTH + 5 units wide and the text starts at x=3; SVG text does not wrap.
+export const GATE_LINE_WIDTH = 63
 let gateMeasureCtx = null
 function measureGateLine(s) {
   if (typeof document === 'undefined') return [...s].length * 3.6
@@ -303,10 +303,10 @@ function measureGateLine(s) {
 // whole and the branch keeps both ends, which is what tells two agents apart.
 export function gateTrayLine(name, measure = measureGateLine) {
   if (measure(name) <= GATE_LINE_WIDTH) return name
-  const open = name.endsWith(')') ? name.lastIndexOf(' (') : -1
-  if (open > 0) {
-    const head = name.slice(0, open + 2)
-    const branch = Array.from(name.slice(open + 2, -1))
+  const open = name.endsWith(')') ? name.lastIndexOf('(') : -1
+  if (open >= 0) {
+    const head = name.slice(0, open + 1)
+    const branch = Array.from(name.slice(open + 1, -1))
     const cut = branch.indexOf('…')
     const mid = cut >= 0 ? cut : Math.ceil(branch.length / 2)
     const left = branch.slice(0, mid)
@@ -318,6 +318,15 @@ export function gateTrayLine(name, measure = measureGateLine) {
     if (measure(line()) <= GATE_LINE_WIDTH) return line()
   }
   return fitBubbleText(name, GATE_LINE_WIDTH, measure)
+}
+
+// Any cut can make two names read the same, so a name that is too wide wraps: the role on one
+// line and the branch on the next. Only a line that is still too wide alone is cut.
+export function gateTrayLines(name, measure = measureGateLine) {
+  if (measure(name) <= GATE_LINE_WIDTH) return [name]
+  const open = name.endsWith(')') ? name.lastIndexOf(' (') : -1
+  if (open <= 0) return [gateTrayLine(name, measure)]
+  return [fitBubbleText(name.slice(0, open), GATE_LINE_WIDTH, measure), gateTrayLine(name.slice(open + 1), measure)]
 }
 
 // AVO-107 — gate "waiting" in-tray. HONEST: driven SOLELY by per-agent `awaiting-approval` (an
@@ -346,6 +355,19 @@ function GateWaitingTray() {
   const sheets = Math.min(count, GATE_SHEET_CAP)
   const PHASE_GLYPH = { review: '🔍', ship: '🚀' }
   const label = t('chat.teamBlocked', 'Waiting on you')
+  // One row per name, or two when the name wraps; a wrapped branch sits closer to its role.
+  const trayRows = []
+  let trayY = 12
+  if (open) {
+    for (const id of names) {
+      gateTrayLines(agentDisplayName(id)).forEach((line, j) => {
+        if (j > 0) trayY -= 2.5
+        trayRows.push({ key: `${id}:${j}`, y: trayY, line })
+        trayY += 7
+      })
+    }
+  }
+  const trayHeight = trayY - 5
   return (
     <g>
       <g style={{ cursor: 'pointer', ...(reducedMotion ? {} : { animation: 'pet-pop 0.15s ease-out' }) }}
@@ -364,10 +386,10 @@ function GateWaitingTray() {
       </g>
       {open && (
         <g transform={`translate(${ax - 2}, ${ay + 14})`}>
-          <rect x={0} y={0} width={64} height={7 + names.length * 7} rx={2} fill="#fffdf5" stroke="#cdbf9e" strokeWidth={0.5} />
+          <rect x={0} y={0} width={GATE_LINE_WIDTH + 5} height={trayHeight} rx={2} fill="#fffdf5" stroke="#cdbf9e" strokeWidth={0.5} />
           <text x={3} y={5.5} fontSize="4" fill="#6b5a3a" fontWeight="bold">{label} · {t('ui.gateInferred', 'inferred')}</text>
-          {names.map((id, i) => (
-            <text key={id} x={3} y={12 + i * 7} fontSize="3.6" fill="#555">{gateTrayLine(agentDisplayName(id))}</text>
+          {trayRows.map((row) => (
+            <text key={row.key} x={3} y={row.y} fontSize="3.6" fill="#555">{row.line}</text>
           ))}
         </g>
       )}

@@ -147,6 +147,6 @@ describe('worktree agents are told apart where they are listed', () => {
   // The tray is private to PixelOffice and only opens on click, so its one text line is pinned at source.
   it('gate tray line', () => {
     const src = readFileSync(new URL('../src/components/PixelOffice.jsx', import.meta.url), 'utf8')
-    expect(src).toMatch(/gateTrayLine\(agentDisplayName\(id\)\)/)
+    expect(src).toMatch(/gateTrayLines\(agentDisplayName\(id\)\)/)
   })
 })

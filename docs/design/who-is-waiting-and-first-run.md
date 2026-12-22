@@ -22,8 +22,9 @@ after:   ⚠ Waiting on you: Developer (feat-login), Developer (fix-cart)
   dialog label and tooltip, the gate tray line, each agent's `aria-label`, the pair-link label and
   the desktop notification text.
 - Gate tray: the "inferred" marker is in the tray's header once ("Needs your attention · inferred"),
-  so each name has the whole line. If a name still does not fit (a CJK branch is twice as wide), the
-  branch is cut in its middle: the role stays whole and the branch keeps both ends.
+  so each name has the whole line. A name that is still too wide (a CJK branch is twice as wide)
+  wraps: the role on one line, the whole `(branch)` on the next. The tray is 68 units wide so the
+  longest branch the app shows (16 full-width characters) fits uncut. No name is cut by the tray.
 - Not used in: the in-scene name pill (the branch badge above it already shows the branch) and the
   inspector header text (the header shows the name only; the inspector's dialog label and tooltip
   carry the branch, and the selected character's branch badge is visible in the scene).

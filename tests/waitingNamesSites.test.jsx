@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { useOfficeStore } from '../src/systems/store.js'
 import NarrowRoster from '../src/components/NarrowRoster.jsx'
-import { gateTrayLine, GATE_LINE_WIDTH } from '../src/components/PixelOffice.jsx'
+import { gateTrayLine, gateTrayLines, GATE_LINE_WIDTH } from '../src/components/PixelOffice.jsx'
 
 // AC-4 follow-ups: the list view's team strip and the gate tray use the shared agent name.
 describe('list view team strip', () => {
@@ -83,9 +83,26 @@ describe('gate tray line', () => {
     expect(line.endsWith('…')).toBe(true)
     expect(measure(line)).toBeLessThanOrEqual(GATE_LINE_WIDTH)
   })
+  // Any cut can make two names read the same, so a name that is too wide wraps instead:
+  // the role on one line and the whole branch on the next.
+  it('wraps a too-wide name onto two lines instead of cutting it', () => {
+    const wide = (s) => [...s].reduce((w, ch) => w + (/[\u2E80-\u9FFF]/.test(ch) ? 3.4 : 2), 0)
+    const a = gateTrayLines('Developer (功能/使用者訂單頁面修復版本)', wide)
+    const b = gateTrayLines('Developer (功能/使用者帳號頁面修復版本)', wide)
+    expect(a).toEqual(['Developer', '(功能/使用者訂單頁面修復版本)'])
+    expect(b).toEqual(['Developer', '(功能/使用者帳號頁面修復版本)'])
+    expect(gateTrayLines('Developer (fix/api-timeout)', wide)).toEqual(['Developer (fix/api-timeout)'])
+    expect(gateTrayLines('PM', wide)).toEqual(['PM'])
+    for (const line of [...a, ...b]) expect(wide(line)).toBeLessThanOrEqual(GATE_LINE_WIDTH)
+  })
+  it('a name with no branch stays on one line, cut at its end', () => {
+    const lines = gateTrayLines('A very long custom agent name that cannot fit', measure)
+    expect(lines).toHaveLength(1)
+    expect(lines[0].endsWith('…')).toBe(true)
+  })
   it('the tray header carries the inferred marker once', () => {
     const src = fs.readFileSync(path.resolve('src/components/PixelOffice.jsx'), 'utf8')
     expect(src).toMatch(/\{label\} · \{t\('ui\.gateInferred', 'inferred'\)\}/)
-    expect(src).toMatch(/gateTrayLine\(agentDisplayName\(id\)\)/)
+    expect(src).toMatch(/gateTrayLines\(agentDisplayName\(id\)\)/)
   })
 })
