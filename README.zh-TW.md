@@ -123,7 +123,7 @@ curl -X POST http://localhost:5174/api/event -d '{"event":"deploy-success"}'
 
 手動狀態回報反映呼叫者提供的內容；檔案監看只反映觀察到的檔案變化，兩者都不能證明 Codex 執行過工具。核准原生 hook 代表允許本機 adapter 程式碼執行，請先檢查 adapter 與 helper；定義的 hash 不會驗證參照腳本的內容。Codex 原生 adapter 不保留原始 prompt、參數或輸出，但會把狀態中繼資料寫入本機檔案並由辦公室 API 提供；GitHub dev 啟動器預設對 LAN 開放，`npm run dev` 預設 localhost；production `serve` 預設只綁 localhost。`OFFICE_API_TOKEN` 只保護寫入，不保護狀態讀取或 SSE。Claude 另有可選的原始事件擷取模式，可能包含 prompt 與工具內容，預設關閉；平常請勿建立擷取標記，也不要分享未清理的擷取檔。見[擷取模式](#選擇性開啟的事件擷取模式-avo-153)與[整合指南](docs/INTEGRATIONS.md#native-codex-lifecycle-hooks)。
 
-**更新：**更新後請重新執行 `npx github:KbWen/agent-virtual-office setup`，讓已安裝的 hook 一併更新。若使用 Codex 或 Gemini hooks，也請在各專案根目錄重新執行 `setup --platform codex` 或 `setup --platform gemini`。`npx github:KbWen/agent-virtual-office --version` 會顯示執行中的版本。
+**更新：**更新後請重新執行 `npx github:KbWen/agent-virtual-office setup`，讓已安裝的 hook 一併更新。若使用 Codex 或 Gemini hooks，也請在各專案根目錄重新執行 `setup --platform codex` 或 `setup --platform gemini`。`npx github:KbWen/agent-virtual-office --version` 印出的是這次指令所執行的 CLI 版本（npx 會抓取目前版本），不是已安裝的 hook 或執行中辦公室的版本。
 
 ### Codex 原生 hooks 能顯示什麼
 

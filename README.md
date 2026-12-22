@@ -157,7 +157,8 @@ delivered callback remains unobserved. Claude's separate event coverage is liste
 **Updating:** after updating, re-run `npx github:KbWen/agent-virtual-office setup` so the installed
 hook is updated too. For Codex or Gemini hooks, also re-run `setup --platform codex` or
 `setup --platform gemini` from each project root. `npx github:KbWen/agent-virtual-office --version`
-shows the running version.
+prints the version of the CLI that command just ran (npx fetches the current one), not the version
+of an installed hook or a running office.
 
 ### Antigravity and Gemini CLI adapters
 
