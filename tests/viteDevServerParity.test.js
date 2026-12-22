@@ -28,12 +28,14 @@
  */
 
 import { describe, it, expect, afterEach } from 'vitest'
-import { createServer } from 'vite'
-import { mkdtempSync, writeFileSync, appendFileSync, mkdirSync, unlinkSync, rmSync, readFileSync } from 'node:fs'
+import { createServer, loadConfigFromFile, resolveConfig } from 'vite'
+import { mkdtempSync, writeFileSync, appendFileSync, mkdirSync, unlinkSync, rmSync, readFileSync, existsSync, utimesSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
+import { spawn } from 'node:child_process'
+import { createServer as createNetServer } from 'node:net'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -54,10 +56,11 @@ async function bootDevServer(env = {}) {
   writeFileSync(join(tempRoot, 'index.html'), '<!doctype html><html><body></body></html>')
   const tempStatus = mkdtempTracked('avo-dev-parity-status-')
   const savedEnv = {}
-  const keys = ['OFFICE_STATUS_DIR', 'OFFICE_DISABLE_FILE_WATCHER', 'OFFICE_API_ALLOWED_ORIGINS', 'OFFICE_API_TOKEN']
+  const keys = ['OFFICE_PROJECT_ROOT', 'OFFICE_STATUS_DIR', 'OFFICE_DISABLE_FILE_WATCHER', 'OFFICE_API_ALLOWED_ORIGINS', 'OFFICE_API_TOKEN']
   for (const k of keys) savedEnv[k] = process.env[k]
 
   process.env.OFFICE_STATUS_DIR = tempStatus
+  delete process.env.OFFICE_PROJECT_ROOT
   delete process.env.OFFICE_DISABLE_FILE_WATCHER
   delete process.env.OFFICE_API_ALLOWED_ORIGINS
   delete process.env.OFFICE_API_TOKEN
@@ -515,4 +518,111 @@ describe('F-5 unguarded scanAndMerge call sites are hardened', () => {
     const health = await fetch(`${base}/api/health`)
     expect(health.status).toBe(200)
   }, 25_000)
+})
+
+// ─── AVO-234: the default launch prunes stale status files too ────────────────
+
+describe('AVO-234 the dev server sweeps the status dir', () => {
+  it('removes an old slugged file at startup and keeps the main and young files', async () => {
+    const tempStatus = mkdtempTracked('avo-dev-parity-status-')
+    const old = new Date(Date.now() - 2 * 3_600_000)
+    for (const name of ['office-status.json', 'office-status-old.json', 'office-status-young.json']) {
+      writeFileSync(join(tempStatus, name), '{}')
+      if (!name.includes('young')) utimesSync(join(tempStatus, name), old, old)
+    }
+    await bootDevServer({ OFFICE_STATUS_DIR: tempStatus, OFFICE_DISABLE_FILE_WATCHER: '1' })
+
+    expect(existsSync(join(tempStatus, 'office-status-old.json'))).toBe(false)
+    expect(existsSync(join(tempStatus, 'office-status.json'))).toBe(true)
+    expect(existsSync(join(tempStatus, 'office-status-young.json'))).toBe(true)
+  }, 25_000)
+})
+
+describe('AVO-234 nothing is swept unless the dev server starts', () => {
+  it('leaves old files alone on config load, build setup and a server that never listens', async () => {
+    const tempStatus = mkdtempTracked('avo-dev-parity-status-')
+    const stale = join(tempStatus, 'office-status-old.json')
+    writeFileSync(stale, '{}')
+    const old = new Date(Date.now() - 2 * 3_600_000)
+    utimesSync(stale, old, old)
+    const saved = process.env.OFFICE_STATUS_DIR
+    process.env.OFFICE_STATUS_DIR = tempStatus
+    try {
+      const inline = { configFile: 'vite.config.mjs', root: mkdtempTracked('avo-dev-parity-root-'), logLevel: 'silent' }
+      await loadConfigFromFile({ command: 'build', mode: 'production' }, join(ROOT, 'vite.config.mjs'))
+      await resolveConfig(inline, 'build')
+      // What a test runner does: create the server, run every configureServer, never listen.
+      servers.push(await createServer({
+        ...inline,
+        optimizeDeps: { noDiscovery: true, include: [] },
+        server: { middlewareMode: true, ws: false },
+      }))
+    } finally {
+      if (saved === undefined) delete process.env.OFFICE_STATUS_DIR
+      else process.env.OFFICE_STATUS_DIR = saved
+    }
+    expect(existsSync(stale)).toBe(true)
+
+    await bootDevServer({ OFFICE_STATUS_DIR: tempStatus, OFFICE_DISABLE_FILE_WATCHER: '1' })
+    expect(existsSync(stale)).toBe(false)
+  }, 25_000)
+})
+
+// ─── AC-14: both servers return the same health shape ─────────────────────────
+
+describe('AC-14 /api/health parity between the dev server and server.mjs', () => {
+  it('both report the watched folder, the hook version and the skipped counts, with no path', async () => {
+    if (!existsSync(join(ROOT, 'dist', 'index.html'))) {
+      throw new Error('dist/index.html not found — run `npm run build` first (server.mjs requires the bundle).')
+    }
+    const project = mkdtempTracked('avo-health-project-')
+    const home = mkdtempTracked('avo-health-home-')
+    const status = mkdtempTracked('avo-health-status-')
+    const file = (name, data) => writeFileSync(join(status, name), JSON.stringify({
+      type: 'office-status', source: 'claude-cli', _cwd: project, _seq: String(Date.now()), agents: [], ...data,
+    }))
+    file('office-status-mine.json', {})
+    file('office-status-secretother.json', { _cwd: join(tmpdir(), 'secret-other-project') })
+    file('office-status-ahead.json', { _seq: String(Date.now() + 3_600_000) })
+
+    const dev = await bootDevServer({ OFFICE_PROJECT_ROOT: project, OFFICE_STATUS_DIR: status, OFFICE_DISABLE_FILE_WATCHER: '1' })
+    const port = await new Promise((resolve, reject) => {
+      const probe = createNetServer()
+      probe.on('error', reject)
+      probe.listen(0, '127.0.0.1', () => { const { port } = probe.address(); probe.close(() => resolve(port)) })
+    })
+    const serve = spawn(process.execPath, ['server.mjs', `--port=${port}`, '--no-open'], {
+      cwd: ROOT,
+      stdio: 'ignore',
+      env: { ...process.env, HOME: home, USERPROFILE: home, OFFICE_API_TOKEN: '', OFFICE_PROJECT_ROOT: project, OFFICE_STATUS_DIR: status },
+    })
+    try {
+      let prod = null
+      for (const deadline = Date.now() + 15_000; !prod && Date.now() < deadline;) {
+        try { prod = await (await fetch(`http://127.0.0.1:${port}/api/health`)).json() }
+        catch { await new Promise((r) => setTimeout(r, 150)) }
+      }
+      const devBody = await (await fetch(`${dev.base}/api/health`)).json()
+      const packaged = readFileSync(join(ROOT, 'public/hooks/office-status-hook.js'), 'utf8')
+        .match(/const HOOK_VERSION\s*=\s*'([^']+)'/)[1]
+      const expected = {
+        ok: true,
+        hookSessionCount: 1,
+        fileWatcherPresent: false,
+        watching: path.basename(project),
+        hook: { packaged, seen: 'unversioned', outdated: true },
+        skipped: { otherProject: 1, futureClock: 1 },
+      }
+      const { uptime: _a, ...devRest } = devBody
+      const { uptime: _b, ...prodRest } = prod
+      expect(devRest).toEqual(expected)
+      expect(prodRest).toEqual(expected)
+      for (const body of [devBody, prod]) {
+        expect(JSON.stringify(body)).not.toContain(tmpdir())
+        expect(JSON.stringify(body)).not.toContain('secret')
+      }
+    } finally {
+      serve.kill()
+    }
+  }, 45_000)
 })

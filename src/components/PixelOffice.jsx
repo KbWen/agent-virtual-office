@@ -13,7 +13,8 @@ import { juiceForEvent } from '../systems/eventJuice'
 import { gateWaiting, GATE_SHEET_CAP } from '../systems/reviewGate'
 import { themeOverlay, cappedThemeOpacity } from '../systems/theme'
 import { SCENE, SIGNS } from '../systems/officePalette'
-import { eventName, charName, t, useLocale } from '../i18n'
+import { eventName, agentDisplayName, t, useLocale } from '../i18n'
+import { fitBubbleText } from './BehaviorBubble.jsx'
 import AgentCharacter from './AgentCharacter'
 import PairLinkOverlay from './PairLink'
 import HelperHuddles from './HelperHuddle'
@@ -285,6 +286,49 @@ function EventJuice() {
   )
 }
 
+// Gate tray names: the box is GATE_LINE_WIDTH + 5 units wide and the text starts at x=3; SVG text does not wrap.
+export const GATE_LINE_WIDTH = 63
+let gateMeasureCtx = null
+function measureGateLine(s) {
+  if (typeof document === 'undefined') return [...s].length * 3.6
+  if (gateMeasureCtx === null) {
+    gateMeasureCtx = document.createElement('canvas').getContext('2d') || false
+    // Measured at 10x the 3.6 font size (tiny canvas fonts round badly), in the page's own font.
+    if (gateMeasureCtx) gateMeasureCtx.font = `36px ${getComputedStyle(document.body).fontFamily}`
+  }
+  return gateMeasureCtx ? gateMeasureCtx.measureText(s).width / 10 : [...s].length * 3.6
+}
+// The "inferred" marker is in the tray header once, so a name has the whole line. If it still
+// does not fit (a CJK branch is twice as wide), the branch is cut in its middle: the role stays
+// whole and the branch keeps both ends, which is what tells two agents apart.
+export function gateTrayLine(name, measure = measureGateLine) {
+  if (measure(name) <= GATE_LINE_WIDTH) return name
+  const open = name.endsWith(')') ? name.lastIndexOf('(') : -1
+  if (open >= 0) {
+    const head = name.slice(0, open + 1)
+    const branch = Array.from(name.slice(open + 1, -1))
+    const cut = branch.indexOf('…')
+    const mid = cut >= 0 ? cut : Math.ceil(branch.length / 2)
+    const left = branch.slice(0, mid)
+    const right = branch.slice(cut >= 0 ? mid + 1 : mid)
+    const line = () => `${head}${left.join('')}…${right.join('')})`
+    while (measure(line()) > GATE_LINE_WIDTH && left.length + right.length > 2) {
+      if (left.length >= right.length) left.pop(); else right.shift()
+    }
+    if (measure(line()) <= GATE_LINE_WIDTH) return line()
+  }
+  return fitBubbleText(name, GATE_LINE_WIDTH, measure)
+}
+
+// Any cut can make two names read the same, so a name that is too wide wraps: the role on one
+// line and the branch on the next. Only a line that is still too wide alone is cut.
+export function gateTrayLines(name, measure = measureGateLine) {
+  if (measure(name) <= GATE_LINE_WIDTH) return [name]
+  const open = name.endsWith(')') ? name.lastIndexOf(' (') : -1
+  if (open <= 0) return [gateTrayLine(name, measure)]
+  return [fitBubbleText(name.slice(0, open), GATE_LINE_WIDTH, measure), gateTrayLine(name.slice(open + 1), measure)]
+}
+
 // AVO-107 — gate "waiting" in-tray. HONEST: driven SOLELY by per-agent `awaiting-approval` (an
 // inferred "waiting on a human" signal — NOT a confirmed review queue), so copy = "waiting on you",
 // styling is soft/inferred, and there is NO per-agent type glyph (only one optional global phase
@@ -311,6 +355,19 @@ function GateWaitingTray() {
   const sheets = Math.min(count, GATE_SHEET_CAP)
   const PHASE_GLYPH = { review: '🔍', ship: '🚀' }
   const label = t('chat.teamBlocked', 'Waiting on you')
+  // One row per name, or two when the name wraps; a wrapped branch sits closer to its role.
+  const trayRows = []
+  let trayY = 12
+  if (open) {
+    for (const id of names) {
+      gateTrayLines(agentDisplayName(id)).forEach((line, j) => {
+        if (j > 0) trayY -= 2.5
+        trayRows.push({ key: `${id}:${j}`, y: trayY, line })
+        trayY += 7
+      })
+    }
+  }
+  const trayHeight = trayY - 5
   return (
     <g>
       <g style={{ cursor: 'pointer', ...(reducedMotion ? {} : { animation: 'pet-pop 0.15s ease-out' }) }}
@@ -329,10 +386,10 @@ function GateWaitingTray() {
       </g>
       {open && (
         <g transform={`translate(${ax - 2}, ${ay + 14})`}>
-          <rect x={0} y={0} width={64} height={7 + names.length * 7} rx={2} fill="#fffdf5" stroke="#cdbf9e" strokeWidth={0.5} />
-          <text x={3} y={5.5} fontSize="4" fill="#6b5a3a" fontWeight="bold">{label}</text>
-          {names.map((id, i) => (
-            <text key={id} x={3} y={12 + i * 7} fontSize="3.6" fill="#555">{charName(id)} · {t('ui.gateInferred', 'inferred')}</text>
+          <rect x={0} y={0} width={GATE_LINE_WIDTH + 5} height={trayHeight} rx={2} fill="#fffdf5" stroke="#cdbf9e" strokeWidth={0.5} />
+          <text x={3} y={5.5} fontSize="4" fill="#6b5a3a" fontWeight="bold">{label} · {t('ui.gateInferred', 'inferred')}</text>
+          {trayRows.map((row) => (
+            <text key={row.key} x={3} y={row.y} fontSize="3.6" fill="#555">{row.line}</text>
           ))}
         </g>
       )}
@@ -777,6 +834,56 @@ function FramedArt({ x, y, w = 24, h = 16, hue = '#8888AA', o = 1 }) {
   )
 }
 
+// First-run hint (AVO-243): the same box, with lines that say why the office is empty.
+const HINT_LINE_MAX = 304  // the 318-unit inner box less a 7-unit margin on each side
+
+let hintMeasureCtx = null
+function measureHintLine(s) {
+  if (typeof document !== 'undefined' && hintMeasureCtx === null) {
+    hintMeasureCtx = document.createElement('canvas').getContext('2d') || false
+    if (hintMeasureCtx) hintMeasureCtx.font = '8px monospace'  // the second line's own font
+  }
+  if (hintMeasureCtx) return hintMeasureCtx.measureText(s).width
+  let w = 0
+  for (const ch of s) w += ch.codePointAt(0) > 0x2e7f ? 8 : 4.8
+  return w
+}
+
+function connectionHintLines(health, measure) {
+  if (health?.skipped?.otherProject > 0) {
+    // The count is of recent status files, which may be from a session that has since ended,
+    // so the line speaks of signals, not of activity.
+    const title = t('hint.otherFolder', 'Agent signals are coming from another folder')
+    if (!health.watching) return [title, t('hint.otherFolderUnnamed', 'This office watches a different folder')]
+    const line = t('hint.otherFolderWatching', 'This office watches: {0}')
+    const name = fitBubbleText(health.watching, HINT_LINE_MAX - measure(line.replace('{0}', '')), measure)
+    return [title, line.replace('{0}', () => name)]
+  }
+  if (health?.skipped?.futureClock > 0) {
+    return [
+      t('hint.clockAhead', "A session's clock is ahead of this computer"),
+      t('hint.clockAheadDetail', 'Its status is hidden until the clocks agree'),
+    ]
+  }
+  return [t('hint.noConnection'), t('hint.noConnectionCommand', 'npx github:KbWen/agent-virtual-office setup')]
+}
+
+export function ConnectionHint({ health, offline = false, reducedMotion, measure = measureHintLine }) {
+  const [title, detail] = connectionHintLines(offline ? null : health, measure)
+  return (
+    <g className={reducedMotion ? '' : 'animate-pulse'} pointerEvents="none" data-connection-hint="1">
+      <rect x="240" y="14" width="320" height="40" rx="9" fill="#241d15" opacity="0.68" />
+      <rect x="241" y="15" width="318" height="38" rx="8" fill="none" stroke="#f3ead0" strokeOpacity="0.28" />
+      <text x="400" y="30" textAnchor="middle" fontSize="9.5" fill="#fff6dc" fontFamily="monospace" fontWeight="bold">
+        {title}
+      </text>
+      <text x="400" y="43" textAnchor="middle" fontSize="8" fill="#ead9a6" fontFamily="monospace">
+        {detail}
+      </text>
+    </g>
+  )
+}
+
 export default function PixelOffice({ animationQuality = 'full', mode = 'full' }) {
   // Only re-render PixelOffice when agent IDs change, not on every property update.
   // AgentCharacter subscribes to its own agent state independently.
@@ -808,6 +915,8 @@ export default function PixelOffice({ animationQuality = 'full', mode = 'full' }
   const activeEvent = useOfficeStore(useShallow((s) => s.activeEvent))
   const activeWorkflow = useOfficeStore((s) => s.activeWorkflow)
   const hasEverReceivedStatus = useOfficeStore((s) => s.hasEverReceivedStatus)
+  const officeHealth = useOfficeStore((s) => s.officeHealth)
+  const apiOffline = useOfficeStore((s) => s.integrationHealth?.state === 'offline')
   // Weather follows team mood. `mood` is a string enum so primitive equality is
   // fine — no useShallow needed. `reducedMotion` toggles only on user-pref change
   // or pause/resume, so the cost of a wide PixelOffice re-render on those is OK.
@@ -1327,16 +1436,7 @@ export default function PixelOffice({ animationQuality = 'full', mode = 'full' }
 
       {/* ═══ CONNECTION HINT (shown until first external status is received) ═══ */}
       {!hasEverReceivedStatus && (
-        <g className={reducedMotion ? '' : 'animate-pulse'} pointerEvents="none">
-          <rect x="240" y="14" width="320" height="40" rx="9" fill="#241d15" opacity="0.68" />
-          <rect x="241" y="15" width="318" height="38" rx="8" fill="none" stroke="#f3ead0" strokeOpacity="0.28" />
-          <text x="400" y="30" textAnchor="middle" fontSize="9.5" fill="#fff6dc" fontFamily="monospace" fontWeight="bold">
-            {t('hint.noConnection')}
-          </text>
-          <text x="400" y="43" textAnchor="middle" fontSize="8" fill="#ead9a6" fontFamily="monospace">
-            {t('hint.noConnectionCommand', 'npx agent-virtual-office setup')}
-          </text>
-        </g>
+        <ConnectionHint health={officeHealth} offline={apiOffline} reducedMotion={reducedMotion} />
       )}
 
       {/* ═══ TIME-OF-DAY LIGHTING ═══ (AVO-111 — full-canvas color-grade tint. Painted HERE on

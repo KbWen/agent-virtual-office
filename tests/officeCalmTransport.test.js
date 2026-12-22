@@ -40,6 +40,8 @@ function write(name, status = 'idle') {
   fs.writeFileSync(path.join(dir, `office-status-${name}.json`), JSON.stringify({
     type: 'office-status', _cwd: dir, source: 'api', _seq: String(BASE), agents: [{ role: 'dev', status }],
   }))
+  // The scanner skips files not modified within the stale window, so stamp the faked clock.
+  fs.utimesSync(path.join(dir, `office-status-${name}.json`), BASE / 1000, BASE / 1000)
 }
 function start() { stopIntegration = startStatusIntegration(useOfficeStore); stopCalm = startOfficeCalm(useOfficeStore, { document: null }) }
 

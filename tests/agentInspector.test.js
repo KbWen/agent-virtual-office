@@ -86,6 +86,7 @@ async function renderInspectorWithMocks(overrides = {}) {
 
   vi.doMock('../src/i18n.js', () => ({
     charName: () => 'Developer',
+    agentDisplayName: () => 'Developer',
     behaviorLabel: () => 'Typing',
     useLocale: () => 'en',
     t: (path, fallback) => {
@@ -602,6 +603,7 @@ describe('AgentInspector — planning status', () => {
 
     vi.doMock('../src/i18n.js', () => ({
       charName: () => 'Developer',
+      agentDisplayName: () => 'Developer',
       behaviorLabel: () => 'Idle',
       useLocale: () => 'en',
       t: (path, fallback) => fallback ?? path,

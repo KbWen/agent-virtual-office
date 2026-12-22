@@ -50,6 +50,14 @@ export function shouldSkipBehaviorWatchdog(agent) {
   return Boolean(agent.inGroupEvent) || ACTIVE_SESSION_STATUSES.has(agent.status)
 }
 
+// True when something other than the organic scheduler owns this agent's behaviour: a group event
+// (officeLife) or an open approval prompt (the status update set the waiting behaviour). The
+// scheduler's side writes must leave such an agent alone: a behaviour queued before a walk ended,
+// and the "reads the document" pose given to the target of another agent's pass-document.
+export function keepsOwnBehavior(agent) {
+  return !!agent && (Boolean(agent.inGroupEvent) || agent.status === 'awaiting-approval')
+}
+
 // Movement
 // AVO-184: MIN_AGENT_DIST (circular 35px) removed — dead since the separation contract moved to the
 // visual ellipse (rx32/ry44, PR #105); it was exported but imported nowhere (only stale comments).

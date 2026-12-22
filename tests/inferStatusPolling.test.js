@@ -554,6 +554,9 @@ describe('trusted observation through the real transport callbacks', () => {
     expect(actions.setObservedActivity.mock.calls.map(([value]) => value)).toEqual([observation, null])
   })
 
+  // The office also reads /api/health; these two count status polls only.
+  const statusFetches = () => globalThis.fetch.mock.calls.filter(([url]) => url === '/api/status')
+
   it('refreshes health on the 10-second heartbeat 304 without recreating observation', async () => {
     globalThis.fetch = vi.fn().mockResolvedValue({ ok: true, status: 304, headers: { get: () => null } })
     const { actions, store } = makeStore()
@@ -568,7 +571,7 @@ describe('trusted observation through the real transport callbacks', () => {
     source.handlers.open()
     await vi.advanceTimersByTimeAsync(10_000)
 
-    expect(globalThis.fetch).toHaveBeenCalledOnce()
+    expect(statusFetches()).toHaveLength(1)
     expect(actions.markIntegrationProbe).toHaveBeenCalledWith({ ok: true })
     expect(actions.setObservedActivity.mock.calls.map(([value]) => value)).toEqual([observation])
   })
@@ -585,7 +588,7 @@ describe('trusted observation through the real transport callbacks', () => {
     await vi.advanceTimersByTimeAsync(150)
     source.handlers.open()
     await vi.advanceTimersByTimeAsync(10_000)
-    expect(globalThis.fetch).toHaveBeenCalledOnce()
+    expect(statusFetches()).toHaveLength(1)
 
     actions.markIntegrationProbe.mockClear()
     clean()

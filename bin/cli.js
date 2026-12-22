@@ -9,6 +9,88 @@ const root = path.resolve(__dirname, '..')
 const args = process.argv.slice(2)
 const command = args[0]
 
+function printHelp() {
+  console.log(`
+  agent-virtual-office — Pixel-art virtual office for AI agents
+
+  Usage:
+    npx github:KbWen/agent-virtual-office [options]
+    npx github:KbWen/agent-virtual-office setup       Install Claude Code hooks (one-time)
+    npx github:KbWen/agent-virtual-office setup --platform codex
+                                         Install Codex CLI hooks in this project
+    npx github:KbWen/agent-virtual-office setup --platform gemini
+                                         Install Gemini CLI hooks in this project
+    npx github:KbWen/agent-virtual-office uninstall   Remove Claude Code hooks
+    npx github:KbWen/agent-virtual-office uninstall --platform codex
+                                         Remove this project's Codex CLI hooks
+    npx github:KbWen/agent-virtual-office uninstall --platform gemini
+                                         Remove this project's Gemini CLI hooks
+    node bin/cli.js serve             In a clone: serve the built bundle (no Vite needed)
+
+  Options:
+    --port=PORT    Port number (default: 5174)
+    --lang=LANG    Language: en, zh-TW (default: auto-detect)
+    --no-open      Don't open browser automatically
+    --no-host      Dev mode only: don't expose to LAN (dev server binds 0.0.0.0 by
+                   default; serve mode is loopback-only by default, so --no-host is
+                   a no-op there)
+    --help, -h     Show this help
+    --version, -v  Show the version
+
+  Quick start:
+    npx github:KbWen/agent-virtual-office setup   # one-time: install hooks
+    npx github:KbWen/agent-virtual-office --no-host  # start locally (dev mode)
+
+  Production / static deploy (needs a clone; the GitHub install has no built bundle):
+    npm run build                    # build to dist/
+    node server.mjs                  # serve dist/ + /api/status
+
+  Then use Claude Code in any project — the office lights up automatically.
+`)
+}
+
+// Answered before any subcommand runs, so `setup --help` and `uninstall --help` change nothing.
+if (args.includes('--help') || args.includes('-h')) {
+  printHelp()
+  process.exit(0)
+}
+if (args.includes('--version') || args.includes('-v')) {
+  console.log(require(path.join(root, 'package.json')).version)
+  process.exit(0)
+}
+// A mistyped or misplaced subcommand must not fall through to starting the server.
+const COMMANDS = ['setup', 'uninstall', 'serve']
+const USAGE = '  Usage: npx github:KbWen/agent-virtual-office [setup|uninstall|serve] [options]  (--help for details)'
+const misplaced = args.slice(1).find(arg => COMMANDS.includes(arg))
+if (misplaced) {
+  console.error(`  Error: The subcommand "${misplaced}" must come first, before any options.`)
+  console.error(USAGE)
+  process.exit(1)
+}
+const positional = args.find((arg, i) => !arg.startsWith('-') && !['--platform', '--port', '--lang'].includes(args[i - 1]))
+if (positional !== undefined && !COMMANDS.includes(positional)) {
+  console.error(`  Error: Unknown command "${positional}".`)
+  console.error(USAGE)
+  process.exit(1)
+}
+
+// `--port 5242` and `--lang zh-TW` are read as their `=` forms, so a value is never silently
+// dropped. `--platform codex` is read by parsePlatformSelector, for setup and uninstall only.
+const FLAG_FORMS = { '--port': '--port=5174', '--lang': '--lang=zh-TW', '--platform': '--platform=codex' }
+for (let i = 0; i < args.length; i++) {
+  if (!Object.prototype.hasOwnProperty.call(FLAG_FORMS, args[i])) continue
+  const platform = args[i] === '--platform'
+  if (platform && (command === 'setup' || command === 'uninstall')) continue
+  if (!platform && args[i + 1] !== undefined && !args[i + 1].startsWith('-')) {
+    args.splice(i, 2, `${args[i]}=${args[i + 1]}`)
+    continue
+  }
+  console.error(platform
+    ? `  Error: --platform applies to setup and uninstall only, for example: setup ${FLAG_FORMS[args[i]]}`
+    : `  Error: ${args[i]} needs a value, for example: ${FLAG_FORMS[args[i]]}`)
+  process.exit(1)
+}
+
 // Both servers are spawned with `cwd: root` so Vite can resolve its own config and sources.
 // That makes their process.cwd() the package directory — under `npx` the npx cache — while
 // the hooks stamp each session file with the real project directory. Without forwarding the
@@ -60,6 +142,11 @@ function isPlainObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
+// Some Windows editors save a UTF-8 byte-order mark, which JSON.parse rejects.
+function parseJsonSettings(contents) {
+  return JSON.parse(String(contents).replace(/^\uFEFF/, ''))
+}
+
 function shellQuotePowerShell(value) {
   return "'" + value.replace(/'/g, "''") + "'"
 }
@@ -85,7 +172,7 @@ function readGeminiSettings(settingsPath) {
     if (!error || error.code !== 'ENOENT') throw error
   }
   if (exists) {
-    settings = JSON.parse(fs.readFileSync(settingsPath, 'utf8'))
+    settings = parseJsonSettings(fs.readFileSync(settingsPath, 'utf8'))
     if (!isPlainObject(settings)) throw new Error('settings.json root must be an object')
   }
   if (settings.hooks !== undefined && !isPlainObject(settings.hooks)) {
@@ -195,15 +282,6 @@ function removeGeminiHooks(settings, command) {
   if (Object.keys(settings.hooks).length === 0) delete settings.hooks
 }
 
-function hasGeminiScriptReference(settings, scriptPath) {
-  if (!settings.hooks) return false
-  return Object.values(settings.hooks).some(groups => Array.isArray(groups) && groups.some(group =>
-    isPlainObject(group) && Array.isArray(group.hooks) && group.hooks.some(hook =>
-      isPlainObject(hook) && typeof hook.command === 'string' && hook.command.includes(scriptPath),
-    ),
-  ))
-}
-
 function atomicWriteGeminiSettings(target, contents) {
   const tmp = target + '.tmp.' + process.pid + '.' +
     (Math.random().toString(36).slice(2) + '000000').slice(0, 6)
@@ -215,6 +293,29 @@ function atomicWriteGeminiSettings(target, contents) {
     try { fs.unlinkSync(tmp) } catch {}
     return false
   }
+}
+
+// Every string under `hooks` that names the script's file, as a settings path such as
+// `hooks.Stop[0].hooks[0].command`. Matching the base name covers any way of writing the folder.
+function findScriptRegistrations(value, scriptName, where = 'hooks') {
+  if (typeof value === 'string') return value.toLowerCase().includes(scriptName.toLowerCase()) ? [where] : []
+  if (value === null || typeof value !== 'object') return []
+  return Object.entries(value).flatMap(([key, item]) =>
+    findScriptRegistrations(item, scriptName, Array.isArray(value) ? `${where}[${key}]` : `${where}.${key}`))
+}
+
+// Prints why an uninstall is incomplete. `registered` holds { script, places } for each script
+// that was kept because a registration still names it.
+function reportIncompleteUninstall(settingsPath, registered, failures) {
+  if (registered.length) {
+    console.error(`\n  Error: Hook registrations in ${settingsPath} still name a Virtual Office script, so they were not removed.`)
+    for (const { script, places } of registered) {
+      console.error('  Kept script: ' + script)
+      for (const place of places) console.error('    named by ' + place)
+    }
+    console.error('  Delete those entries, then run uninstall again.')
+  }
+  if (failures.length) console.error('\n  Error: Could not remove:\n    ' + [...new Set(failures)].join('\n    '))
 }
 
 function parsePlatformSelector(argv) {
@@ -264,7 +365,7 @@ function validateProjectClaudeSettings(projectRoot) {
     throw new Error('cannot inspect project Claude settings safely')
   }
   if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('unsafe project Claude settings path')
-  const settings = JSON.parse(fs.readFileSync(file, 'utf8'))
+  const settings = parseJsonSettings(fs.readFileSync(file, 'utf8'))
   if (!isPlainObject(settings) || (settings.hooks !== undefined && !isPlainObject(settings.hooks))) {
     throw new Error('unsupported project Claude settings structure')
   }
@@ -359,7 +460,7 @@ function removeKnownProjectClaudeHooks(projectRoot) {
   if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('unsafe project Claude settings path')
   let original
   try { original = fs.readFileSync(file) } catch { throw new Error('cannot read project Claude settings safely') }
-  const settings = JSON.parse(original.toString('utf8'))
+  const settings = parseJsonSettings(original)
   if (!isPlainObject(settings) || (settings.hooks !== undefined && !isPlainObject(settings.hooks))) {
     throw new Error('unsupported project Claude settings structure')
   }
@@ -419,7 +520,7 @@ function readCodexHooks(file) {
   if (exists) {
     const stat = fs.lstatSync(file)
     if (stat.isSymbolicLink() || !stat.isFile()) throw new Error('unsafe hooks.json path')
-    settings = JSON.parse(fs.readFileSync(file, 'utf8'))
+    settings = parseJsonSettings(fs.readFileSync(file, 'utf8'))
     if (!isPlainObject(settings)) throw new Error('hooks.json root must be an object')
   }
   if (settings.hooks !== undefined && !isPlainObject(settings.hooks)) throw new Error('hooks.json hooks must be an object')
@@ -549,20 +650,6 @@ function readCodexOwnership(manifestPath) {
   }
 }
 
-function hasCodexScriptReference(settings, scriptPath) {
-  if (!settings.hooks) return false
-  const normalized = scriptPath.replace(/\\/g, '/')
-  return Object.values(settings.hooks).some(groups => Array.isArray(groups) && groups.some(group =>
-    isPlainObject(group) && Array.isArray(group.hooks) && group.hooks.some(hook => {
-      if (!isPlainObject(hook) || typeof hook.command !== 'string') return false
-      const command = hook.command.replace(/\\/g, '/')
-      return process.platform === 'win32'
-        ? command.toLowerCase().includes(normalized.toLowerCase())
-        : command.includes(normalized)
-    }),
-  ))
-}
-
 function runCodexProjectCommand(action) {
   const projectRoot = process.cwd()
   const codexDir = path.join(projectRoot, '.codex')
@@ -639,7 +726,7 @@ function runCodexProjectCommand(action) {
   else removeCodexRegistrations(parsed.settings, command)
   const updated = JSON.stringify(parsed.settings, null, 2)
   const oldBytes = parsed.exists ? fs.readFileSync(settingsPath) : null
-  const settingsChanged = action === 'setup' || (parsed.exists && JSON.stringify(JSON.parse(oldBytes.toString('utf8'))) !== JSON.stringify(parsed.settings))
+  const settingsChanged = action === 'setup' || (parsed.exists && JSON.stringify(parseJsonSettings(oldBytes)) !== JSON.stringify(parsed.settings))
   let settingsBackupHash = ownership.parsed.settingsBackupHash
   if (action === 'setup') {
     let backupBytes = null
@@ -750,16 +837,20 @@ function runCodexProjectCommand(action) {
     process.exit(1)
   }
   if (action === 'uninstall') {
-    const adapterStillReferenced = hasCodexScriptReference(parsed.settings, hookDest)
+    const places = names.map(name => findScriptRegistrations(parsed.settings.hooks, name))
+    const failures = []
     const retained = { ...ownership.parsed.files }
     for (let i = 0; i < destinations.length; i++) {
       try {
-        const referenced = hasCodexScriptReference(parsed.settings, destinations[i]) || (i === 1 && adapterStillReferenced)
+        // The adapter loads the helper, so a registered adapter keeps both.
+        const referenced = places[i].length > 0 || (i === 1 && places[0].length > 0)
         if (!referenced && existed[i] && owned[i]) {
           fs.unlinkSync(destinations[i])
           delete retained[names[i]]
         }
-      } catch {}
+      } catch {
+        failures.push(destinations[i])
+      }
     }
     try {
       const settingsBackupVerified = ownership.parsed.settingsBackupHash && (() => {
@@ -776,7 +867,14 @@ function runCodexProjectCommand(action) {
         const temp = stageCodexFile(ownershipPath, JSON.stringify(remainingOwnership, null, 2))
         commitCodexFile(temp, ownershipPath, true)
       } else if (ownership.exists) fs.unlinkSync(ownershipPath)
-    } catch {}
+    } catch {
+      failures.push(ownershipPath)
+    }
+    const registered = destinations.map((script, i) => ({ script, places: places[i] })).filter(entry => entry.places.length)
+    if (registered.length || failures.length) {
+      reportIncompleteUninstall(settingsPath, registered, failures)
+      process.exit(1)
+    }
   }
   const setupGuidance = action === 'setup'
     ? `\n  Desktop hooks are optional. Open or reload a chat for this project; if "Review hook" appears, expand all six entries, verify the project paths, select the intended hooks, and choose "Allow selected items". They stay inactive until approved and the session reloads.\n  Choose "Not now" to leave automatic Codex observation off; the office remains usable. Manual alternatives: docs/INTEGRATIONS.md#native-codex-lifecycle-hooks. This setup applies to this project only. CLI users can review with /hooks.`
@@ -856,7 +954,7 @@ function runGeminiProjectCommand(action) {
     settingsChanged = !parsed.exists
     // Compare parsed values to avoid changing an already-installed file's bytes on repeat setup.
     if (parsed.exists) {
-      try { settingsChanged = JSON.stringify(JSON.parse(fs.readFileSync(settingsPath, 'utf8'))) !== JSON.stringify(settings) } catch { settingsChanged = true }
+      try { settingsChanged = JSON.stringify(parseJsonSettings(fs.readFileSync(settingsPath, 'utf8'))) !== JSON.stringify(settings) } catch { settingsChanged = true }
     }
   }
 
@@ -916,17 +1014,24 @@ function runGeminiProjectCommand(action) {
     process.exit(1)
   }
 
-  if (action === 'uninstall' && scriptExists && sourceBytes === null &&
-      !hasGeminiScriptReference(settings, hookDest)) {
-    try { sourceBytes = fs.readFileSync(hookSrc) } catch {}
-    if (sourceBytes) {
+  if (action === 'uninstall') {
+    const places = findScriptRegistrations(settings.hooks, path.basename(hookDest))
+    const failures = []
+    if (scriptExists && !places.length) {
       try {
+        sourceBytes = fs.readFileSync(hookSrc)
         const st = fs.lstatSync(hookDest)
         if (st.isFile() && !st.isSymbolicLink() && fs.readFileSync(hookDest).equals(sourceBytes)) {
           fs.unlinkSync(hookDest)
           console.log('  Removed: ' + hookDest)
         }
-      } catch {}
+      } catch {
+        failures.push(hookDest)
+      }
+    }
+    if (places.length || failures.length) {
+      reportIncompleteUninstall(settingsPath, places.length ? [{ script: hookDest, places }] : [], failures)
+      process.exit(1)
     }
   }
 
@@ -961,7 +1066,7 @@ if (command === 'setup') {
   if (!fs.existsSync(hookSrc)) {
     console.error('  Error: Hook source not found at ' + hookSrc)
     console.error('  Your installation may be corrupted. Try reinstalling:')
-    console.error('    npm install -g agent-virtual-office')
+    console.error('    npx github:KbWen/agent-virtual-office setup')
     process.exit(1)
   }
   let hookBytes
@@ -978,7 +1083,7 @@ if (command === 'setup') {
   if (fs.existsSync(settingsPath)) {
     try {
       settingsOriginalBytes = fs.readFileSync(settingsPath)
-      const parsed = JSON.parse(settingsOriginalBytes.toString('utf-8'))
+      const parsed = parseJsonSettings(settingsOriginalBytes)
       if (!isPlainObject(parsed)) throw new Error('settings root must be an object')
       settings = parsed
     } catch (e) {
@@ -1082,6 +1187,96 @@ if (command === 'setup') {
 }
 
 // ─── uninstall: remove hooks ───
+
+// Names this tool creates directly inside ~/.claude. Each pattern is anchored to the tool's own
+// prefix and suffix shape, so a user's file next to them never matches.
+const CLAUDE_OWNED_FILES = [
+  /^office-status(-[^.]+)?\.json(\.(tmp|rollback)\.\d+\.[a-z0-9]+)?$/,
+  /^office-skill-[^.]+\.json(\.tmp\.\d+\.[a-z0-9]+)?$/,
+  /^office-lang(\.tmp\.\d+\.[a-z0-9]+)?$/,
+  /^office-hook-capture(\.jsonl(\.1)?)?$/,
+  /^office-status-hook\.js\.tmp\.\d+\.[a-z0-9]+$/,
+  /^\.office-status-codex-hook-[0-9a-f]{24}\.(state(\.tmp\.\d+\.[0-9a-f]{12})?|lock(\.stale\.\d+\.[0-9a-f]{12})?)$/,
+  /^office-status-gemini-[0-9a-f]{24}\.json(\.lock|\.\d+\.[0-9a-f]{16}\.tmp)$/,
+  /^office-status-antigravity-[0-9a-f]{24}\.json(\.antigravity-lock|\.tmp-[0-9a-f-]{36})$/,
+]
+// The Claude hook's write lock is a directory holding one `owner` file.
+const CLAUDE_LOCK_DIR = /^office-status(-[^.]+)?\.json\.lock(\.stale\.\d+\.\d+\.[a-z0-9]+)?$/
+const LAUNCH_RECORD_FILES = /^[0-9a-f]{64}\.json(\.\d+\.[0-9a-f]+\.tmp)?$/
+const CLAUDE_HOOK_BACKUP = /^office-status-hook\.js\.avo-claude-backup(\.[0-9a-f]{64})?$/
+
+// Removes the exact hook registrations. Returns the remaining `hooks` value, or exits before
+// anything has been deleted when the settings cannot be read or written.
+function removeClaudeRegistrations(settingsPath, hookDest) {
+  const abort = reason => {
+    console.error(`  Error: ${reason}: ${settingsPath}`)
+    console.error('  Nothing was removed. Any hook registrations are still in that file, and the hook script stays at:')
+    console.error('    ' + hookDest)
+    console.error('  Fix the file (or delete the office-status-hook entries under "hooks"), then run uninstall again.')
+    process.exit(1)
+  }
+  let original
+  try { original = fs.readFileSync(settingsPath) } catch (error) {
+    if (error && error.code === 'ENOENT') return undefined
+    abort('Cannot read the settings file')
+  }
+  let settings
+  try { settings = parseJsonSettings(original) } catch { abort('The settings file is not valid JSON') }
+  if (!isPlainObject(settings)) abort('The settings file does not hold a JSON object')
+  if (!isPlainObject(settings.hooks)) return settings.hooks
+
+  let changed = false
+  for (const event of CLAUDE_EVENTS) {
+    if (!Array.isArray(settings.hooks[event])) continue
+    // Null-guard both the group and the hook: a malformed or foreign entry (e.g. `null` in the
+    // array, or a hook with no `command`) is left as it is.
+    const retained = []
+    for (const group of settings.hooks[event]) {
+      if (!group || !Array.isArray(group.hooks)) { retained.push(group); continue }
+      const hooks = group.hooks.filter(hh => !(hh && hh.type === 'command' && exactClaudeCommand(hh.command, hookDest)))
+      if (hooks.length !== group.hooks.length) changed = true
+      if (hooks.length) retained.push(hooks.length === group.hooks.length ? group : { ...group, hooks })
+    }
+    if (retained.length) settings.hooks[event] = retained
+    else delete settings.hooks[event]
+  }
+  const remaining = settings.hooks
+  if (!changed) return remaining
+  if (Object.keys(settings.hooks).length === 0) delete settings.hooks
+  // Atomic write through a symlinked settings.json, as `setup` does.
+  if (!atomicWriteSettings(settingsPath, JSON.stringify(settings, null, 2))) abort('Cannot write the settings file')
+  console.log('  Cleaned: ' + settingsPath)
+  return remaining
+}
+
+// One unremovable entry (permissions, a race with a live hook) must not stop the rest. Every
+// path left behind is recorded in `failures`, which fails the uninstall at the end.
+function removeOwned(filePath, remove, failures) {
+  try {
+    remove()
+    console.log('  Removed: ' + filePath)
+  } catch (error) {
+    if (error && error.code === 'ENOENT') return
+    failures.push(filePath)
+    console.warn('  Warning: Could not remove ' + filePath + ' (' + (error && error.message) + ')')
+  }
+}
+
+function listDirectory(directory, failures) {
+  try { return fs.readdirSync(directory) } catch (error) {
+    if (!error || error.code !== 'ENOENT') {
+      failures.push('files in ' + directory)
+      console.warn('  Warning: Could not clean up files in ' + directory)
+    }
+    return []
+  }
+}
+
+// The old shell hook predates hook identities; its header comment is what marks it as ours.
+function isLegacyShellHook(contents) {
+  return /^#![^\n]*\n# Agent Virtual Office — Claude Code Hook\n/.test(contents.toString('utf8').replace(/\r\n/g, '\n'))
+}
+
 if (command === 'uninstall') {
   const claudeDir = path.join(os.homedir(), '.claude')
   const settingsPath = path.join(claudeDir, 'settings.json')
@@ -1089,75 +1284,90 @@ if (command === 'uninstall') {
   const hookDestLegacy = path.join(claudeDir, 'office-status-hook.sh')
   const currentHookSource = (() => { try { return fs.readFileSync(path.join(root, 'public', 'hooks', 'office-status-hook.js')) } catch { return null } })()
 
+  // Registrations first: a script is deleted only once nothing registered names it.
+  const remainingHooks = removeClaudeRegistrations(settingsPath, hookDest)
+  const registered = [hookDest, hookDestLegacy]
+    .map(script => ({ script, places: findScriptRegistrations(remainingHooks, path.basename(script)) }))
+    .filter(entry => entry.places.length)
+  const isRegistered = script => registered.some(entry => entry.script === script)
+  const kept = []
+  const failures = []
+
   // Remove only a byte-identical current hook or a recognizable installed AVO hook.
-  if (fs.existsSync(hookDest)) {
+  if (!isRegistered(hookDest) && fs.existsSync(hookDest)) {
     try {
       const contents = fs.readFileSync(hookDest)
       if ((currentHookSource && contents.equals(currentHookSource)) || claudeHookIdentity(contents)) {
-        fs.unlinkSync(hookDest)
-        console.log('  Removed: ' + hookDest)
+        removeOwned(hookDest, () => fs.unlinkSync(hookDest), failures)
+      } else kept.push(hookDest + ' (not recognized as an unedited Virtual Office hook)')
+    } catch (error) {
+      if (error && error.code === 'EISDIR') kept.push(hookDest + ' (a directory, not a hook script)')
+      else {
+        failures.push(hookDest)
+        console.warn('  Warning: Could not inspect ' + hookDest)
       }
-    } catch (e) {
-      console.warn('  Warning: Could not inspect or remove ' + hookDest)
     }
   }
 
-  // Clean up status, skill, and preference files. Same per-file guard as above — one
-  // unlinkable file (permission, race with a live hook process) must not stop the rest.
-  try {
-    const files = fs.readdirSync(claudeDir)
-    for (const file of files) {
-      if (/^office-status(-[^.]+)?\.json(\.tmp\.\d+\.[a-z0-9]+)?$/.test(file) ||
-          /^office-skill-[^.]+\.json(\.tmp\.\d+\.[a-z0-9]+)?$/.test(file) ||
-          /^office-lang(\.tmp\.\d+\.[a-z0-9]+)?$/.test(file)) {
-        const filePath = path.join(claudeDir, file)
-        try {
-          fs.unlinkSync(filePath)
-          console.log('  Removed: ' + filePath)
-        } catch (e) {
-          console.warn('  Warning: Could not remove ' + filePath + ' (' + (e && e.message) + ')')
-        }
-      }
+  for (const name of listDirectory(claudeDir, failures)) {
+    const filePath = path.join(claudeDir, name)
+    if (CLAUDE_HOOK_BACKUP.test(name)) { kept.push(filePath + ' (backup of an earlier hook)'); continue }
+    let isDirectory = false
+    try { isDirectory = fs.lstatSync(filePath).isDirectory() } catch { continue }
+    const ownedFileName = CLAUDE_OWNED_FILES.some(pattern => pattern.test(name))
+    if (isDirectory && CLAUDE_LOCK_DIR.test(name)) {
+      removeOwned(filePath, () => {
+        try { fs.unlinkSync(path.join(filePath, 'owner')) } catch {}
+        fs.rmdirSync(filePath)
+      }, failures)
+    } else if (isDirectory) {
+      if (ownedFileName) kept.push(filePath + ' (a directory, not a file this tool writes)')
+    } else if (ownedFileName || CLAUDE_LOCK_DIR.test(name)) {
+      removeOwned(filePath, () => fs.unlinkSync(filePath), failures)
     }
-  } catch (e) {
-    console.warn('  Warning: Could not clean up status files in ' + claudeDir)
   }
-
-  // Remove from settings.json
-  if (fs.existsSync(settingsPath)) {
+  if (!isRegistered(hookDestLegacy) && fs.existsSync(hookDestLegacy)) {
+    let ours = false
     try {
-      const settings = JSON.parse(fs.readFileSync(settingsPath, 'utf-8'))
-      if (settings.hooks) {
-        for (const event of CLAUDE_EVENTS) {
-          if (settings.hooks[event]) {
-            // Null-guard both `h` and `hh` (finding 6) — a malformed/foreign settings entry
-            // (e.g. `null` sitting in the array, or a hooks-array element with no `command`)
-            // used to throw here and abort the ENTIRE uninstall, including the file cleanup
-            // that already ran above.
-            const retained = []
-            for (const group of settings.hooks[event]) {
-              if (!group || !Array.isArray(group.hooks)) { retained.push(group); continue }
-              const hooks = group.hooks.filter(hh => !(hh && hh.type === 'command' && exactClaudeCommand(hh.command, hookDest)))
-              if (hooks.length) retained.push(hooks.length === group.hooks.length ? group : { ...group, hooks })
-            }
-            settings.hooks[event] = retained
-            if (settings.hooks[event].length === 0) delete settings.hooks[event]
-          }
-        }
-        if (Object.keys(settings.hooks).length === 0) delete settings.hooks
+      ours = fs.lstatSync(hookDestLegacy).isFile() && isLegacyShellHook(fs.readFileSync(hookDestLegacy))
+    } catch {}
+    if (ours) removeOwned(hookDestLegacy, () => fs.unlinkSync(hookDestLegacy), failures)
+    else kept.push(hookDestLegacy + ' (not recognized as a Virtual Office hook)')
+  }
+
+  // Launch records: only the record names the hook writes; the folder goes once it is empty.
+  const launchDir = path.join(claudeDir, 'office-session-launch')
+  let launchStat = null
+  try { launchStat = fs.lstatSync(launchDir) } catch {}
+  if (launchStat && launchStat.isSymbolicLink()) {
+    kept.push(launchDir + ' (symbolic link, so it was skipped)')
+  } else if (launchStat && launchStat.isDirectory()) {
+    for (const name of listDirectory(launchDir, failures)) {
+      if (!LAUNCH_RECORD_FILES.test(name)) continue
+      const record = path.join(launchDir, name)
+      try { if (!fs.lstatSync(record).isDirectory()) fs.unlinkSync(record) } catch (error) {
+        if (!error || error.code !== 'ENOENT') failures.push(record)
       }
-      // Atomic write (finding 6) — matches `setup`'s tmp+rename convention (including
-      // symlink-aware target resolution) instead of a bare direct fs.writeFileSync.
-      if (!atomicWriteSettings(settingsPath, JSON.stringify(settings, null, 2))) {
-        throw new Error('write failed')
-      }
-      console.log('  Cleaned: ' + settingsPath)
-    } catch (e) {
-      console.warn('  Warning: Could not update ' + settingsPath)
-      console.warn('  You may need to manually remove office-status-hook entries')
+    }
+    const left = listDirectory(launchDir, failures).map(name => path.join(launchDir, name))
+    if (!left.length) removeOwned(launchDir, () => fs.rmdirSync(launchDir), failures)
+    else if (left.some(entry => !failures.includes(entry))) {
+      kept.push(launchDir + ' (holds files that were not created by this tool)')
     }
   }
 
+  const customStatusDir = process.env.OFFICE_STATUS_DIR
+  if (customStatusDir && path.resolve(customStatusDir) !== claudeDir) {
+    kept.push(customStatusDir + ' (OFFICE_STATUS_DIR: files there are not cleaned)')
+  }
+  const projectBackup = path.join(process.cwd(), '.claude', 'settings.json.avo-claude-backup')
+  if (fs.existsSync(projectBackup)) kept.push(projectBackup + ' (backup of your project settings)')
+  if (kept.length) console.log('\n  Kept on purpose:\n    ' + kept.join('\n    '))
+
+  if (registered.length || failures.length) {
+    reportIncompleteUninstall(settingsPath, registered, failures)
+    process.exit(1)
+  }
   console.log('\n  Virtual Office hooks removed.\n')
   process.exit(0)
 }
@@ -1167,16 +1377,19 @@ if (command === 'serve') {
   const serverScript = path.join(root, 'server.mjs')
   if (!fs.existsSync(serverScript)) {
     console.error('  Error: server.mjs not found. Your installation may be corrupted.')
-    console.error('    npm install -g agent-virtual-office')
+    console.error('    git clone https://github.com/KbWen/agent-virtual-office.git')
     process.exit(1)
   }
   if (!fs.existsSync(path.join(root, 'dist', 'index.html'))) {
-    console.error('  Error: production bundle not found. Build first:')
-    console.error('    npm run build')
+    console.error('  Error: production bundle not found. The GitHub install does not include one.')
+    console.error('  Build it in a clone, then start the server there:')
+    console.error('    git clone https://github.com/KbWen/agent-virtual-office.git')
+    console.error('    cd agent-virtual-office && npm install && npm run build')
+    console.error('    node server.mjs')
     process.exit(1)
   }
   // Forward remaining flags to server.mjs
-  const serverArgs = process.argv.slice(3)
+  const serverArgs = args.slice(1)
   const child = spawn(process.execPath, [serverScript, ...serverArgs], {
     cwd: root,
     env: childEnv(),
@@ -1229,47 +1442,6 @@ if (lang && lang !== 'en' && lang !== 'zh-TW') {
   process.exit(1)
 }
 const open = !args.includes('--no-open')
-const help = args.includes('--help') || args.includes('-h')
-
-if (help) {
-  console.log(`
-  agent-virtual-office — Pixel-art virtual office for AI agents
-
-  Usage:
-    npx github:KbWen/agent-virtual-office [options]
-    npx github:KbWen/agent-virtual-office setup       Install Claude Code hooks (one-time)
-    npx github:KbWen/agent-virtual-office setup --platform codex
-                                         Install Codex CLI hooks in this project
-    npx github:KbWen/agent-virtual-office setup --platform gemini
-                                         Install Gemini CLI hooks in this project
-    npx github:KbWen/agent-virtual-office uninstall   Remove Claude Code hooks
-    npx github:KbWen/agent-virtual-office uninstall --platform codex
-                                         Remove this project's Codex CLI hooks
-    npx github:KbWen/agent-virtual-office uninstall --platform gemini
-                                         Remove this project's Gemini CLI hooks
-    npx github:KbWen/agent-virtual-office serve       Serve production build (no Vite needed)
-
-  Options:
-    --port=PORT    Port number (default: 5174)
-    --lang=LANG    Language: en, zh-TW (default: auto-detect)
-    --no-open      Don't open browser automatically
-    --no-host      Dev mode only: don't expose to LAN (dev server binds 0.0.0.0 by
-                   default; serve mode is loopback-only by default, so --no-host is
-                   a no-op there)
-    --help, -h     Show this help
-
-  Quick start:
-    npx github:KbWen/agent-virtual-office setup   # one-time: install hooks
-    npx github:KbWen/agent-virtual-office --no-host  # start locally (dev mode)
-
-  Production / static deploy:
-    npm run build                    # build to dist/
-    npx github:KbWen/agent-virtual-office serve   # serve dist/ + /api/status
-
-  Then use Claude Code in any project — the office lights up automatically.
-`)
-  process.exit(0)
-}
 
 // Resolve Vite's CLI entry via Node module resolution. This honors npm's
 // dependency hoisting — when this package is installed as a dependency (or

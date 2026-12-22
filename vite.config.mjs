@@ -6,7 +6,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { normalizePost, nextSeq, VALID_ROLES, VALID_STATUSES } from './src/utils/statusContract.mjs'
-import { scanAndMerge, getSessionStats, resolveProjectRoot, STALE_MS } from './src/server/scanSessions.mjs'
+import { scanAndMerge, getSessionStats, resolveProjectRoot, readPackagedHookVersion, STALE_MS } from './src/server/scanSessions.mjs'
+import { startStatusSweep } from './src/server/sweepStatusDir.mjs'
 import { startAntigravityWatcher } from './src/server/antigravityWatcher.mjs'
 import { parseAllowedHostsEnv } from './src/utils/hostAllowlist.mjs'
 
@@ -70,6 +71,7 @@ const HOOK_ACTIVE_MS = 10_000
 // root when launched via bin/cli.js (and therefore npx), so it cannot be used here —
 // see resolveProjectRoot() in src/server/scanSessions.mjs.
 const PROJECT_ROOT = resolveProjectRoot()
+const PACKAGED_HOOK_VERSION = readPackagedHookVersion()
 
 const LOOPBACK_ORIGIN_RE = /^https?:\/\/(localhost|127(?:\.\d{1,3}){3}|\[::1\])(?::\d+)?$/i
 
@@ -224,6 +226,11 @@ function officeStatusPlugin() {
         process.off('exit', stopAntigravity)
       }
       server.httpServer?.once('close', stopAntigravity)
+      // Only a listening server sweeps: test runners run configureServer without ever
+      // listening, and must not delete files from the developer's status dir.
+      server.httpServer?.once('listening', () => {
+        server.httpServer.once('close', startStatusSweep(STATUS_DIR))
+      })
       process.once('SIGTERM', stopAntigravity)
       process.once('exit', stopAntigravity)
       server.middlewares.use('/api/status', (req, res, next) => {
@@ -703,7 +710,7 @@ function officeStatusPlugin() {
           res.setHeader('Allow', 'GET, HEAD, OPTIONS')
           res.statusCode = 405; res.end(JSON.stringify({ error: 'Method not allowed' })); return
         }
-        const stats = getSessionStats(path.dirname(statusPath), PROJECT_ROOT)
+        const stats = getSessionStats(path.dirname(statusPath), PROJECT_ROOT, PACKAGED_HOOK_VERSION)
         res.end(JSON.stringify({ ok: true, uptime: Math.floor(process.uptime()), ...stats }))
       })
 

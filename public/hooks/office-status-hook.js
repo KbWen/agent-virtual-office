@@ -25,7 +25,7 @@
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
-const HOOK_VERSION = '1.1.0'
+const HOOK_VERSION = '1.2.0'
 const HOOK_ID = 'agent-virtual-office/claude-hook'
 
 const fs = require('fs')
@@ -1285,6 +1285,11 @@ function helperRemove(helpers, role, agentId) {
   } catch { return Array.isArray(helpers) ? helpers : [] }
 }
 
+// AVO-237: the neutral row for a role whose earlier block or approval request is over.
+function clearedWaitingRole(role) {
+  return { role, task: null, status: 'idle', label: null, hint: null, reasonCode: null, activeFile: null }
+}
+
 // ─── Main ───
 
 function processEvent(event) {
@@ -1588,6 +1593,7 @@ function processEvent(event) {
             agents: updatedAgents,
             activeCount: updatedAgents.filter(a => a.status === 'working' || a.status === 'blocked').length,
             source: 'claude-cli',
+            _hookVersion: HOOK_VERSION,
           },
         )
         // Meter: this event's values, else the same session's previous ones — never a
@@ -1642,6 +1648,7 @@ function processEvent(event) {
           _stoppedAt: Date.now(),
           helpers: [],
           source: 'claude-cli',
+          _hookVersion: HOOK_VERSION,
         })
         const dir = path.dirname(getStatusFile())
         if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true })
@@ -1662,9 +1669,17 @@ function processEvent(event) {
         try {
           const data = JSON.parse(fs.readFileSync(getStatusFile(), 'utf-8'))
           if (sessionOwnerMismatch(data, sessionOwnerHash)) return
+          // A Stop empties the helper list, so a role it kept waiting is remembered by a flag:
+          // a later Stop (one helper reporting back) must not clear another helper's prompt.
+          const helperRunning = (Array.isArray(data.helpers) && data.helpers.length > 0)
+            || data._helperApprovalOpen === true
           const doneAgents = (Array.isArray(data.agents) ? data.agents : [])
             .filter(a => a && typeof a === 'object' && VALID_HOOK_ROLES.includes(a.role))
             .map(a => {
+              // AVO-237: the main turn cannot end with its own permission prompt still open,
+              // but a running helper's prompt can be, so then the role is kept. A blocked
+              // role is kept: the turn ended on a failure nobody has answered yet.
+              if (a.status === 'awaiting-approval' && !helperRunning) return clearedWaitingRole(a.role)
               const wasActive = a.status === 'working' || a.status === 'planning'
               const status = wasActive
                 ? 'done'
@@ -1705,6 +1720,7 @@ function processEvent(event) {
             _workflowAgentId: typeof data._workflowAgentId === 'string' ? data._workflowAgentId : null,
             _workflowPromptId: typeof data._workflowPromptId === 'string' ? data._workflowPromptId : null,
             source: 'claude-cli',
+            _hookVersion: HOOK_VERSION,
             _promptId: data._promptId || null,
             _preToolPromptId: data._preToolPromptId || null,
             _upstreamPromptHash: typeof data._upstreamPromptHash === 'string' && /^[a-f0-9]{64}$/.test(data._upstreamPromptHash)
@@ -1712,6 +1728,7 @@ function processEvent(event) {
             _sessionOwnerHash: typeof data._sessionOwnerHash === 'string' && /^[a-f0-9]{64}$/.test(data._sessionOwnerHash)
               ? data._sessionOwnerHash : null,
             helpers: [],  // turn over — clear all helpers
+            ...(doneAgents.some(a => a.status === 'awaiting-approval') ? { _helperApprovalOpen: true } : {}),
             // Stop is when the turn's FINAL usage is in the transcript. Fall back to this
             // session's previous value (same owner only) so the file never drops the meter.
             ...stopMeter(data),
@@ -1729,6 +1746,7 @@ function processEvent(event) {
             activeCount: 0,
             workflow: null,
             source: 'claude-cli',
+            _hookVersion: HOOK_VERSION,
             _cwd: sessionDir(),
             _seq: nextSeq(),
             _stopped: true,
@@ -1769,6 +1787,7 @@ function processEvent(event) {
   let existingStopped = false
   let existingStoppedAt = null
   let existingHelpers = []
+  let existingHelperApprovalOpen = false
   let existingTokens = null
   let existingEffort = null
   try {
@@ -1802,6 +1821,7 @@ function processEvent(event) {
     existingStopped = Boolean(data._stopped)
     existingStoppedAt = typeof data._stoppedAt === 'number' ? data._stoppedAt : null
     existingHelpers = Array.isArray(data.helpers) ? data.helpers.filter(h => h && typeof h.id === 'string') : []
+    existingHelperApprovalOpen = data._helperApprovalOpen === true
     existingTokens = carriedTokens(data.tokens)
     existingEffort = HOOK_EFFORT_LEVELS.includes(data.effort) ? data.effort : null
   } catch {}
@@ -1829,6 +1849,15 @@ function processEvent(event) {
     existingWorkflowAgentId = null
     existingWorkflowPromptId = null
     existingHelpers = []
+    existingHelperApprovalOpen = false
+  }
+
+  // AVO-237: a new prompt is the user's answer to anything an earlier turn left waiting on
+  // them. Within a turn these statuses still clear only on the role's own next event.
+  if (hookEvent === 'UserPromptSubmit') {
+    existing = existing.map(a => (a.status === 'blocked' || a.status === 'awaiting-approval'
+      ? { ...a, ...clearedWaitingRole(a.role) }
+      : a))
   }
 
   // Detect stale workflow from a previous turn. Two conditions that independently indicate
@@ -1982,7 +2011,12 @@ function processEvent(event) {
     _workflowAgentId: outWorkflowAgentId,
     _workflowPromptId: outWorkflowPromptId,
     source: 'claude-cli',
+    _hookVersion: HOOK_VERSION,
     helpers: outHelpers,
+    // AVO-237: Stop's "a helper's prompt may still be open" mark outlives later events of the
+    // same turn for as long as a role is still waiting; the next prompt drops it.
+    ...(existingHelperApprovalOpen && hookEvent !== 'UserPromptSubmit'
+      && newAgents.some(a => a.status === 'awaiting-approval') ? { _helperApprovalOpen: true } : {}),
     // AVO-108: session token usage (context size + last output). When this event has none
     // (failed read, or no assistant reply yet) the file keeps THIS session's previous value;
     // omitted otherwise. Without the carry, the multi-session merge — which takes tokens from

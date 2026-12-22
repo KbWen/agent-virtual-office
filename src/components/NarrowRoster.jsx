@@ -1,7 +1,7 @@
 import React, { useState, useMemo } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { useOfficeStore, STATUS_COLORS } from '../systems/store'
-import { charName, behaviorLabel, t, useLocale, eventName } from '../i18n'
+import { charName, agentDisplayName, behaviorLabel, t, useLocale, eventName } from '../i18n'
 import { CharacterPixelSprite } from './AgentCharacter'
 import { CharacterBody, useOfficeAppearance } from './CharacterBody.jsx'
 import { agentLineLabel, taskChipLabel, formatTokens } from './ControlPanel'
@@ -9,6 +9,7 @@ import { formatTimeAgo } from '../utils/formatTime'
 import { useNowTick, NOW_TICK_MS } from '../utils/useNowTick'
 import { activityFeedMessage } from '../utils/activityFeedLabel'
 import { comparePresence, isIdleStatus, teamStatus } from '../systems/rosterModel'
+import { classifyBlockedReason } from '../systems/classify'
 
 // ─── Vertical office: presence rail (COMMS rebuild — Phase 1: the honest, lively spine) ─────────
 // The optional ☰ lens on the office. Instead of a flat declaration-ordered list, this is a PRESENCE
@@ -52,6 +53,16 @@ function DetailChip({ icon, label, value }) {
   )
 }
 
+// "Blocked · Test run" / "Waiting for approval" for a card that waits on the user, else null.
+export function waitingCardLine(status, ext, t) {
+  if (status === 'awaiting-approval') return t('statusLabels.awaiting-approval', 'Waiting for approval')
+  if (status !== 'blocked') return null
+  const word = t('statusLabels.blocked', 'Blocked')
+  // An unknown cause has no reason to add: its label is the status word again (卡住了 · 卡住).
+  if (!ext || classifyBlockedReason(ext.reasonCode).reason === 'blocked-unknown') return word
+  return `${word} · ${agentLineLabel({ ...ext, status: 'blocked' }, t)}`
+}
+
 function ChatCard({ agent, ext, status, doneCount, blockedCount, subagents, expanded, onToggle, reducedMotion, dimmed, now }) {
   const name = charName(agent.id)
   const session = agent.session || null // worktree branch slug — the office shows it as a badge
@@ -64,7 +75,10 @@ function ChatCard({ agent, ext, status, doneCount, blockedCount, subagents, expa
   // `now` is the roster's 10s tick (REV-08), so the label keeps counting when nothing else changes.
   const changedAt = lastChangedAt(ext)
   const since = changedAt && now - changedAt >= 10000 ? formatTimeAgo(changedAt, { compact: true, now }) : null
-  const message = agent.bubble || (ext ? agentLineLabel(ext, t) : null) || behaviorLabel(agent.behavior)
+  // A card that waits on the user always says so in words: its speech line would otherwise take
+  // the place of the status and leave the colour dot as the only sign of it.
+  const waitingLine = waitingCardLine(status, ext, t)
+  const message = waitingLine || agent.bubble || (ext ? agentLineLabel(ext, t) : null) || behaviorLabel(agent.behavior)
   const tool = taskChipLabel(ext?.task) || (ext ? agentLineLabel(ext, t) : null) || '—'
 
   return (
@@ -143,7 +157,7 @@ function FeedRow({ entry, color, ageMs, now, reducedMotion }) {
   if (entry.type === 'handoff') {
     return (
       <div className="flex items-baseline gap-2 text-[13px] py-1 pl-2 border-l-2" style={{ borderColor: color, opacity, animation: anim }}>
-        <span className="text-gray-600 dark:text-gray-300 truncate">{charName(entry.from)} <span className="text-gray-400">→</span> {charName(entry.to)}</span>
+        <span className="text-gray-600 dark:text-gray-300 truncate">{agentDisplayName(entry.from)} <span className="text-gray-400">→</span> {agentDisplayName(entry.to)}</span>
         <span className="ml-auto text-[10px] text-gray-400 shrink-0 tabular-nums">{ago}</span>
       </div>
     )
@@ -154,7 +168,7 @@ function FeedRow({ entry, color, ageMs, now, reducedMotion }) {
     : 'text-gray-600 dark:text-gray-300'
   return (
     <div className="flex items-baseline gap-2 text-[13px] py-1.5 pl-2.5 border-l-2" style={{ borderColor: color, opacity, animation: anim }}>
-      <span className="font-medium text-gray-700 dark:text-gray-200 shrink-0">{charName(entry.agentId)}</span>
+      <span className="font-medium text-gray-700 dark:text-gray-200 shrink-0 min-w-0 max-w-[60%] truncate">{agentDisplayName(entry.agentId)}</span>
       <span className={`truncate ${tone}`} title={message.title || undefined}>{message.text}</span>
       <span className="ml-auto text-[9px] text-gray-400 shrink-0 tabular-nums">{ago}</span>
     </div>
@@ -220,6 +234,11 @@ export default function NarrowRoster() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [presenceSig])
 
+  // AVO-224: the agent the feed is filtered to can leave the roster (a worktree session ends), taking
+  // the row that would clear the filter with it. Drop the filter then, during render.
+  const focusId = rows.some((r) => r.id === expandedId) ? expandedId : null
+  if (expandedId !== focusId) setExpandedId(focusId)
+
   const sorted = useMemo(() => [...rows].sort(comparePresence), [rows])
   // The sort is tier-stable: blocked pins to the top; everyone else holds a FIXED id order. So
   // `sorted` only re-orders when an agent crosses the blocked boundary — a rare, meaningful event.
@@ -239,11 +258,11 @@ export default function NarrowRoster() {
   // Phase 3: when a row is expanded, FOCUS the feed on that agent (their events only). Tapping
   // the row again clears it (expandedId toggles). Otherwise the feed shows the whole team.
   const feed = useMemo(() => {
-    const scoped = expandedId
-      ? eventFeed.filter((e) => e.agentId === expandedId || e.from === expandedId || e.to === expandedId)
+    const scoped = focusId
+      ? eventFeed.filter((e) => e.agentId === focusId || e.from === focusId || e.to === focusId)
       : eventFeed
     return scoped.slice(0, 18)
-  }, [eventFeed, expandedId])
+  }, [eventFeed, focusId])
 
   // Memoized subagent counts (was an O(rows·helpers) reduce called per row in the render map).
   const subagentCountById = useMemo(() => {
@@ -252,8 +271,10 @@ export default function NarrowRoster() {
     return map
   }, [helpers])
   const activeCount = sorted.filter((r) => !isIdleStatus(r.status)).length
-  const blockedNames = sorted.filter((r) => r.status === 'blocked' || r.status === 'awaiting-approval').map((r) => (r.agent.session ? `${charName(r.id)} (${r.agent.session.slice(0, 16)})` : charName(r.id)))
+  // Blocked first, then waiting for approval: the same order as the strip and the bar.
+  const blockedNames = [...sorted.filter((r) => r.status === 'blocked'), ...sorted.filter((r) => r.status === 'awaiting-approval')].map((r) => agentDisplayName(r.id))
   const team = teamStatus({ blockedNames, activeWorkflow, activeCount })
+  const waitingLabel = t('chat.stripLabel', 'Waiting on you:')
   const totalDone = Object.values(doneCounts).reduce((a, b) => a + (b || 0), 0)
   const quiet = activeCount === 0
 
@@ -262,11 +283,14 @@ export default function NarrowRoster() {
     // left/right whitespace the owner flagged; "fill the container" is the web-standard, per spec).
     // A thin dock → tidy single column; a wide pane → full-width rows (the office is the wide view
     // via the hybrid, so the ☰ list filling width here is the honest no-whitespace behavior).
+    // AVO-240: the fixed bottom bar (39px; its taller strip is not shown in this view) overlays the
+    // pane, so pb-11 keeps the whole column above it. The roster scrolls in its own box and the feed
+    // keeps a minimum height; the inner column scrolls only when the window is too short for both.
     <div
-      className="w-full h-full overflow-y-auto bg-gray-50 dark:bg-gray-900 p-2 flex flex-col"
+      className="w-full h-full bg-gray-50 dark:bg-gray-900 p-2 pb-11 flex flex-col"
       data-narrow-roster="1"
     >
-      <div className="w-full min-h-full flex flex-col gap-2">
+      <div className="w-full flex-1 min-h-0 overflow-y-auto flex flex-col gap-2 [@media(max-height:480px)]:gap-1" data-roster-column="1">
       {/* Team pulse header — static tint (no "breathing" per calm-tech). Global token/effort live
           here (team-wide, not per-agent). */}
       <div className="flex items-center justify-between gap-2 px-2 py-1 text-[13px] text-gray-500 dark:text-gray-400">
@@ -310,13 +334,15 @@ export default function NarrowRoster() {
           aria-live="polite"
         >
           {team.kind === 'blocked'
-            ? `⚠ ${t('chat.teamBlocked', 'Waiting on you')}: ${team.names.join(', ')}`
+            ? `⚠ ${waitingLabel}${waitingLabel.endsWith('：') ? '' : ' '}${team.names.join(', ')}`
             : team.kind === 'workflow'
               ? `${t('chat.teamNow', 'Now')}: ${team.workflow} · ${team.activeCount} ${t('chat.online', 'active')}`
               : `${team.activeCount} ${t('chat.online', 'active')}`}
         </div>
       )}
 
+      {/* p-px keeps a focused row's ring from being clipped by the scroll box. */}
+      <div className="min-h-[5rem] overflow-y-auto flex flex-col gap-2 p-px" data-roster-scroll="1">
       {renderRows.map((r) => (
         <ChatCard
           key={r.id}
@@ -333,26 +359,32 @@ export default function NarrowRoster() {
           now={now}
         />
       ))}
+      </div>
 
       {/* Activity feed (Phase 2): the cross-agent "what just happened" stream — real events only
           (organic theater filtered out), newest first, time-decayed. Static here; the rate-limited
           entrance animation is Phase 3. Honest empty states (no nagging void). */}
       {feed.length > 0 ? (
-        <div className="flex-1 min-h-0 flex flex-col mt-1 pt-2 border-t border-gray-200 dark:border-gray-700" data-roster-feed="1">
+        <div className="flex-1 flex flex-col mt-1 pt-2 [@media(max-height:480px)]:mt-0 [@media(max-height:480px)]:pt-1 border-t border-gray-200 dark:border-gray-700" data-roster-feed="1">
           <div className="text-[11px] uppercase text-gray-400 px-1 pb-1">
             {t('chat.activity', 'Activity')}
-            {expandedId && <span className="normal-case text-gray-500"> · {charName(expandedId)}</span>}
+            {focusId && <span className="normal-case text-gray-500"> · {agentDisplayName(focusId)}</span>}
           </div>
-          <div className="flex flex-col gap-1 overflow-y-auto">
-            {feed.map((e) => (
-              <FeedRow key={e.id} entry={e} color={colorById[e.agentId] || colorById[e.from] || '#888'} ageMs={now - e.timestamp} now={now} reducedMotion={reducedMotion} />
-            ))}
+          {/* The list is out of flow so its entries never add to the block's height: the block
+              stays at header + the minimum when squeezed and takes the spare space otherwise.
+              The minimum is 96px; in a short window it is one row, so waiting cards fit first. */}
+          <div className="relative flex-1 min-h-[96px] [@media(max-height:480px)]:min-h-[2rem]" data-roster-feed-list="1">
+            <div className="absolute inset-0 flex flex-col gap-1 overflow-y-auto">
+              {feed.map((e) => (
+                <FeedRow key={e.id} entry={e} color={colorById[e.agentId] || colorById[e.from] || '#888'} ageMs={now - e.timestamp} now={now} reducedMotion={reducedMotion} />
+              ))}
+            </div>
           </div>
         </div>
       ) : (!quiet && (
         <div className="flex-1 text-[12px] text-center text-gray-400 dark:text-gray-500 mt-1 pt-3 border-t border-gray-200 dark:border-gray-700" data-roster-feed="empty">
-          {expandedId
-            ? `${charName(expandedId)} — ${t('chat.feedEmptyFocused', 'no recent activity')}`
+          {focusId
+            ? `${agentDisplayName(focusId)} — ${t('chat.feedEmptyFocused', 'no recent activity')}`
             : t('chat.feedEmpty', 'No activity yet — waiting for the team…')}
         </div>
       ))}

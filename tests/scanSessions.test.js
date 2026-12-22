@@ -10,7 +10,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
-import { scanAndMerge, getSessionStats } from '../src/server/scanSessions.mjs'
+import { scanAndMerge, getSessionStats, readPackagedHookVersion } from '../src/server/scanSessions.mjs'
 import { normalizePost } from '../src/utils/normalizePost.js'
 import { OBSERVED_ACTIVITY_TTL_MS } from '../src/utils/statusContract.mjs'
 
@@ -929,5 +929,101 @@ describe('server observed activity summary', () => {
     expect(result.agents[0].status).toBe('idle')
     expect(result.observedActivity.state).toBe('unknown')
     expect(result._postStatusInvalid).toBeUndefined()
+  })
+})
+
+// ─── old files are skipped unread (AVO-234) ───────────────────────────────────
+
+describe('a file not modified within the stale window', () => {
+  it('is not read at all', () => {
+    const dir = tmpDir()
+    try {
+      const full = path.join(dir, 'office-status-old-mtime.json')
+      writeSession(dir, 'office-status-old-mtime.json', { type: 'office-status', _seq: freshSeq(), agents: [] })
+      const old = new Date(Date.now() - 3_600_000)
+      fs.utimesSync(full, old, old)
+      const read = vi.spyOn(fs, 'readFileSync')
+      expect(scanAndMerge(dir, dir)).toBeNull()
+      expect(getSessionStats(dir, dir).hookSessionCount).toBe(0)
+      expect(read.mock.calls.filter(([p]) => p === full)).toEqual([])
+      read.mockRestore()
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+// ─── health fields (AC-14) ────────────────────────────────────────────────────
+
+describe('getSessionStats health fields', () => {
+  let dir
+  beforeEach(() => { dir = tmpDir() })
+  afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }) })
+
+  const project = path.join(os.tmpdir(), 'my-project')
+  const session = (name, extra = {}) => writeSession(dir, `office-status-${name}.json`, {
+    type: 'office-status', source: 'claude-cli', _cwd: project, _seq: freshSeq(), agents: [], ...extra,
+  })
+  const stats = (packaged = '1.2.0') => getSessionStats(dir, project, packaged)
+
+  it('watching is the base name of the project folder, also for a missing status dir', () => {
+    expect(stats().watching).toBe('my-project')
+    expect(getSessionStats(path.join(dir, 'none'), project, '1.2.0')).toMatchObject({
+      watching: 'my-project',
+      hook: { packaged: '1.2.0', seen: null, outdated: false },
+      skipped: { otherProject: 0, futureClock: 0 },
+    })
+  })
+
+  it('watching is null for the home folder or a folder above it, symlinked or not', () => {
+    const home = path.join(dir, 'users', 'someone')
+    fs.mkdirSync(path.join(home, 'code'), { recursive: true })
+    const alias = path.join(dir, 'alias')
+    fs.symlinkSync(home, alias)
+    vi.stubEnv('HOME', home)
+    vi.stubEnv('USERPROFILE', home)
+    try {
+      for (const root of [home, `${home}${path.sep}`, alias, path.dirname(home), path.parse(home).root]) {
+        expect(getSessionStats(dir, root).watching, root).toBeNull()
+      }
+      expect(getSessionStats(dir, path.join(home, 'code')).watching).toBe('code')
+      expect(getSessionStats(dir, path.join(dir, 'users', 'some')).watching).toBe('some')
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it('no Claude session: other writers never count', () => {
+    for (const source of ['file-watcher', 'codex-cli', 'gemini-cli']) session(source, { source })
+    session('foreign', { _cwd: os.homedir() })
+    expect(stats().hook).toEqual({ packaged: '1.2.0', seen: null, outdated: false })
+  })
+
+  it('reports an unversioned hook as outdated, whatever else is newer', () => {
+    session('new', { _hookVersion: '1.2.0' })
+    session('old')
+    expect(stats().hook).toEqual({ packaged: '1.2.0', seen: 'unversioned', outdated: true })
+  })
+
+  it('reports the lowest version, compared as dotted integers', () => {
+    session('a', { _hookVersion: '1.10.0' })
+    session('b', { _hookVersion: '1.9.0' })
+    expect(stats('1.10.0').hook).toEqual({ packaged: '1.10.0', seen: '1.9.0', outdated: true })
+    expect(stats('1.9.0').hook).toEqual({ packaged: '1.9.0', seen: '1.9.0', outdated: false })
+    expect(stats(null).hook).toEqual({ packaged: null, seen: '1.9.0', outdated: false })
+  })
+
+  it('counts fresh files skipped for another project or a clock ahead, not stale ones', () => {
+    session('mine')
+    session('foreign', { _cwd: os.homedir() })
+    session('ahead', { _seq: freshSeq(3_600_000) })
+    session('foreign-ahead', { _cwd: os.homedir(), _seq: freshSeq(3_600_000) })
+    session('foreign-stale', { _cwd: os.homedir(), _seq: freshSeq(-3_600_000) })
+    expect(stats().skipped).toEqual({ otherProject: 2, futureClock: 1 })
+  })
+
+  it('reads the packaged hook version from the hook source', () => {
+    expect(readPackagedHookVersion()).toMatch(/^\d+\.\d+\.\d+$/)
+    expect(readPackagedHookVersion(path.join(dir, 'missing.js'))).toBeNull()
   })
 })

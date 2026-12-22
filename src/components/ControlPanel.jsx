@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react'
 import { SETTINGS_POPOVER_STYLE, isOutsideSettings, focusFirstItem, handleSettingsKey } from './settingsPopover'
 import { useShallow } from 'zustand/react/shallow'
 import { useOfficeStore, STATUS_COLORS } from '../systems/store'
-import { behaviorLabel, charName, t, setLocale, availableLocales, useLocale, eventName } from '../i18n'
+import { behaviorLabel, charName, agentDisplayName, t, setLocale, availableLocales, useLocale, eventName } from '../i18n'
 import { requestNotificationPermission, getNotificationState } from '../inference/desktopNotifier'
 import { PET_TYPES } from '../systems/petState.js'
 import { THEMES } from '../systems/theme.js'
@@ -16,7 +16,7 @@ const statusOptions = ['idle', 'working', 'blocked', 'done']
 // existing importers (NarrowRoster, tests). NOTE: `export { x } from './m'` alone re-exports without
 // binding x into THIS module's scope — the component's internal calls would then crash with
 // "x is not defined" (regression caught only by actually loading the page).
-import { taskChipLabel, blockedReasonLabel, blockedReasonGlyph, formatTokens, agentLineLabel, attentionStripState, controlPanelPresenceRows, shouldShowWatchdogDiag, isRafDebugEnabled, healthDotState, healthDotDetail } from './controlPanelLabels.js'
+import { taskChipLabel, blockedReasonLabel, blockedReasonGlyph, formatTokens, agentLineLabel, attentionStripState, controlPanelPresenceRows, shouldShowWatchdogDiag, isRafDebugEnabled, healthDotState, healthDotDetail, isHookOutdated, labelToneForStatus, wheelScrollStrip, stripFadeMask } from './controlPanelLabels.js'
 import { requestAppearance } from '../systems/characterAppearance'
 import { safeGet, safeSet } from '../utils/safeStorage.js'
 import { useOfficeAppearance } from './CharacterBody.jsx'
@@ -67,22 +67,47 @@ function AppearanceSwitch() {
   )
 }
 
-function HealthDot({ dot, reducedMotion, calm }) {
+function HealthDot(props) {
+  const health = useOfficeStore((s) => s.officeHealth)
+  return <HealthDotView {...props} health={health} />
+}
+
+function HealthNotice(props) {
+  const health = useOfficeStore((s) => s.officeHealth)
+  return <HealthNoticeView {...props} health={health} />
+}
+
+// Below `sm` the outdated-hook text gets its own line, so it takes no width from the agent rows.
+// Hidden from assistive tech: the dot's label already carries the same words.
+export function HealthNoticeView({ dot, calm, health }) {
+  if (!isHookOutdated(dot, health)) return null
   const tone = HEALTH_TONE[dot.tone] || HEALTH_TONE.gray
-  const detail = healthDotDetail(dot, t, calm)
+  return (
+    <div className={`sm:hidden mb-1 text-[10px] font-medium leading-tight ${tone.text}`} data-health-notice="1" aria-hidden="true">
+      {healthDotDetail(dot, t, calm, health)}
+    </div>
+  )
+}
+
+export function HealthDotView({ dot, reducedMotion, calm, health }) {
+  const tone = HEALTH_TONE[dot.tone] || HEALTH_TONE.gray
+  const detail = healthDotDetail(dot, t, calm, health)
+  // The outdated-hook text is long: beside the dot it may wrap; below `sm` HealthNotice shows it.
+  const outdated = isHookOutdated(dot, health)
+  const inline = dot.trouble || outdated
   const summary = `${t('aria.health', 'Connection status')}: ${detail}`
   return (
-    <div className="relative group shrink-0">
+    <div className={`relative group ${outdated ? 'shrink-0 sm:shrink sm:min-w-0' : 'shrink-0'}`}>
       <button
         type="button"
         className="flex items-center gap-1 rounded px-0.5 focus:outline-none focus-visible:ring-1 focus-visible:ring-gray-400 dark:focus-visible:ring-gray-500"
         aria-label={summary}
         title={detail}
       >
-        <span className={`inline-block w-1.5 h-1.5 rounded-full ${tone.bg} ${dot.pulse && !reducedMotion ? 'animate-pulse' : ''}`} aria-hidden="true" />
-        {dot.trouble && <span className={`text-[10px] font-medium ${tone.text}`}>{detail}</span>}
+        <span className={`inline-block w-1.5 h-1.5 rounded-full ${outdated ? 'shrink-0 ' : ''}${tone.bg} ${dot.pulse && !reducedMotion ? 'animate-pulse' : ''}`} aria-hidden="true" />
+        {inline && <span className={`text-[10px] font-medium ${outdated ? 'max-sm:hidden text-left leading-tight ' : ''}${tone.text}`}>{detail}</span>}
       </button>
-      {!dot.trouble && (
+      {!inline && (
         <span
           role="tooltip"
           className="pointer-events-none absolute bottom-full right-0 mb-1 whitespace-nowrap rounded bg-gray-800 text-white dark:bg-gray-200 dark:text-gray-900 px-1.5 py-0.5 text-[10px] opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
@@ -92,6 +117,52 @@ function HealthDot({ dot, reducedMotion, calm }) {
       )}
     </div>
   )
+}
+
+// One line that scrolls sideways, so every name stays reachable; no scrollbar, so no height change.
+const STRIP_SCROLL = 'overflow-x-auto whitespace-nowrap scroll-px-6 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden'
+
+function StripScroller({ as: Tag, className, children }) {
+  const ref = React.useRef(null)
+  const [mask, setMask] = useState(undefined)
+  const update = () => { if (ref.current) setMask(stripFadeMask(ref.current)) }
+  React.useLayoutEffect(update)  // names or label changed
+  useEffect(() => {              // window resized
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(update)
+    observer.observe(ref.current)
+    return () => observer.disconnect()
+  }, [])
+  return (
+    <Tag ref={ref} className={className ? `${className} ${STRIP_SCROLL}` : STRIP_SCROLL} data-strip-scroll="1" onScroll={update}
+      style={mask ? { maskImage: mask, WebkitMaskImage: mask } : undefined}>
+      {children}
+    </Tag>
+  )
+}
+
+// AVO-239: each name in the "Waiting on you" strip opens that agent. setSelectedAgent toggles, so
+// an already selected agent is left alone.
+export function AttentionNames({ items }) {
+  return items.map((item, i) => (
+    <React.Fragment key={item.id}>
+      {i > 0 && ', '}
+      <button
+        type="button"
+        className="cursor-pointer hover:underline focus-visible:underline"
+        onFocus={(e) => {
+          // Keyboard only: scrolling under a pressed pointer would make the click miss.
+          if (e.currentTarget.matches(':focus-visible')) e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+        }}
+        onClick={() => {
+          const state = useOfficeStore.getState()
+          if (state.selectedAgent !== item.id) state.setSelectedAgent(item.id)
+        }}
+      >
+        {item.name}
+      </button>
+    </React.Fragment>
+  ))
 }
 
 export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
@@ -168,6 +239,18 @@ export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
     if (typeof window === 'undefined') return false
     return !safeGet('office-onboarded')
   })
+  // AVO-226: the Help popover follows the Settings popover's Escape and focus rules.
+  const infoRef = React.useRef(null)
+  const infoFromMenu = React.useRef(false)
+  useEffect(() => {
+    // Panel mode does not draw the Help popover; an open Settings menu is on top and takes Escape first.
+    if (!showInfo || showSettings || mode === 'panel') return
+    // Opened from the menu: move focus in. The first-run auto-open leaves focus where it is.
+    if (infoFromMenu.current) { infoFromMenu.current = false; infoRef.current?.focus({ preventScroll: true }) }
+    const onKey = (e) => { handleSettingsKey(e, dismissInfo, gearRef.current) }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [showInfo, showSettings, mode])
   // Notification permission state (#8). Init from current state; refresh after request.
   const [notifyState, setNotifyState] = useState(() => getNotificationState())
   const handleRequestNotify = async () => {
@@ -176,13 +259,18 @@ export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
   }
   const lang = useLocale()
   const attention = React.useMemo(
-    () => attentionStripState({ agents: agentList, externalStatus, nameForId: charName }),
+    () => attentionStripState({ agents: agentList, externalStatus, nameForId: agentDisplayName }),
     [agentList, externalStatus, lang]
   )
   const presence = React.useMemo(
     () => controlPanelPresenceRows({ agents: agentList, externalStatus }),
     [agentList, externalStatus]
   )
+  // The count tells a cut-off strip apart from the whole list.
+  const stripLabel = attention.count > 1
+    ? t('chat.stripLabelCount', 'Waiting on you ({0}):').replace('{0}', String(attention.count))
+    : t('chat.stripLabel', 'Waiting on you:')
+  const stripGap = stripLabel.endsWith('：') ? '' : ' '  // a full-width colon carries its own space
   const isPanel = mode === 'panel'
 
   const setStatus = (id, status) => {
@@ -231,19 +319,23 @@ export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
         </span>
         {attention.count > 0 && (
           <div
-            className="mb-1 -mx-1 rounded border border-red-200/70 bg-red-50/90 px-1.5 py-0.5 text-[10px] font-medium text-red-700 dark:border-red-800/70 dark:bg-red-900/25 dark:text-red-300 truncate"
+            className="mb-1 -mx-1 rounded border border-red-200/70 bg-red-50/90 px-1.5 py-0.5 text-[10px] font-medium text-red-700 dark:border-red-800/70 dark:bg-red-900/25 dark:text-red-300"
             aria-live="polite"
-            title={`${t('chat.teamBlocked', 'Waiting on you')}: ${attention.names.join(', ')}`}
+            title={`${stripLabel}${stripGap}${attention.names.join(', ')}`}
+            onWheel={wheelScrollStrip}
           >
-            ⚠ {t('chat.teamBlocked', 'Waiting on you')}: {attention.names.join(', ')}
+            <StripScroller as="div">
+              ⚠ {stripLabel}{stripGap}<AttentionNames items={attention.items} />
+            </StripScroller>
           </div>
         )}
+        <HealthNotice dot={dotState} calm={{ mode: calmMode, enabled: calmEnabled }} />
         <div className="flex items-center gap-2">
           <div className="flex items-center gap-1.5 flex-1 overflow-x-auto">
             {agentList.map((agent) => {
               const ext = externalStatus[agent.id]
               return (
-                <div key={agent.id} className="flex items-center gap-0.5 shrink-0" title={`${charName(agent.id)}: ${ext ? (blockedReasonLabel(ext) || taskChipLabel(ext.task) || ext.status) : agent.behavior}`}>
+                <div key={agent.id} className="flex items-center gap-0.5 shrink-0" title={`${agentDisplayName(agent.id)}: ${ext ? (blockedReasonLabel(ext) || taskChipLabel(ext.task) || ext.status) : agent.behavior}`}>
                   <span className="inline-block w-2 h-2 rounded-full" style={{ backgroundColor: agent.color }} />
                   <span className="inline-block w-1 h-1 rounded-full" style={{ backgroundColor: STATUS_COLORS[agent.status] || '#888' }} aria-hidden="true" />
                 </div>
@@ -264,10 +356,20 @@ export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
 
   // ─── Full mode: standard control panel ───
   return (
-    <div className="fixed bottom-0 left-0 right-0 bg-white/90 dark:bg-gray-900/90 backdrop-blur border-t border-gray-200 dark:border-gray-700 px-3 py-1.5 text-xs select-none z-50">
+    // The bar is a stacking context, so it has to outrank the feed button (z-50) while Settings is open.
+    <div className={`fixed bottom-0 left-0 right-0 bg-white/90 dark:bg-gray-900/90 backdrop-blur border-t border-gray-200 dark:border-gray-700 px-3 py-1.5 text-xs select-none ${showSettings ? 'z-[60]' : 'z-50'}`}>
       {/* Onboarding popover */}
       {showInfo && (
-        <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-72 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg p-3 text-xs z-50">
+        <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-72 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg text-xs z-50">
+        {/* Inner scroll box, as in Settings, so the triangle pointer is not clipped. */}
+        <div
+          ref={infoRef}
+          role="dialog"
+          aria-label={t('settings.help', 'Help & shortcuts')}
+          tabIndex={-1}
+          style={SETTINGS_POPOVER_STYLE}
+          className="p-3 rounded-lg"
+        >
           <p className="text-gray-700 dark:text-gray-200 mb-2">
             {t('onboarding.description')}
           </p>
@@ -298,6 +400,7 @@ export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
           >
             {t('onboarding.gotIt')}
           </button>
+        </div>
           {/* Triangle pointer */}
           <div className="absolute top-full left-1/2 -translate-x-1/2 w-0 h-0 border-l-[6px] border-r-[6px] border-t-[6px] border-l-transparent border-r-transparent border-t-white dark:border-t-gray-800" />
         </div>
@@ -339,7 +442,7 @@ export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
             <span aria-hidden="true">▶</span>
           </button>
           {/* Help & shortcuts — opens the info popover (which carries metrics + platform). */}
-          <button onClick={() => { setShowInfo(true); setShowSettings(false) }}
+          <button onClick={() => { infoFromMenu.current = true; setShowInfo(true); setShowSettings(false) }}
             className="w-full flex items-center justify-between px-2 py-1.5 rounded hover:bg-gray-100 dark:hover:bg-gray-700/60 text-gray-700 dark:text-gray-200"
             title={t('aria.info', 'Info')}>
             <span>{t('settings.help', 'Help & shortcuts')}</span>
@@ -433,12 +536,15 @@ export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
           className="mb-1 mx-auto flex max-w-[min(720px,100%)] items-center justify-center gap-1.5 rounded border border-red-200/70 bg-red-50/90 px-2 py-1 text-[11px] font-medium text-red-700 shadow-sm dark:border-red-800/70 dark:bg-red-900/25 dark:text-red-300"
           data-attention-strip="1"
           aria-live="polite"
-          title={`${t('chat.teamBlocked', 'Waiting on you')}: ${attention.names.join(', ')}`}
+          title={`${stripLabel}${stripGap}${attention.names.join(', ')}`}
+          onWheel={wheelScrollStrip}
         >
           <span aria-hidden="true">⚠</span>
-          <span className="truncate">{t('chat.teamBlocked', 'Waiting on you')}: {attention.names.join(', ')}</span>
+          <StripScroller as="span" className="min-w-0">{stripLabel}{stripGap}<AttentionNames items={attention.items} /></StripScroller>
         </div>
       )}
+
+      <HealthNotice dot={dotState} calm={{ mode: calmMode, enabled: calmEnabled }} />
 
       <div className="flex items-center gap-3">
         <div className="text-gray-500 dark:text-gray-400 font-mono min-w-[42px]">
@@ -447,8 +553,9 @@ export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
 
         <div className="flex items-center gap-3 flex-1 overflow-x-auto">
           {presence.rows.map(({ agent, ext, status }) => {
-            const name = charName(agent.id)
-            const label = ext ? agentLineLabel(ext, t) : behaviorLabel(agent.behavior)
+            const name = agentDisplayName(agent.id)
+            const attentionRow = status === 'blocked' || status === 'awaiting-approval'
+            const label = ext || attentionRow ? agentLineLabel({ ...ext, status }, t) : behaviorLabel(agent.behavior)
             return (
               <div key={agent.id} className="flex items-center gap-1 shrink-0" title={`${name}: ${ext ? (blockedReasonLabel(ext) || taskChipLabel(ext.task) || ext.status) : agent.behavior}`}>
                 <span className="inline-block w-2.5 h-2.5 rounded-full border border-white/50" style={{ backgroundColor: agent.color }} />
@@ -457,9 +564,9 @@ export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
                 {ext && blockedReasonGlyph(ext) && (
                   <span aria-hidden="true" title={blockedReasonLabel(ext) || ''}>{blockedReasonGlyph(ext)}</span>
                 )}
-                <span className={ext ? 'text-emerald-600 dark:text-emerald-400 font-medium' : 'text-gray-500 dark:text-gray-400'}>{label}</span>
+                <span className={ext || attentionRow ? `${labelToneForStatus(status)} font-medium` : 'text-gray-500 dark:text-gray-400'}>{label}</span>
                 <span className="inline-block w-1.5 h-1.5 rounded-full ml-0.5" style={{ backgroundColor: STATUS_COLORS[status] || '#888' }} aria-hidden="true" />
-                <span className="sr-only">{status}</span>
+                <span className="sr-only">{t(`statusLabels.${status}`, status)}</span>
               </div>
             )
           })}

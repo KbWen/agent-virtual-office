@@ -96,6 +96,9 @@ npm install
 npm run dev
 ```
 
+For a production server, run `npm run build` in the clone, then `node server.mjs`. The GitHub
+`npx` install has no built bundle, so `serve` needs a clone.
+
 CLI flags: `--port=PORT` · `--lang=en|zh-TW` · `--no-open` · `--no-host` (localhost only; the dev
 server otherwise binds all interfaces).
 
@@ -151,11 +154,11 @@ and a thinking label is inferred from elapsed time rather than directly observed
 return the agent to idle if supplied, but is not registered by this setup; cancellation without a
 delivered callback remains unobserved. Claude's separate event coverage is listed below.
 
-**Upgrading to v1.6.14?** Re-run `npx github:KbWen/agent-virtual-office setup` to refresh Claude's
-installed hook. From each Codex target project's root, rerun
-`npx github:KbWen/agent-virtual-office setup --platform codex`. If the desktop app shows
-**Review hook**, inspect the six intended definitions and approve them through the normal review
-flow; no trust bypass is used.
+**Updating:** after updating, re-run `npx github:KbWen/agent-virtual-office setup` so the installed
+hook is updated too. For Codex or Gemini hooks, also re-run `setup --platform codex` or
+`setup --platform gemini` from each project root. `npx github:KbWen/agent-virtual-office --version`
+prints the version of the CLI that command just ran (npx fetches the current one), not the version
+of an installed hook or a running office.
 
 ### Antigravity and Gemini CLI adapters
 

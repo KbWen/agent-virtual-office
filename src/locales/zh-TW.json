@@ -132,7 +132,7 @@
     "done": "完成",
     "idle": "閒置",
     "planning": "規劃中",
-    "awaiting-approval": "等待核准",
+    "awaiting-approval": "等你核准",
     "thinking": "思考中"
   },
   "skillBubbles": {
@@ -305,7 +305,12 @@
   },
   "hint": {
     "noConnection": "還沒收到 Agent 訊號",
-    "noConnectionCommand": "執行: npx agent-virtual-office setup"
+    "noConnectionCommand": "執行：npx github:KbWen/agent-virtual-office setup",
+    "otherFolder": "收到的 Agent 訊號來自別的資料夾",
+    "otherFolderUnnamed": "這間辦公室監看的是另一個資料夾",
+    "otherFolderWatching": "這間辦公室監看的是：{0}",
+    "clockAhead": "有個工作階段的時鐘比這台電腦快",
+    "clockAheadDetail": "兩邊時間一致前，不顯示它的狀態"
   },
   "onboarding": {
     "description": "這間辦公室把 Claude Code 的真實工作訊號變成一個看得懂的房間 — 每個角色都跟著實際進度移動。",
@@ -325,7 +330,8 @@
     "offline": "離線",
     "apiOffline": "狀態 API 離線",
     "apiRetrying": "狀態 API 重試中",
-    "local": "本機"
+    "local": "本機",
+    "hookOutdated": "Hook 版本過舊：請重新執行 setup"
   },
   "aria": {
     "health": "連線狀態",
@@ -428,6 +434,8 @@
     "offline": "已斷線",
     "teamNow": "現在",
     "teamBlocked": "需要你看一眼",
+    "stripLabel": "需要你看一眼：",
+    "stripLabelCount": "需要你看一眼（{0}）：",
     "justNow": "剛剛"
   },
   "notify": {

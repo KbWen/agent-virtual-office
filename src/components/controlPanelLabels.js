@@ -53,16 +53,30 @@ export function formatTokens(n) {
 // The single label a ControlPanel agent row shows. AVO-110: for a blocked agent it is the localized
 // REASON label derived from the structured reasonCode token (claims only what the signal proves —
 // "Test run" / "卡在測試執行", never "test failed"), NOT a re-parse of the raw ext.label. Otherwise:
-// the collapsed tool chip, then the localized status word. `t` is the i18n lookup.
+// the collapsed tool chip, then the localized status word. AVO-238: awaiting-approval shows the
+// status word, since a tool chip reads like work in progress. `t` is the i18n lookup.
 export function agentLineLabel(ext, t) {
   if (!ext) return null
   if (ext.status === 'blocked') {
     const { reason } = classifyBlockedReason(ext.reasonCode)
     return t(`blockedReason.${reason}.label`, t('statusLabels.blocked', 'Blocked'))
   }
-  return taskChipLabel(ext.task)
+  return (ext.status !== 'awaiting-approval' && taskChipLabel(ext.task))
     || t(`statusLabels.${ext.status}`, ext.status)
 }
+
+// AVO-238: bar label colour by status. Colour only backs up the label words, glyph and sr-only text.
+const LABEL_TONE = Object.freeze({
+  blocked:             'text-red-600 dark:text-red-400',
+  'awaiting-approval': 'text-blue-600 dark:text-blue-400',
+})
+export function labelToneForStatus(status) {
+  return LABEL_TONE[status] || 'text-emerald-600 dark:text-emerald-400'
+}
+
+// AVO-238: rows that need a human lead the bar, so they are not scrolled out of a narrow window.
+const ROW_RANK = Object.freeze({ blocked: 0, 'awaiting-approval': 1 })
+const rowRank = (row) => ROW_RANK[row.status] ?? 2
 
 // Persistent action strip: surface only honest human-action states. This mirrors the roster's
 // team strip without importing UI code: blocked and awaiting-approval need attention; workflow
@@ -77,11 +91,29 @@ export function attentionStripState({ agents = [], externalStatus = {}, nameForI
     if (status !== 'blocked' && status !== 'awaiting-approval') continue
     items.push({ id, status, name: nameForId(id) || id })
   }
+  items.sort((a, b) => rowRank(a) - rowRank(b))  // blocked first, like the bar; stable
   return {
     count: items.length,
     items,
     names: items.map((item) => item.name),
   }
+}
+
+// The strip is one line that scrolls sideways; a plain mouse only wheels vertically.
+export function wheelScrollStrip(e) {
+  const el = e.currentTarget.querySelector('[data-strip-scroll]')
+  if (!el || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return
+  el.scrollLeft += e.deltaY * (e.deltaMode === 1 ? 16 : 1)  // mode 1 counts lines, not pixels
+}
+
+// Fade the edge that has more names past it; nothing when everything fits.
+export function stripFadeMask({ scrollLeft, scrollWidth, clientWidth }) {
+  const left = scrollLeft > 1
+  const right = scrollWidth - clientWidth - scrollLeft > 1
+  if (!left && !right) return undefined
+  const start = left ? 'transparent, #000 24px' : '#000'
+  const end = right ? '#000 calc(100% - 24px), transparent' : '#000'
+  return `linear-gradient(to right, ${start}, ${end})`
 }
 
 // Bottom rail declutter: show agents that carry a real current signal, fold the rest into a quiet
@@ -98,6 +130,7 @@ export function controlPanelPresenceRows({ agents = [], externalStatus = {} } = 
     const hasSignal = !!(ext?.task || ext?.label || ext?.reasonCode)
     if (status !== 'idle' || hasSignal) rows.push({ agent, ext, status })
   }
+  rows.sort((a, b) => rowRank(a) - rowRank(b))  // stable: today's order inside each group
   return {
     rows,
     quietCount: Math.max(0, source.filter((agent) => agent?.id).length - rows.length),
@@ -142,10 +175,19 @@ export function healthDotState({ statusSource, integrationHealth, externalCount 
 }
 
 // AVO-199 changes only the existing detail, never the dot severity/color contract.
-export function healthDotDetail(dot, translate, calm = {}) {
-  const detail = translate(dot.labelKey, dot.level).replace('{0}', dot.labelVal == null ? '' : String(dot.labelVal))
-  if (dot.trouble || !calm.enabled || calm.mode !== 'quiet') return detail
-  return `${detail} · ${translate('status.observedIdle', 'Observed sessions idle')}`
+export function healthDotDetail(dot, translate, calm = {}, health = null) {
+  let detail = translate(dot.labelKey, dot.level).replace('{0}', dot.labelVal == null ? '' : String(dot.labelVal))
+  if (!dot.trouble && calm.enabled && calm.mode === 'quiet') {
+    detail = `${detail} · ${translate('status.observedIdle', 'Observed sessions idle')}`
+  }
+  // AVO-227: added text only; the dot's level and tone stay as they are.
+  if (isHookOutdated(dot, health)) detail = `${detail} · ${translate('status.hookOutdated', 'Hook outdated: run setup again')}`
+  return detail
+}
+
+// Unknown health, or an offline status API, claims nothing.
+export function isHookOutdated(dot, health) {
+  return dot.level !== 'offline' && health?.hook?.outdated === true
 }
 
 // #28 — opt-in debug flag for the RAF-watchdog diagnostic chip. The chip is non-actionable for

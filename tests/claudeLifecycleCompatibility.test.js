@@ -289,6 +289,7 @@ describe('Claude lifecycle compatibility', () => {
     expect(status.agents.find(a => a.role === 'ops')).toMatchObject({
       status: 'blocked', reasonCode: 'blocked-unknown',
     })
+    // AVO-237: the seeded helper is still running, so the open prompt may be its own.
     expect(status.agents.find(a => a.role === 'dev').status).toBe('awaiting-approval')
     expect(status.agents.find(a => a.role === 'res').status).toBe('idle')
     expect(status.agents.find(a => a.role === 'qa').status).toBe('done')

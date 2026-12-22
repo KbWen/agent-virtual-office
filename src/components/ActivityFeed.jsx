@@ -1,7 +1,7 @@
 import React, { useState, useMemo } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { useOfficeStore } from '../systems/store'
-import { charName, eventName, useLocale, t } from '../i18n'
+import { agentDisplayName, eventName, useLocale, t } from '../i18n'
 import { formatTimeAgo } from '../utils/formatTime'
 import { useNowTick, NOW_TICK_MS } from '../utils/useNowTick'
 import { activityFeedMessage } from '../utils/activityFeedLabel'
@@ -105,7 +105,7 @@ function ActivityEntry({ entry, now }) {
   const agentColor = useOfficeStore((s) => entry.agentId ? s.agents[entry.agentId]?.color : null)
   const isRecent = now - entry.timestamp < 30000
   const icon = typeIcons[entry.type] || '📝'
-  const name = entry.agentId ? charName(entry.agentId) : null
+  const name = entry.agentId ? agentDisplayName(entry.agentId) : null
   const ago = formatTimeAgo(entry.timestamp, { now })
   const message = activityFeedMessage(entry, { t, eventName })
 

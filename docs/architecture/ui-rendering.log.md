@@ -100,3 +100,17 @@ source: docs/design/inspector-header-and-feed-bounds.md (AVO-215, AVO-216)
 - [DECISION] Off-hours treatment (AVO-201) is a pure function of `{hour, weekday, calm mode, flag, accessibility}` drawn beneath the agent layer: blinds are clipped inside each existing window and glow scaling wraps only room lights. Monitor glow and desk lamps are never scaled, because they read as work.
 - [CONSTRAINT] A media-query preference that must remove a visual treatment at once owns a change listener; reading `matchMedia` during render only updates at the next unrelated re-render.
 - [TRADEOFF] With the off-hours flag on, the OVERTIME chip may outlive expired work by up to one clock tick (about 60 s); no dedicated expiry timer was added for a decorative chip.
+
+### [ui-rendering][2026-12-22][claude/sharp-heisenberg-cv7r7f]
+source_spec: docs/specs/who-is-waiting-wave.md
+source_sha: f7316ce8e43c00e889f6288449cdd19dda68db9b
+
+- [DECISION] `agentDisplayName(id)` in `src/i18n.js` is the one way to name an agent outside the scene: `Name (branch)` for a worktree agent, a branch over 16 characters cut in its middle. A custom name gets no suffix.
+- [DECISION] Wherever waiting agents are listed (bar, strip, list view, tab title) blocked comes before awaiting-approval, and the state is given in words as well as colour.
+- [CONSTRAINT] A list of waiting agents is never silently cut: the strip shows a count and scrolls; the gate tray wraps a name that is too wide instead of cutting it. Any cut can make two agents read the same.
+- [CONSTRAINT] A notice added to the bottom bar must not take width from the agent row in a narrow window (the hook notice once shrank it to 0 px); below `sm` it gets its own line.
+- [DECISION] The tab title is write-only (`src/systems/tabTitle.js`); nothing under `src/` reads it back (`tests/noTitleStatusChannel.test.js`).
+- [TRADEOFF] The gate tray's "inferred" marker is in its header once instead of on every line, to give names the whole line.
+- [CONSTRAINT] A status that `decideBehavior` pins must also be held by `getNextBehavior`: the ambient schedule runs seconds later and overwrites it. `awaiting-approval` is held (v1.8.0); `blocked` and `planning` are not (AVO-264). The schedule's side writes to an agent (a behaviour queued before a walk, the pass-document target's pose) go through `keepsOwnBehavior` in `constants.js`.
+- [CONSTRAINT] A list-view card for an agent that waits on the user states the status in words before anything the agent says; the speech line never replaces it.
+- [DECISION] Check a release end to end at least once: the installed hook script writes the status, the default launch serves it, a browser shows it. State put straight into the store, or hand-written status files, did not show either fault above.

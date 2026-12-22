@@ -171,3 +171,15 @@ source_sha: 41b81c7c8b9f72ec24366ab9d2d7c4e385c043ef
 - [DECISION] Server-derived expiring observation metadata is independent of the renderer's active-only representatives; zero sprites never proves idle by itself.
 - [CONSTRAINT] Only actual API polling/SSE callback provenance may establish the summary; browser payload claims and heartbeat freshness cannot forge/extend it.
 - [CONSTRAINT] Quiet audio uses a cancellable, epoch-fenced graph lifecycle; zero base gain with a connected LFO is not a silence proof.
+
+### [office-runtime][2026-12-22][claude/sharp-heisenberg-cv7r7f]
+source_spec: docs/specs/who-is-waiting-wave.md
+source_sha: f7316ce8e43c00e889f6288449cdd19dda68db9b
+
+- [DECISION] One sweep (`src/server/sweepStatusDir.mjs`) removes stale status files in both servers: slugged status and skill files after one hour, temp files after ten minutes, the Codex hook's state and lock after seven days. Age is by mtime; no file is parsed; `office-status.json` is never removed.
+- [CONSTRAINT] The Codex hook's `.state` is not an orphan while its turn may still be open: without it the hook treats the turn as closed and drops later events, a new approval request included. Do not shorten its seven-day window without changing the hook.
+- [CONSTRAINT] The sweep starts when the dev server listens, never when `vite.config.mjs` is loaded: tests and builds load that file and would sweep the developer's real status folder.
+- [DECISION] `/api/health` adds `watching` (base name of the project folder, null for the home folder or above), `hook: {packaged, seen, outdated}` and `skipped: {otherProject, futureClock}`. It never carries a path or another project's name.
+- [CONSTRAINT] `skipped.otherProject` counts recent status files, which may belong to a session that has ended. Screen text built from it speaks of signals from another folder, never of agents being active.
+- [DECISION] An inferred (idle-gap) update keeps the expiry the status already had. A guess never extends a signal's life.
+- [TRADEOFF] Watching the user's project in the no-hooks fallback was built and reverted: a recursive watch can stall startup on a large tree, had no error handler, and wrote a status with no project. AVO-231 part 2 records the three conditions for redoing it.

@@ -17,7 +17,9 @@
  */
 
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { OBSERVED_ACTIVITY_TTL_MS } from '../utils/statusContract.mjs'
 
 const STATUS_FILE_RE = /^office-status(-[^.]+)?\.json$/
@@ -112,7 +114,7 @@ function projectMatcher(projectRoot) {
  * The project directory that session files are matched against.
  *
  * Both servers are spawned by `bin/cli.js` with `cwd` set to the PACKAGE root (Vite must
- * resolve its own config and sources from there), so under `npx agent-virtual-office` the
+ * resolve its own config and sources from there), so under `npx` the
  * process cwd is the npx cache directory — not the project the user launched us from.
  * Hooks stamp `_cwd` with the real project, so every hook file then looks foreign and is
  * filtered out, leaving only file-watcher fallback data. `bin/cli.js` forwards the invoking
@@ -214,6 +216,12 @@ function readSessionFileCached(fullPath) {
     st = fs.statSync(fullPath)
   } catch {
     return null  // file vanished between readdir and stat
+  }
+  // Every producer stamps _seq when it writes, so a file not modified within the stale window
+  // cannot be fresh: skip it before reading, and keep it out of the cache.
+  if (Date.now() - st.mtimeMs > STALE_MS) {
+    _parseCache.delete(fullPath)
+    return null
   }
   const cached = _parseCache.get(fullPath)
   if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
@@ -445,37 +453,93 @@ export function scanAndMerge(dir, projectRoot) {
   return merged
 }
 
+const PACKAGED_HOOK_PATH = new URL('../../public/hooks/office-status-hook.js', import.meta.url)
+
+/** HOOK_VERSION of the Claude Code hook shipped with this package, or null if unreadable. */
+export function readPackagedHookVersion(hookPath = fileURLToPath(PACKAGED_HOOK_PATH)) {
+  try {
+    const source = fs.readFileSync(hookPath, 'utf-8')
+    return source.match(/(?:const|var|let) HOOK_VERSION\s*=\s*['"]([0-9]+\.[0-9]+\.[0-9]+)['"]/)?.[1] ?? null
+  } catch (err) {
+    console.warn(`  Health: packaged hook version unreadable (${err.code || err.message}).`)
+    return null
+  }
+}
+
+function compareVersions(a, b) {
+  const x = a.split('.').map(Number)
+  const y = b.split('.').map(Number)
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    const diff = (x[i] || 0) - (y[i] || 0)
+    if (diff) return diff
+  }
+  return 0
+}
+
+// Folder name the health response may show, or null when the root is the home folder or above
+// it: that base name is the user name (or says nothing), and the response reaches the LAN.
+function watchedName(projectRoot) {
+  const real = p => {
+    try { return fs.realpathSync.native(p) } catch { return path.resolve(p) }  // missing: literal path
+  }
+  const fromRoot = path.relative(real(projectRoot), real(os.homedir()))
+  const holdsHome = fromRoot !== '..' && !fromRoot.startsWith(`..${path.sep}`) && !path.isAbsolute(fromRoot)
+  return holdsHome ? null : path.basename(path.resolve(projectRoot))
+}
+
 /**
  * Lightweight stats for /api/health — does not do the full merge.
+ * The response reaches LAN clients, so it carries counts and one folder base name only:
+ * no path and no other project's name.
  *
  * @param {string} dir
  * @param {string} projectRoot
- * @returns {{ hookSessionCount: number, fileWatcherPresent: boolean }}
+ * @param {string|null} [packagedHookVersion]
+ * @returns {{ hookSessionCount: number, fileWatcherPresent: boolean, watching: string|null,
+ *   hook: { packaged: string|null, seen: string|null, outdated: boolean },
+ *   skipped: { otherProject: number, futureClock: number } }}
  */
-export function getSessionStats(dir, projectRoot) {
-  if (!fs.existsSync(dir)) return { hookSessionCount: 0, fileWatcherPresent: false }
+export function getSessionStats(dir, projectRoot, packagedHookVersion = null) {
   const now = Date.now()
   let hookSessionCount = 0
   let fileWatcherPresent = false
-  let files
-  try { files = fs.readdirSync(dir) } catch { return { hookSessionCount: 0, fileWatcherPresent: false } }
+  let seen = null  // lowest version among the Claude hook's files; 'unversioned' is lowest of all
+  const skipped = { otherProject: 0, futureClock: 0 }
+  let files = []
+  try { files = fs.readdirSync(dir) } catch { /* no status dir yet: nothing to count */ }
   const matchesProject = projectMatcher(projectRoot)
   for (const file of files) {
     if (!STATUS_FILE_RE.test(file)) continue
     try {
       const parsed = readSessionFileCached(path.join(dir, file))
-      if (!parsed) continue  // shared mtime/size cache — skip unreadable files
+      if (!parsed) continue  // shared mtime/size cache — skip unreadable or old files
       const seq = parseInt(parsed._seq, 10)
-      if (!seq || now - seq > STALE_MS || seq > now + FUTURE_MS) continue
-      if (parsed.source === 'file-watcher') {
+      if (!seq || now - seq > STALE_MS) continue
+      const fileWatcher = parsed.source === 'file-watcher'
+      const mine = matchesProject(parsed._cwd) || (!parsed._cwd && file === 'office-status.json')
+      if (!fileWatcher && parsed._cwd && !mine) { skipped.otherProject++; continue }
+      if (seq > now + FUTURE_MS) {
+        if (fileWatcher || mine) skipped.futureClock++
+        continue
+      }
+      if (fileWatcher) {
         fileWatcherPresent = true
-      } else if (
-        matchesProject(parsed._cwd) ||
-        (!parsed._cwd && file === 'office-status.json' && parsed.source !== 'file-watcher')
-      ) {
+      } else if (mine) {
         hookSessionCount++
+        if (parsed.source !== 'claude-cli' || seen === 'unversioned') continue
+        const version = parsed._hookVersion
+        if (typeof version !== 'string' || !/^\d+(\.\d+)*$/.test(version)) seen = 'unversioned'
+        else if (seen === null || compareVersions(version, seen) < 0) seen = version
       }
     } catch {}
   }
-  return { hookSessionCount, fileWatcherPresent }
+  const outdated = !!packagedHookVersion && seen !== null &&
+    (seen === 'unversioned' || compareVersions(seen, packagedHookVersion) < 0)
+  return {
+    hookSessionCount,
+    fileWatcherPresent,
+    watching: watchedName(projectRoot),
+    hook: { packaged: packagedHookVersion, seen, outdated },
+    skipped,
+  }
 }

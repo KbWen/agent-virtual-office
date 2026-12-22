@@ -229,7 +229,17 @@ export function __clearRecentPicks() { _recentPicks.clear() }
 // eviction prune). The store calls this from its multi-session reconciliation eviction site.
 export function pruneRecentPicks(agentId) { _recentPicks.delete(agentId) }
 
+// How soon the scheduler asks again while an agent waits for approval. Short, so the organic
+// rhythm resumes within seconds of the answer; the status change itself is applied at once.
+export const WAITING_RECHECK_MS = 8000
+
 export function getNextBehavior(agentId, status = 'idle', hour = new Date().getHours(), mood = 'normal', teamPulse = 0, outTripCount = 0) {
+  // An agent stopped at a permission prompt keeps the waiting behaviour `decideBehavior` gave it.
+  // With no entry in `statusOverrides` it used to fall through to the ambient weights: it walked
+  // off to pass a document and came back "typing" while the prompt was still open.
+  if (status === 'awaiting-approval') {
+    return { behaviorId: 'await-approval', expression: 'normal', bubble: null, duration: WAITING_RECHECK_MS, category: 'work' }
+  }
   // Start with status-based weights, then apply hour modifiers
   let weights = { ...(statusOverrides[status] || baseWeights) }
   const hourMod = getHourModifiers(hour)

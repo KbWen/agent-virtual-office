@@ -2,12 +2,12 @@ import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react'
 import { useOfficeStore, STATUS_COLORS } from '../systems/store.js'
 import { getNextBehavior } from '../systems/behaviorEngine'
 import { getTargetForBehavior, pickSocialTarget, calcFacing, calculateJourney, needsLocationChange, HOME_POSITIONS, resolveClaimAwareHomePosition, resolveFocusFacing, SOCIAL_BEHAVIORS, visuallyOverlapping, avoidOverlap } from '../systems/movementSystem'
-import { eventBubble, charName, useLocale, t } from '../i18n'
+import { eventBubble, charName, agentDisplayName, useLocale, t } from '../i18n'
 import { BlockedReasonBadge } from './blockedReasonBadge'
 import { recurringInfo } from '../systems/recurringFailure'
 import { selectVisibleBubbles, BUBBLE_VISIBLE_CAP } from '../systems/bubbleVisibility.js'
 import { stepWalkFrame } from '../systems/walkFrame.js'
-import { WALK_SPEED, WALK_FRAME_INTERVAL, BEHAVIOR_STUCK_RETRIES, BEHAVIOR_STUCK_RETRY_MS, WATCHDOG_INTERVAL, WATCHDOG_TIMEOUT, shouldSkipBehaviorWatchdog, BLOCKED_FAMILY } from '../systems/constants.js'
+import { WALK_SPEED, WALK_FRAME_INTERVAL, BEHAVIOR_STUCK_RETRIES, BEHAVIOR_STUCK_RETRY_MS, WATCHDOG_INTERVAL, WATCHDOG_TIMEOUT, shouldSkipBehaviorWatchdog, keepsOwnBehavior, BLOCKED_FAMILY } from '../systems/constants.js'
 import BehaviorBubble, { shouldFlipBubbleBelow, isSpeakerOnScreen } from './BehaviorBubble'
 import OneShotSmil from './OneShotSmil.jsx'
 import { shouldShakeDesk } from '../systems/eventJuice.js'
@@ -1239,7 +1239,9 @@ function AgentCharacter({ agent }) {
         // effect redirects the in-flight walk), the deferred behavior is stale — applying
         // it would overwrite the group event's behavior/bubble with whatever doSchedule
         // had queued. officeLife owns behavior during group events; drop the pending one.
-        if (!store.agents[id]?.inGroupEvent) {
+        // The same holds when the agent asked for approval mid-walk: the status update already
+        // set the waiting behaviour, and the queued one would claim work that is not happening.
+        if (!keepsOwnBehavior(store.agents[id])) {
           store.setAgentBehavior(id, pending.behaviorId, pending.expression, pending.bubble)
           // Clear bubble after a while
           if (pending.bubble) {
@@ -1443,7 +1445,9 @@ function AgentCharacter({ agent }) {
           store.addHandoff(id, targetId)
           scheduleDeferred(() => {
             const s = useOfficeStore.getState()
-            if (!s.agents[targetId]?.inGroupEvent) {
+            // Not for a target in a group event, nor for one stopped at an approval prompt: it
+            // would show "reading" with a chatty line where the hourglass belongs.
+            if (!keepsOwnBehavior(s.agents[targetId])) {
               s.setAgentBehavior(targetId, 'reading-screen', 'normal', eventBubble('handoff-received'))
               scheduleDeferred(() => s.clearBubble(targetId), 3000)
             }
@@ -1647,7 +1651,7 @@ function AgentCharacter({ agent }) {
       data-agent-status={state.status || 'idle'}
       data-agent-behavior={state.behavior || 'idle'}
       data-supervising={hasActiveHelper ? '1' : '0'}
-      role="button" aria-label={`${name} — ${t(`statusLabels.${state.status || 'idle'}`, state.status || 'idle')}`} tabIndex={0}
+      role="button" aria-label={`${agentDisplayName(id)} — ${t(`statusLabels.${state.status || 'idle'}`, state.status || 'idle')}`} tabIndex={0}
       onKeyDown={handleKeyDown}>
       {/* AVO-158 Poke: a brief in-place acknowledge bob, additive on top of the base
           translate/scale. key={seq} remounts per poke so each click replays. Reduced-motion
