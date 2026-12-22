@@ -83,11 +83,11 @@ describe('worktree agents are told apart where they are listed', () => {
   it('"Waiting on you" strip and bar rows', () => {
     fakeState = officeState()
     const full = renderToStaticMarkup(<ControlPanel />)
-    expect(text(full)).toContain(`${i18n.t('chat.teamBlocked')}: ${NAME_A}, ${NAME_B}`)
+    expect(text(full)).toContain(`${i18n.t('chat.teamBlocked')} (2): ${NAME_A}, ${NAME_B}`)
     expect(full).toContain(`>${NAME_A}</span>`)
     expect(full).toContain(`title="${NAME_B}: `)
     const panel = renderToStaticMarkup(<ControlPanel mode="panel" />)
-    expect(text(panel)).toContain(`${i18n.t('chat.teamBlocked')}: ${NAME_A}, ${NAME_B}`)
+    expect(text(panel)).toContain(`${i18n.t('chat.teamBlocked')} (2): ${NAME_A}, ${NAME_B}`)
     expect(panel).toContain(`title="${NAME_A}: `)
   })
 

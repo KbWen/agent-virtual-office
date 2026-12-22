@@ -91,11 +91,29 @@ export function attentionStripState({ agents = [], externalStatus = {}, nameForI
     if (status !== 'blocked' && status !== 'awaiting-approval') continue
     items.push({ id, status, name: nameForId(id) || id })
   }
+  items.sort((a, b) => rowRank(a) - rowRank(b))  // blocked first, like the bar; stable
   return {
     count: items.length,
     items,
     names: items.map((item) => item.name),
   }
+}
+
+// The strip is one line that scrolls sideways; a plain mouse only wheels vertically.
+export function wheelScrollStrip(e) {
+  const el = e.currentTarget.querySelector('[data-strip-scroll]')
+  if (!el || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return
+  el.scrollLeft += e.deltaY * (e.deltaMode === 1 ? 16 : 1)  // mode 1 counts lines, not pixels
+}
+
+// Fade the edge that has more names past it; nothing when everything fits.
+export function stripFadeMask({ scrollLeft, scrollWidth, clientWidth }) {
+  const left = scrollLeft > 1
+  const right = scrollWidth - clientWidth - scrollLeft > 1
+  if (!left && !right) return undefined
+  const start = left ? 'transparent, #000 24px' : '#000'
+  const end = right ? '#000 calc(100% - 24px), transparent' : '#000'
+  return `linear-gradient(to right, ${start}, ${end})`
 }
 
 // Bottom rail declutter: show agents that carry a real current signal, fold the rest into a quiet

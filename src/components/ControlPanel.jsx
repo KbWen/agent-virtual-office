@@ -16,7 +16,7 @@ const statusOptions = ['idle', 'working', 'blocked', 'done']
 // existing importers (NarrowRoster, tests). NOTE: `export { x } from './m'` alone re-exports without
 // binding x into THIS module's scope — the component's internal calls would then crash with
 // "x is not defined" (regression caught only by actually loading the page).
-import { taskChipLabel, blockedReasonLabel, blockedReasonGlyph, formatTokens, agentLineLabel, attentionStripState, controlPanelPresenceRows, shouldShowWatchdogDiag, isRafDebugEnabled, healthDotState, healthDotDetail, isHookOutdated, labelToneForStatus } from './controlPanelLabels.js'
+import { taskChipLabel, blockedReasonLabel, blockedReasonGlyph, formatTokens, agentLineLabel, attentionStripState, controlPanelPresenceRows, shouldShowWatchdogDiag, isRafDebugEnabled, healthDotState, healthDotDetail, isHookOutdated, labelToneForStatus, wheelScrollStrip, stripFadeMask } from './controlPanelLabels.js'
 import { requestAppearance } from '../systems/characterAppearance'
 import { safeGet, safeSet } from '../utils/safeStorage.js'
 import { useOfficeAppearance } from './CharacterBody.jsx'
@@ -120,7 +120,26 @@ export function HealthDotView({ dot, reducedMotion, calm, health }) {
 }
 
 // One line that scrolls sideways, so every name stays reachable; no scrollbar, so no height change.
-const STRIP_SCROLL = 'overflow-x-auto whitespace-nowrap [scrollbar-width:none] [&::-webkit-scrollbar]:hidden'
+const STRIP_SCROLL = 'overflow-x-auto whitespace-nowrap scroll-px-6 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden'
+
+function StripScroller({ as: Tag, className, children }) {
+  const ref = React.useRef(null)
+  const [mask, setMask] = useState(undefined)
+  const update = () => { if (ref.current) setMask(stripFadeMask(ref.current)) }
+  React.useLayoutEffect(update)  // names or label changed
+  useEffect(() => {              // window resized
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(update)
+    observer.observe(ref.current)
+    return () => observer.disconnect()
+  }, [])
+  return (
+    <Tag ref={ref} className={className ? `${className} ${STRIP_SCROLL}` : STRIP_SCROLL} data-strip-scroll="1" onScroll={update}
+      style={mask ? { maskImage: mask, WebkitMaskImage: mask } : undefined}>
+      {children}
+    </Tag>
+  )
+}
 
 // AVO-239: each name in the "Waiting on you" strip opens that agent. setSelectedAgent toggles, so
 // an already selected agent is left alone.
@@ -247,6 +266,11 @@ export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
     () => controlPanelPresenceRows({ agents: agentList, externalStatus }),
     [agentList, externalStatus]
   )
+  // The count tells a cut-off strip apart from the whole list.
+  const stripLabel = attention.count > 1
+    ? t('chat.stripLabelCount', 'Waiting on you ({0}):').replace('{0}', String(attention.count))
+    : t('chat.stripLabel', 'Waiting on you:')
+  const stripGap = stripLabel.endsWith('：') ? '' : ' '  // a full-width colon carries its own space
   const isPanel = mode === 'panel'
 
   const setStatus = (id, status) => {
@@ -295,11 +319,14 @@ export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
         </span>
         {attention.count > 0 && (
           <div
-            className={`mb-1 -mx-1 rounded border border-red-200/70 bg-red-50/90 px-1.5 py-0.5 text-[10px] font-medium text-red-700 dark:border-red-800/70 dark:bg-red-900/25 dark:text-red-300 ${STRIP_SCROLL}`}
+            className="mb-1 -mx-1 rounded border border-red-200/70 bg-red-50/90 px-1.5 py-0.5 text-[10px] font-medium text-red-700 dark:border-red-800/70 dark:bg-red-900/25 dark:text-red-300"
             aria-live="polite"
-            title={`${t('chat.teamBlocked', 'Waiting on you')}: ${attention.names.join(', ')}`}
+            title={`${stripLabel}${stripGap}${attention.names.join(', ')}`}
+            onWheel={wheelScrollStrip}
           >
-            ⚠ {t('chat.teamBlocked', 'Waiting on you')}: <AttentionNames items={attention.items} />
+            <StripScroller as="div">
+              ⚠ {stripLabel}{stripGap}<AttentionNames items={attention.items} />
+            </StripScroller>
           </div>
         )}
         <HealthNotice dot={dotState} calm={{ mode: calmMode, enabled: calmEnabled }} />
@@ -509,10 +536,11 @@ export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
           className="mb-1 mx-auto flex max-w-[min(720px,100%)] items-center justify-center gap-1.5 rounded border border-red-200/70 bg-red-50/90 px-2 py-1 text-[11px] font-medium text-red-700 shadow-sm dark:border-red-800/70 dark:bg-red-900/25 dark:text-red-300"
           data-attention-strip="1"
           aria-live="polite"
-          title={`${t('chat.teamBlocked', 'Waiting on you')}: ${attention.names.join(', ')}`}
+          title={`${stripLabel}${stripGap}${attention.names.join(', ')}`}
+          onWheel={wheelScrollStrip}
         >
           <span aria-hidden="true">⚠</span>
-          <span className={`min-w-0 ${STRIP_SCROLL}`}>{t('chat.teamBlocked', 'Waiting on you')}: <AttentionNames items={attention.items} /></span>
+          <StripScroller as="span" className="min-w-0">{stripLabel}{stripGap}<AttentionNames items={attention.items} /></StripScroller>
         </div>
       )}
 

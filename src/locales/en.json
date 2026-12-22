@@ -434,6 +434,8 @@
     "offline": "Disconnected",
     "teamNow": "Now",
     "teamBlocked": "Needs your attention",
+    "stripLabel": "Needs your attention:",
+    "stripLabelCount": "Needs your attention ({0}):",
     "justNow": "now"
   },
   "notify": {

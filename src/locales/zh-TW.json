@@ -434,6 +434,8 @@
     "offline": "已斷線",
     "teamNow": "現在",
     "teamBlocked": "需要你看一眼",
+    "stripLabel": "需要你看一眼：",
+    "stripLabelCount": "需要你看一眼（{0}）：",
     "justNow": "剛剛"
   },
   "notify": {
