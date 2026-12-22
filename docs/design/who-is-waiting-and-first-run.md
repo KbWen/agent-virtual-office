@@ -24,7 +24,8 @@ after:   ⚠ Waiting on you: Developer (feat-login), Developer (fix-cart)
 - Not used in: the in-scene name pill (the branch badge above it already shows the branch) and the
   inspector header text (the header shows the name; the branch is on its own line already).
 - A custom name set by the user wins and gets no suffix. A branch longer than 16 characters is cut
-  to 15 plus `…` inside the parentheses, the same cut the branch badge uses.
+  in the middle with `…` (start and tail both kept, 16 characters in all), so branches that differ
+  only at the end still read differently.
 
 ## 2. Bottom bar: who needs you comes first (AVO-238, colour part of AVO-226)
 
