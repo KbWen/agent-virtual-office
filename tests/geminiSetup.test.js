@@ -234,7 +234,9 @@ describe('Gemini project hook setup', () => {
     expect(fs.readFileSync(settingsPath)).toEqual(editedBytes)
 
     const uninstall = runCli(packageRoot, projectRoot, ['uninstall', '--platform', 'gemini'], home)
-    expect(uninstall.status, uninstall.stderr).toBe(0)
+    // AC-12: an entry that still runs the tool's script is kept, listed, and fails the uninstall.
+    expect(uninstall.status).toBe(1)
+    expect(uninstall.stderr).toContain('still name a Virtual Office script')
     const after = readSettings(projectRoot)
     expect(after.hooks.BeforeTool[0].hooks.find(hook => hook.name === 'avo-office-status-gemini-BeforeTool').command)
       .toBe(ownedHook.command)
