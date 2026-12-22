@@ -12,9 +12,9 @@
   - Task Isolation: `.agentcortex/context/work/<worklog-key>.md`
   - Active Work Log Path: derive <worklog-key> from the raw branch name using filesystem-safe normalization before any gate checks.
   - Workflows & Policies: `.agent/workflows/*.md`, `.agent/rules/*.md`
-- **Last Updated**: 2026-12-16T10:30:43Z
-- **Last Verified**: 2026-12-16
-- **Update Sequence**: 171
+- **Last Updated**: 2026-12-22T09:05:24Z
+- **Last Verified**: 2026-12-22
+- **Update Sequence**: 172
 - **ADR Index**:
   - docs/adr/ADR-001-vnext-self-managed-architecture.md — vNext self-managed AI architecture
   - docs/adr/ADR-002-multi-worktree-session-design.md — multi-worktree session isolation design
@@ -29,6 +29,7 @@
   - docs/adr/ADR-011-signal-driven-planning-location.md — Accepted 2026-10-19: narrowly scoped real-planning location intent; applies_to: planningPod/store/movementSystem/AgentCharacter
   - .agentcortex/adr/ADR-001-vnext-self-managed-architecture.md — framework scaffold mirror of ADR-001
 - **Active Backlog**: `docs/specs/_product-backlog.md`
+  - **As of 2026-12-22** the backlog file is the count of record, not this paragraph: 10 open rows — AVO-202, 205, 204, 203, 201 (In Progress: runtime merged behind `offHoursEnabled=false`, owner capture approval pending), 200, 207 (In Progress), 124, 211, 221. The 2026-06-15 line below is history.
   - **As of 2026-06-15 cleanup** — **no-"Deferred" hygiene rule**: every item is DO / REFINE / CLOSE, never parked. **3 open on-mission items**: AVO-160 (sprite-asset pipeline, P3) · AVO-124 (sprite cosmetics, P3) · AVO-141 (comms rail optimization, P2). 54 Done/Shipped rows rotated to `_shipped-log.md` (AVO-101+ wave). **11 items Cancelled**: 7 off-mission per **ADR-006** (cost/observability/analytics out of scope) + AVO-142/144 (rejected by ADR-005/004) + AVO-112 (eureka cascade — honesty flaw: real eureka can't cluster in 10s) + AVO-137 (density-layer — glance-default already shipped, zen far-view not a target). Drift reconciled: AVO-147 stale-"In Progress"→Done, AVO-120 stale-"Pending"→Cancelled. The highest next-value work (sprite ART, dialogue/text 台詞文字) is intentionally **unticketed** until scoped — do not backfill busywork (REDUCE-not-add). Pre-AVO historical notes below retained for provenance only.
   - 15 features across 5 themes (historical, pre-AVO): 辦公室生命感、資訊密度、互動性、整合延伸、視覺升級
   - **Done (branch `fix/agent-inspector-hooks-crash`, 2026-04-02)**:
@@ -157,6 +158,10 @@
 
 ## Ship History
 
+### Ship-claude-hopeful-mahavira-1c200c-2026-12-22
+- Feature wave: AVO-201 runtime behind `offHoursEnabled=false` (quiet night/weekend blinds clipped inside each window, softer room glow, OVERTIME chip only with fresh real work; flag off is today's office); AVO-215 inspector header name cut by measured width before the close target; AVO-216 Activity Feed bounded above the control bar including its "Waiting on you" strip; review of v1.7.1..v1.7.4 fixed Ctrl/Cmd/Alt chords acting as office shortcuts (AVO-218), key-repeat re-poking a focused agent (AVO-219) and load-sensitive test timeouts plus a non-portable tar call (AVO-220); AVO-221 recorded.
+- Verification: 189 files / 3235 tests passed, build and bundle budget PASS (+1.91%); headless Chrome before/after measurements for AVO-215/216 and `scripts/verify-off-hours.mjs` over 4 views x 4 scenarios (docs/reviews/2026-12-22-wave/). Not done: owner approval of the off-hours look (very faint at normal size), flag enablement, merge and release are not assumed here.
+
 ### Ship-feat-codex-token-meter-2026-12-16
 - v1.7.4 release cut (PR #280): native Codex sessions show the token meter (ctx = input_tokens incl. cached; post-compaction total - output; same 64 KB -> 1 MB tail; same-session carry), plus the CHANGELOG for #281 (desktop worktree sessions get their own status file). package.json + both lockfile root fields 1.7.3 -> 1.7.4.
 - Verification: 15 new tests (13/14 red on the old hook); ctx/out equal an independent parse in 19/19 real rollouts; isolated office replay of a real rollout shows the meter. Not done: a live run with Codex invoking the hook (owner decision: ship on replay evidence). Full suite and validator: see the archived log.
@@ -192,10 +197,6 @@
 ### Ship-claude-gemini-image-quota-character-actions-23ad2f-2026-11-14
 - Feature shipped: AVO-207 increment 1 — Res walks with a reviewed 4-frame side cycle in the Pixel appearance (mirrored for left; up/down, reduced motion and incomplete sets keep the front master; Classic unchanged) + deterministic raw-frame derivation recipe with a mandatory --review overlay. PR #273 (6b41b58, 9e0484d). Owner approved the same-state before/after.
 - Tests: 3109 PASS / 1 pre-existing Windows tar failure (also on main); build + budget PASS; independent red-team review PASS (M1/L2/L3 fixed, M2/M3 gated by overlay review, L1 recorded).
-
-### Ship-chore-release-v1.7.0-2026-11-09
-- Release v1.7.0: optional Pixel appearance, seated working view, honesty-gated signature poses, visitor routes on shared navigation (#267), seated chair back (#268) + distribution-provenance docs (#266). package.json and both package-lock version fields 1.6.14 -> 1.7.0; CHANGELOG narrative.
-- Tag, GitHub Release and release-PR merge are recorded externally, not assumed here. No npm publication.
 
 ## Spec Index Archive
 
