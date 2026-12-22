@@ -49,3 +49,16 @@ describe('"Waiting on you" names are buttons', () => {
     expect(store.getState().selectedAgent).toBe('arch')
   })
 })
+
+// AC-6 follow-up: names past the edge of a narrow window stay reachable.
+describe('"Waiting on you" strip scrolls on one line', () => {
+  for (const mode of ['full', 'panel']) {
+    it(`${mode} strip: no truncation, horizontal scroll, no scrollbar`, () => {
+      const html = renderToStaticMarkup(<ControlPanel mode={mode} />)
+      const scroller = [...html.matchAll(/<(?:div|span) class="([^"]*overflow-x-auto[^"]*whitespace-nowrap[^"]*)"[^>]*>(?:⚠ (?:<!-- -->)?)?Needs your attention/g)]
+      expect(scroller).toHaveLength(1)
+      expect(scroller[0][1]).toContain('[scrollbar-width:none]')
+      expect(scroller[0][1]).not.toContain('truncate')
+    })
+  }
+})

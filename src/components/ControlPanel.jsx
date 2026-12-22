@@ -94,6 +94,9 @@ function HealthDot({ dot, reducedMotion, calm }) {
   )
 }
 
+// One line that scrolls sideways, so every name stays reachable; no scrollbar, so no height change.
+const STRIP_SCROLL = 'overflow-x-auto whitespace-nowrap [scrollbar-width:none] [&::-webkit-scrollbar]:hidden'
+
 // AVO-239: each name in the "Waiting on you" strip opens that agent. setSelectedAgent toggles, so
 // an already selected agent is left alone.
 export function AttentionNames({ items }) {
@@ -262,7 +265,7 @@ export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
         </span>
         {attention.count > 0 && (
           <div
-            className="mb-1 -mx-1 rounded border border-red-200/70 bg-red-50/90 px-1.5 py-0.5 text-[10px] font-medium text-red-700 dark:border-red-800/70 dark:bg-red-900/25 dark:text-red-300 truncate"
+            className={`mb-1 -mx-1 rounded border border-red-200/70 bg-red-50/90 px-1.5 py-0.5 text-[10px] font-medium text-red-700 dark:border-red-800/70 dark:bg-red-900/25 dark:text-red-300 ${STRIP_SCROLL}`}
             aria-live="polite"
             title={`${t('chat.teamBlocked', 'Waiting on you')}: ${attention.names.join(', ')}`}
           >
@@ -478,7 +481,7 @@ export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
           title={`${t('chat.teamBlocked', 'Waiting on you')}: ${attention.names.join(', ')}`}
         >
           <span aria-hidden="true">⚠</span>
-          <span className="truncate">{t('chat.teamBlocked', 'Waiting on you')}: <AttentionNames items={attention.items} /></span>
+          <span className={`min-w-0 ${STRIP_SCROLL}`}>{t('chat.teamBlocked', 'Waiting on you')}: <AttentionNames items={attention.items} /></span>
         </div>
       )}
 
