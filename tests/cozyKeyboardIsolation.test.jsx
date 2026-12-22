@@ -46,6 +46,16 @@ it('global pause ignores consumed and native interactive keys but retains backgr
   env.listeners.keydown({ key: 'L', repeat: true, defaultPrevented: false, target: { tagName: 'BODY' } })
   expect(env.setLocale).toHaveBeenCalledOnce()
 
+  // Browser/shell chords (Ctrl+L = address bar, Cmd+L, Alt+L, Ctrl+Space) are not office shortcuts.
+  for (const modifier of ['ctrlKey', 'metaKey', 'altKey']) {
+    const chordSpace = { key: ' ', [modifier]: true, defaultPrevented: false, target: { tagName: 'BODY' }, preventDefault: vi.fn() }
+    env.listeners.keydown({ key: 'l', [modifier]: true, defaultPrevented: false, target: { tagName: 'BODY' } })
+    env.listeners.keydown(chordSpace)
+    expect(chordSpace.preventDefault).not.toHaveBeenCalled()
+  }
+  expect(env.setLocale).toHaveBeenCalledOnce()
+  expect(env.pause).toHaveBeenCalledOnce()
+
   const repeatedButtonSpace = {
     key: ' ', repeat: true, defaultPrevented: false,
     target: { tagName: 'BUTTON' }, preventDefault: vi.fn(),

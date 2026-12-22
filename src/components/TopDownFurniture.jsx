@@ -362,7 +362,7 @@ function WeatherOverlay({ x, y, w, h, weather, reducedMotion }) {
 }
 
 // ─── Wall Window ─────────────────────────────────────────────────────────
-export const WallWindow = React.memo(function WallWindow({ x, y, w = 42, h = 26, hour = 12, weather = 'clear', reducedMotion = false }) {
+export const WallWindow = React.memo(function WallWindow({ x, y, w = 42, h = 26, hour = 12, weather = 'clear', reducedMotion = false, blind = 0 }) {
   const isNight = hour >= 19 || hour < 6
   const sky = hour >= 20 ? '#0a0a2a' : hour >= 19 ? '#0f1535' : hour >= 17 ? '#FF8844' : hour >= 7 ? '#87CEEB' : '#0a0a2a'
   return (
@@ -393,6 +393,23 @@ export const WallWindow = React.memo(function WallWindow({ x, y, w = 42, h = 26,
       {/* Weather overlay (rain/cloudy/thunderstorm) — drawn under the window cross
           so the muntins remain visible. Static decoration when reducedMotion is on. */}
       <WeatherOverlay x={x} y={y} w={w} h={h} weather={weather} reducedMotion={reducedMotion} />
+      {/* AVO-201 quiet blind: ONE static slat group, clipped to this window's interior (never over an
+          actor/label/neighbour), beneath the cross so muntins stay visible. blind = closed fraction
+          of the window height (0 → nothing rendered = baseline). */}
+      {blind > 0 && (
+        <g data-off-hours-blind={blind} opacity="0.15" pointerEvents="none" clipPath={`url(#blind-clip-${x}-${y})`}>
+          <clipPath id={`blind-clip-${x}-${y}`}>
+            <rect x={x + 1} y={y + 1} width={w - 2} height={Math.max(0, h * blind - 1)} />
+          </clipPath>
+          {Array.from({ length: Math.ceil((h * blind) / 3) }, (_, i) => {
+            // Slats stop at the closed fraction themselves; the clip is only the hard edge.
+            const slatH = Math.min(2, h * blind - 1 - i * 3)
+            return slatH > 0
+              ? <rect key={i} x={x + 1} y={y + 1 + i * 3} width={w - 2} height={slatH} fill="#D8CDBE" />
+              : null
+          })}
+        </g>
+      )}
       {/* Window cross */}
       <line x1={x + w / 2} y1={y} x2={x + w / 2} y2={y + h} stroke="rgba(255,255,255,0.25)" strokeWidth="1" />
       <line x1={x} y1={y + h / 2} x2={x + w} y2={y + h / 2} stroke="rgba(255,255,255,0.25)" strokeWidth="1" />

@@ -559,11 +559,13 @@ const initAgents = (mode) => {
   return agents
 }
 
+const _initNow = new Date()  // one Date for hour/minute/weekday so the initial clock can't straddle a boundary
 export const useOfficeStore = create((set) => ({
   mode: _mode,
   agents: initAgents(_mode),
-  hour: new Date().getHours(),
-  minute: new Date().getMinutes(),
+  hour: _initNow.getHours(),
+  minute: _initNow.getMinutes(),
+  weekday: _initNow.getDay(),  // AVO-201: local 0=Sunday; moves with hour/minute in updateTime
   activeEvent: null,
   isPaused: typeof window !== 'undefined' && (() => { try { return localStorage.getItem('office-paused') === 'true' } catch { return false } })(),
   // View mode: the OFFICE scene is the primary view at every size; the roster is an OPTIONAL
@@ -1018,7 +1020,7 @@ export const useOfficeStore = create((set) => ({
   updateTime: () => {
     set((s) => {
       const now = new Date()
-      const next = { hour: now.getHours(), minute: now.getMinutes() }
+      const next = { hour: now.getHours(), minute: now.getMinutes(), weekday: now.getDay() }
       // Roll the daily-done ledger over at the local midnight boundary. Without this,
       // the ledger is only rolled inside applyExternalStatus — so if no external status
       // arrives after midnight, PixelOffice's Sprint Kanban (totalDoneToday) and the

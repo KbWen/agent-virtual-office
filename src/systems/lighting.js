@@ -76,3 +76,49 @@ export function getLightingOverlay(hour) {
   const opacity = Math.round(lerp(lo.op, hi.op, t) * 1000) / 1000
   return { fill: `rgb(${r}, ${g}, ${b})`, opacity }
 }
+
+// ── AVO-201: real-clock quiet night / weekend scene ─────────────────────────
+// Pure, additive scene descriptor. It never touches getLightingOverlay / MAX_OPACITY: it only
+// says how much of an EXISTING window to close and how much to scale the EXISTING halo/glow
+// alphas. Anything not explicitly valid → neutral (no blind, scale 1 = baseline).
+export const OFF_HOURS_NEUTRAL = Object.freeze({ active: false, blindFraction: 0, glowScale: 1 })
+export const OFF_HOURS_BLIND_NIGHT = 0.22
+export const OFF_HOURS_BLIND_WEEKEND = 0.10
+export const OFF_HOURS_GLOW_NIGHT = 0.70
+export const OFF_HOURS_GLOW_WEEKEND = 0.85
+
+/**
+ * @param {{hour:number, weekday:number, calmMode:string, lightingEnabled:boolean,
+ *   reducedMotion:boolean, contrastMore:boolean, offHoursEnabled:boolean}} input
+ *   hour 0–23, weekday 0–6 (Date.getDay, 0 = Sunday), calmMode from officeCalm (never re-derived).
+ * @returns {{active:boolean, blindFraction:number, glowScale:number}}
+ */
+export function getOffHoursScene(input) {
+  const { hour, weekday, calmMode, lightingEnabled, reducedMotion, contrastMore, offHoursEnabled } = input || {}
+  if (offHoursEnabled !== true || lightingEnabled !== true || calmMode !== 'quiet') return OFF_HOURS_NEUTRAL
+  if (reducedMotion || contrastMore) return OFF_HOURS_NEUTRAL
+  if (!Number.isInteger(hour) || hour < 0 || hour > 23) return OFF_HOURS_NEUTRAL
+  if (!Number.isInteger(weekday) || weekday < 0 || weekday > 6) return OFF_HOURS_NEUTRAL
+  // Deep night wins over weekend: one blind layer at most.
+  if (hour >= 22 || hour < 6) {
+    return { active: true, blindFraction: OFF_HOURS_BLIND_NIGHT, glowScale: OFF_HOURS_GLOW_NIGHT }
+  }
+  if (weekday === 0 || weekday === 6) {
+    return { active: true, blindFraction: OFF_HOURS_BLIND_WEEKEND, glowScale: OFF_HOURS_GLOW_WEEKEND }
+  }
+  return OFF_HOURS_NEUTRAL
+}
+
+/**
+ * True when at least one session is explicitly working/planning and unexpired — the same
+ * expiresAt-vs-now freshness officeCalm uses. Time alone never counts as work (AC-6).
+ */
+export function hasFreshExplicitWork(externalStatus, now = Date.now()) {
+  if (!externalStatus || typeof externalStatus !== 'object') return false
+  for (const entry of Object.values(externalStatus)) {
+    if (!entry || typeof entry !== 'object') continue
+    if ((entry.status === 'working' || entry.status === 'planning')
+      && Number.isFinite(entry.expiresAt) && entry.expiresAt > now) return true
+  }
+  return false
+}

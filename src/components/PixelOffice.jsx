@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useRef, useCallback, useMemo } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { useOfficeStore } from '../systems/store'
-import { getLightingOverlay } from '../systems/lighting'
+import { getLightingOverlay, getOffHoursScene, hasFreshExplicitWork } from '../systems/lighting'
 import { startAmbientSound } from '../systems/ambientSound'
 import { startOfficeCalm } from '../systems/officeCalm.js'
 import { startOfficeLife, triggerInteractiveEvent } from '../systems/officeLife'
@@ -348,6 +348,12 @@ function GateWaitingTray() {
 // wrapper means PixelOffice no longer subscribes to `minute` at all: the minute tick
 // now re-renders only this 1-element <Clock>, not the whole office. PixelOffice still
 // subscribes to `hour` independently (NightSky / lighting / WallWindow need it).
+// AVO-201: scales the alpha of the EXISTING halos/glows without adding a rect. scale === 1 (flag off,
+// not quiet, weekday day) renders the children bare, so the markup is byte-identical to baseline.
+function GlowScale({ scale, children }) {
+  return scale === 1 ? <>{children}</> : <g opacity={scale} data-off-hours-glow={scale}>{children}</g>
+}
+
 function ClockWidget({ x, y, r }) {
   const hour = useOfficeStore((s) => s.hour)
   const minute = useOfficeStore((s) => s.minute)
@@ -904,6 +910,19 @@ export default function PixelOffice({ animationQuality = 'full', mode = 'full' }
     return { coffeeCountMap: coffee, stickyCountMap: sticky, booksCountMap: books }
   }, [deskItemCounts])
   const lightOverlay = getLightingOverlay(hour)
+  // AVO-201: real-clock quiet night/weekend. Quiet truth comes only from AVO-199 (officeCalm.mode);
+  // all inputs are primitives so this adds no per-frame work. Flag off → neutral scene = baseline.
+  const weekday = useOfficeStore((s) => s.weekday)
+  const calmMode = useOfficeStore((s) => s.officeCalm?.mode)
+  const offHoursEnabled = useOfficeStore((s) => s.experienceFlags?.offHoursEnabled === true)
+  const freshWork = useOfficeStore((s) => offHoursEnabled && hasFreshExplicitWork(s.externalStatus))
+  const contrastMore = offHoursEnabled && typeof window !== 'undefined'
+    && !!window.matchMedia?.('(prefers-contrast: more)')?.matches
+  const { blindFraction, glowScale } = getOffHoursScene({
+    hour, weekday, calmMode, lightingEnabled, reducedMotion, contrastMore, offHoursEnabled,
+  })
+  // Flag off keeps today's hour-only chip; flag on additionally needs fresh explicit work.
+  const showOvertime = hour >= 22 && (!offHoursEnabled || freshWork)
   // AVO-123: theme tint grade. Composes ON TOP of the lighting tint, beneath the agent/status layer.
   // cappedThemeOpacity enforces the per-theme cap + the summed (theme+lighting) budget so the scene
   // is never washed out. Default theme → opacity 0 → no rect.
@@ -1140,20 +1159,20 @@ export default function PixelOffice({ animationQuality = 'full', mode = 'full' }
       <rect x="790" y="0" width="10" height="560" fill={SCENE.outerFrame} />
 
       {/* ═══ ENTRANCE ═══ */}
-      <WallWindow x={18} y={14} w={44} h={28} hour={hour} weather={weather} reducedMotion={weatherReduced} />
-      <WallWindow x={72} y={14} w={44} h={28} hour={hour} weather={weather} reducedMotion={weatherReduced} />
+      <WallWindow x={18} y={14} w={44} h={28} hour={hour} weather={weather} reducedMotion={weatherReduced} blind={blindFraction} />
+      <WallWindow x={72} y={14} w={44} h={28} hour={hour} weather={weather} reducedMotion={weatherReduced} blind={blindFraction} />
       {/* Slice 2: fill the long windowless gap above the gate (owner: 窗戶位置) */}
-      <WallWindow x={158} y={14} w={40} h={28} hour={hour} weather={weather} reducedMotion={weatherReduced} />
+      <WallWindow x={158} y={14} w={40} h={28} hour={hour} weather={weather} reducedMotion={weatherReduced} blind={blindFraction} />
       <GateBooth x={100} y={90} />
       <Plant x={170} y={50} />
       <rect x={65} y={120} width={70} height={12} rx={2} fill="#9B8B6B" opacity="0.7" />
       <text x={100} y={129} textAnchor="middle" fontSize="6.5" fill="#C8A878" fontFamily="monospace" opacity="0.85">WELCOME</text>
 
       {/* ═══ HALLWAY (connecting entrance to meeting room) ═══ */}
-      <WallWindow x={250} y={14} w={44} h={28} hour={hour} weather={weather} reducedMotion={weatherReduced} />
-      <WallWindow x={350} y={14} w={44} h={28} hour={hour} weather={weather} reducedMotion={weatherReduced} />
-      <WallWindow x={450} y={14} w={44} h={28} hour={hour} weather={weather} reducedMotion={weatherReduced} />
-      <WallWindow x={550} y={14} w={44} h={28} hour={hour} weather={weather} reducedMotion={weatherReduced} />
+      <WallWindow x={250} y={14} w={44} h={28} hour={hour} weather={weather} reducedMotion={weatherReduced} blind={blindFraction} />
+      <WallWindow x={350} y={14} w={44} h={28} hour={hour} weather={weather} reducedMotion={weatherReduced} blind={blindFraction} />
+      <WallWindow x={450} y={14} w={44} h={28} hour={hour} weather={weather} reducedMotion={weatherReduced} blind={blindFraction} />
+      <WallWindow x={550} y={14} w={44} h={28} hour={hour} weather={weather} reducedMotion={weatherReduced} blind={blindFraction} />
       {/* Notice board */}
       <rect x={220} y={55} width={50} height={35} rx={2} fill="#8B7355" stroke="#6B5335" strokeWidth="1" />
       <rect x={223} y={58} width={10} height={7} fill="#FFE066" />
@@ -1228,9 +1247,9 @@ export default function PixelOffice({ animationQuality = 'full', mode = 'full' }
       <Rug x={634} y={70} w={150} h={120} color="#7070A0" />
       <MeetingTable x={705} y={162} w={100} h={60} />
       <Plant x={630} y={55} />
-      <WallWindow x={632} y={14} w={44} h={26} hour={hour} weather={weather} reducedMotion={weatherReduced} />
-      <WallWindow x={696} y={14} w={44} h={26} hour={hour} weather={weather} reducedMotion={weatherReduced} />
-      <WallWindow x={744} y={14} w={40} h={26} hour={hour} weather={weather} reducedMotion={weatherReduced} />
+      <WallWindow x={632} y={14} w={44} h={26} hour={hour} weather={weather} reducedMotion={weatherReduced} blind={blindFraction} />
+      <WallWindow x={696} y={14} w={44} h={26} hour={hour} weather={weather} reducedMotion={weatherReduced} blind={blindFraction} />
+      <WallWindow x={744} y={14} w={40} h={26} hour={hour} weather={weather} reducedMotion={weatherReduced} blind={blindFraction} />
       {/* Wall clock (a meeting room has one) — own minute subscription via ClockWidget, mounted IN
           the solid east-divider wall below the door (like the north-wall clock), beside the nook. */}
       <ClockWidget x={610} y={300} r={7} />
@@ -1338,10 +1357,12 @@ export default function PixelOffice({ animationQuality = 'full', mode = 'full' }
           lighting story and halos vanish under reduced-motion/contrast first-run. Fully static. */}
       {lightingEnabled && lightOverlay.opacity > 0 && (
         <g pointerEvents="none">
-          {DESK_DATA.map((d) => (
-            <ellipse key={`lamp-halo-${d.id}`} cx={d.x + 22} cy={d.y + 2} rx={28} ry={12}
-              fill="url(#lamp-halo)" />
-          ))}
+          <GlowScale scale={glowScale}>
+            {DESK_DATA.map((d) => (
+              <ellipse key={`lamp-halo-${d.id}`} cx={d.x + 22} cy={d.y + 2} rx={28} ry={12}
+                fill="url(#lamp-halo)" />
+            ))}
+          </GlowScale>
         </g>
       )}
 
@@ -1361,17 +1382,20 @@ export default function PixelOffice({ animationQuality = 'full', mode = 'full' }
           {DESK_DATA.map((d) => (
             <DeskLamp key={`lamp-${d.id}`} x={d.x + 22} y={d.y - 14} on />
           ))}
+          {/* AVO-201: only the ceiling/lounge glows scale; monitor glow and lamp fixtures stay as they are. */}
+          <GlowScale scale={glowScale}>
           {/* Meeting room ceiling light */}
           <ellipse cx={705} cy={162} rx={60} ry={45} fill="url(#mtg-light)" />
           {/* Breakout-nook ceiling light — lights the lower meeting room at night too */}
           <ellipse cx={705} cy={350} rx={55} ry={42} fill="url(#mtg-light)" />
           {/* Lounge ambient warm light */}
           <ellipse cx={120} cy={480} rx={80} ry={50} fill="url(#lounge-light)" />
+          </GlowScale>
           {/* Late-night OVERTIME indicator (office clock hour ≥ 22). Declutter/calm-tech: a persistent
               CONDITION (it's late) gets a STEADY, muted chip — NOT the old infinite red pulse, which
               read as an alarm that re-fired the eye every 2s. The night lighting already signals late;
               this is a quiet confirmation, not a warning. (Red is reserved for real blocked state.) */}
-          {hour >= 22 && (
+          {showOvertime && (
             <g opacity="0.6">
               <rect x={485} y={142} width={45} height={14} rx={7} fill="#6B5335" />
               <text x={507} y={149} textAnchor="middle" dominantBaseline="middle" fontSize="6.5" fill="#E8D8B0" fontFamily="monospace" fontWeight="bold">
