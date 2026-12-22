@@ -91,7 +91,9 @@ describe("the scheduler's side writes leave a waiting agent alone", () => {
   })
 
   it('has no other write of a behaviour to another agent', () => {
-    const foreign = [...source.matchAll(/setAgentBehavior\((?!id\b)([A-Za-z_.]+)/g)].map((m) => m[1])
-    expect(foreign).toEqual(['targetId'])
+    // First argument of every call, whatever the spacing or quoting; `id` is the agent itself.
+    const firstArgs = [...source.matchAll(/setAgentBehavior\(\s*([^,)\s]+)/g)].map((m) => m[1])
+    expect(firstArgs.length).toBeGreaterThan(1)
+    expect(firstArgs.filter((arg) => arg !== 'id')).toEqual(['targetId'])
   })
 })
