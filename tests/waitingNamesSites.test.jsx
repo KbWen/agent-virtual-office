@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
+import fs from 'node:fs'
+import path from 'node:path'
 import { useOfficeStore } from '../src/systems/store.js'
 import NarrowRoster from '../src/components/NarrowRoster.jsx'
 import { gateTrayLine, GATE_LINE_WIDTH } from '../src/components/PixelOffice.jsx'
@@ -38,25 +40,33 @@ describe('list view team strip', () => {
 
 describe('gate tray line', () => {
   const measure = (s) => [...s].length * 2
-  it('keeps a short line as it is', () => {
-    expect(gateTrayLine('Developer', 'inferred', measure)).toBe('Developer · inferred')
+  // The "inferred" marker is in the tray header once, so a name has the whole line.
+  it('keeps a name that fits as it is', () => {
+    expect(gateTrayLine('Developer', measure)).toBe('Developer')
+    expect(gateTrayLine('Developer (fix/api-timeout)', measure)).toBe('Developer (fix/api-timeout)')
   })
-  it('cuts the name, never the "inferred" marker, to fit the box', () => {
-    const line = gateTrayLine('Developer (abcdefgh…ijklmno)', 'inferred', measure)
-    expect(line).toMatch(/^Developer.*…jklmno\) · inferred$/)
+  it('never cuts the branch: branches that differ anywhere stay different', () => {
+    const narrow = (s) => [...s].length * 2.5
+    const pairs = [
+      ['Developer (fix/api-timeout)', 'Developer (fix/db-timeout)'],
+      ['Developer (feat/alpha-page-v2)', 'Developer (feat/beta-page-v2)'],
+      ['Developer (feature/c…ign-v2)', 'Developer (feature/c…ign-v3)'],
+    ]
+    for (const [a, b] of pairs) {
+      const la = gateTrayLine(a, narrow), lb = gateTrayLine(b, narrow)
+      expect(la).not.toBe(lb)
+      expect(la.endsWith(a.slice(a.indexOf('(')))).toBe(true)
+      expect(narrow(la)).toBeLessThanOrEqual(GATE_LINE_WIDTH)
+    }
+  })
+  it('cuts a long name without a branch at its end', () => {
+    const line = gateTrayLine('A very long custom agent name that cannot fit', measure)
+    expect(line.endsWith('…')).toBe(true)
     expect(measure(line)).toBeLessThanOrEqual(GATE_LINE_WIDTH)
   })
-  // The cut is in the middle: the branch's tail is what tells two worktrees apart.
-  it('keeps the tail of the name, so branches that differ at the end stay different', () => {
-    const v2 = gateTrayLine('Developer (feature/c…ign-v2)', 'inferred', measure)
-    const v3 = gateTrayLine('Developer (feature/c…ign-v3)', 'inferred', measure)
-    expect(v2).not.toBe(v3)
-    expect(v2).toMatch(/^Developer.*…ign-v2\) · inferred$/)
-    expect(v2.match(/…/g)).toHaveLength(1)
-    expect(measure(v2)).toBeLessThanOrEqual(GATE_LINE_WIDTH)
-  })
-  it('falls back to an end cut when even the tail does not fit', () => {
-    const line = gateTrayLine('Developer (feature/c…ign-v2)', 'inferred', (s) => [...s].length * 6)
-    expect(line.endsWith(' · inferred')).toBe(true)
+  it('the tray header carries the inferred marker once', () => {
+    const src = fs.readFileSync(path.resolve('src/components/PixelOffice.jsx'), 'utf8')
+    expect(src).toMatch(/\{label\} · \{t\('ui\.gateInferred', 'inferred'\)\}/)
+    expect(src).toMatch(/gateTrayLine\(agentDisplayName\(id\)\)/)
   })
 })

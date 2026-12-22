@@ -21,6 +21,9 @@ after:   ⚠ Waiting on you: Developer (feat-login), Developer (fix-cart)
 - Used in: the "Waiting on you" strip, the bottom-bar rows, the Activity Feed rows, the inspector's
   dialog label and tooltip, the gate tray line, each agent's `aria-label`, the pair-link label and
   the desktop notification text.
+- Gate tray: the "inferred" marker is in the tray's header once ("Needs your attention · inferred"),
+  so each name has the whole line. If a name still does not fit, the part before `(branch)` is cut and
+  the branch is kept whole.
 - Not used in: the in-scene name pill (the branch badge above it already shows the branch) and the
   inspector header text (the header shows the name only; the inspector's dialog label and tooltip
   carry the branch, and the selected character's branch badge is visible in the scene).

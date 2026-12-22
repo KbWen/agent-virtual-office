@@ -298,19 +298,17 @@ function measureGateLine(s) {
   }
   return gateMeasureCtx ? gateMeasureCtx.measureText(s).width / 10 : [...s].length * 3.6
 }
-// Only the name is cut: the "inferred" marker must stay readable.
-// The cut is in the middle, since a branch's tail is what tells two worktrees apart.
-const GATE_NAME_TAIL = 7
-export function gateTrayLine(name, inferred, measure = measureGateLine) {
-  const suffix = ` · ${inferred}`
-  const budget = GATE_LINE_WIDTH - measure(suffix)
-  if (measure(name) <= budget) return name + suffix
-  const g = Array.from(name)
-  const tail = g.slice(-GATE_NAME_TAIL).join('')
-  let k = 0
-  while (k < g.length - GATE_NAME_TAIL && measure(g.slice(0, k + 1).join('') + '…' + tail) <= budget) k++
-  if (k === 0) return fitBubbleText(name, budget, measure) + suffix
-  return g.slice(0, k).join('').replace(/\s+$/u, '') + '…' + tail + suffix
+// The "inferred" marker is in the tray header once, so a name has the whole line. If it still
+// does not fit, only the part before "(branch)" is cut: the branch tells two worktrees apart.
+export function gateTrayLine(name, measure = measureGateLine) {
+  if (measure(name) <= GATE_LINE_WIDTH) return name
+  const open = name.endsWith(')') ? name.lastIndexOf(' (') : -1
+  if (open > 0) {
+    const branch = name.slice(open)
+    const room = GATE_LINE_WIDTH - measure(branch)
+    if (room >= measure('…')) return fitBubbleText(name.slice(0, open), room, measure) + branch
+  }
+  return fitBubbleText(name, GATE_LINE_WIDTH, measure)
 }
 
 // AVO-107 — gate "waiting" in-tray. HONEST: driven SOLELY by per-agent `awaiting-approval` (an
@@ -358,9 +356,9 @@ function GateWaitingTray() {
       {open && (
         <g transform={`translate(${ax - 2}, ${ay + 14})`}>
           <rect x={0} y={0} width={64} height={7 + names.length * 7} rx={2} fill="#fffdf5" stroke="#cdbf9e" strokeWidth={0.5} />
-          <text x={3} y={5.5} fontSize="4" fill="#6b5a3a" fontWeight="bold">{label}</text>
+          <text x={3} y={5.5} fontSize="4" fill="#6b5a3a" fontWeight="bold">{label} · {t('ui.gateInferred', 'inferred')}</text>
           {names.map((id, i) => (
-            <text key={id} x={3} y={12 + i * 7} fontSize="3.6" fill="#555">{gateTrayLine(agentDisplayName(id), t('ui.gateInferred', 'inferred'))}</text>
+            <text key={id} x={3} y={12 + i * 7} fontSize="3.6" fill="#555">{gateTrayLine(agentDisplayName(id))}</text>
           ))}
         </g>
       )}
