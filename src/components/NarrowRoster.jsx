@@ -154,7 +154,7 @@ function FeedRow({ entry, color, ageMs, now, reducedMotion }) {
     : 'text-gray-600 dark:text-gray-300'
   return (
     <div className="flex items-baseline gap-2 text-[13px] py-1.5 pl-2.5 border-l-2" style={{ borderColor: color, opacity, animation: anim }}>
-      <span className="font-medium text-gray-700 dark:text-gray-200 shrink-0">{charName(entry.agentId)}</span>
+      <span className="font-medium text-gray-700 dark:text-gray-200 shrink-0 min-w-0 max-w-[60%] truncate">{charName(entry.agentId)}</span>
       <span className={`truncate ${tone}`} title={message.title || undefined}>{message.text}</span>
       <span className="ml-auto text-[9px] text-gray-400 shrink-0 tabular-nums">{ago}</span>
     </div>
@@ -220,6 +220,11 @@ export default function NarrowRoster() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [presenceSig])
 
+  // AVO-224: the agent the feed is filtered to can leave the roster (a worktree session ends), taking
+  // the row that would clear the filter with it. Drop the filter then, during render.
+  const focusId = rows.some((r) => r.id === expandedId) ? expandedId : null
+  if (expandedId !== focusId) setExpandedId(focusId)
+
   const sorted = useMemo(() => [...rows].sort(comparePresence), [rows])
   // The sort is tier-stable: blocked pins to the top; everyone else holds a FIXED id order. So
   // `sorted` only re-orders when an agent crosses the blocked boundary — a rare, meaningful event.
@@ -239,11 +244,11 @@ export default function NarrowRoster() {
   // Phase 3: when a row is expanded, FOCUS the feed on that agent (their events only). Tapping
   // the row again clears it (expandedId toggles). Otherwise the feed shows the whole team.
   const feed = useMemo(() => {
-    const scoped = expandedId
-      ? eventFeed.filter((e) => e.agentId === expandedId || e.from === expandedId || e.to === expandedId)
+    const scoped = focusId
+      ? eventFeed.filter((e) => e.agentId === focusId || e.from === focusId || e.to === focusId)
       : eventFeed
     return scoped.slice(0, 18)
-  }, [eventFeed, expandedId])
+  }, [eventFeed, focusId])
 
   // Memoized subagent counts (was an O(rows·helpers) reduce called per row in the render map).
   const subagentCountById = useMemo(() => {
@@ -262,11 +267,14 @@ export default function NarrowRoster() {
     // left/right whitespace the owner flagged; "fill the container" is the web-standard, per spec).
     // A thin dock → tidy single column; a wide pane → full-width rows (the office is the wide view
     // via the hybrid, so the ☰ list filling width here is the honest no-whitespace behavior).
+    // AVO-240: the fixed bottom bar (39px; its taller strip is not shown in this view) overlays the
+    // pane, so pb-11 keeps the whole column above it. The roster scrolls in its own box and the feed
+    // keeps a minimum height; the inner column scrolls only when the window is too short for both.
     <div
-      className="w-full h-full overflow-y-auto bg-gray-50 dark:bg-gray-900 p-2 flex flex-col"
+      className="w-full h-full bg-gray-50 dark:bg-gray-900 p-2 pb-11 flex flex-col"
       data-narrow-roster="1"
     >
-      <div className="w-full min-h-full flex flex-col gap-2">
+      <div className="w-full flex-1 min-h-0 overflow-y-auto flex flex-col gap-2">
       {/* Team pulse header — static tint (no "breathing" per calm-tech). Global token/effort live
           here (team-wide, not per-agent). */}
       <div className="flex items-center justify-between gap-2 px-2 py-1 text-[13px] text-gray-500 dark:text-gray-400">
@@ -317,6 +325,8 @@ export default function NarrowRoster() {
         </div>
       )}
 
+      {/* p-px keeps a focused row's ring from being clipped by the scroll box. */}
+      <div className="min-h-[5rem] overflow-y-auto flex flex-col gap-2 p-px" data-roster-scroll="1">
       {renderRows.map((r) => (
         <ChatCard
           key={r.id}
@@ -333,26 +343,31 @@ export default function NarrowRoster() {
           now={now}
         />
       ))}
+      </div>
 
       {/* Activity feed (Phase 2): the cross-agent "what just happened" stream — real events only
           (organic theater filtered out), newest first, time-decayed. Static here; the rate-limited
           entrance animation is Phase 3. Honest empty states (no nagging void). */}
       {feed.length > 0 ? (
-        <div className="flex-1 min-h-0 flex flex-col mt-1 pt-2 border-t border-gray-200 dark:border-gray-700" data-roster-feed="1">
+        <div className="flex-1 flex flex-col mt-1 pt-2 border-t border-gray-200 dark:border-gray-700" data-roster-feed="1">
           <div className="text-[11px] uppercase text-gray-400 px-1 pb-1">
             {t('chat.activity', 'Activity')}
-            {expandedId && <span className="normal-case text-gray-500"> · {charName(expandedId)}</span>}
+            {focusId && <span className="normal-case text-gray-500"> · {charName(focusId)}</span>}
           </div>
-          <div className="flex flex-col gap-1 overflow-y-auto">
-            {feed.map((e) => (
-              <FeedRow key={e.id} entry={e} color={colorById[e.agentId] || colorById[e.from] || '#888'} ageMs={now - e.timestamp} now={now} reducedMotion={reducedMotion} />
-            ))}
+          {/* The list is out of flow so its entries never add to the block's height: the block
+              stays at header + 96px when squeezed and takes the spare space otherwise. */}
+          <div className="relative flex-1 min-h-[96px]" data-roster-feed-list="1">
+            <div className="absolute inset-0 flex flex-col gap-1 overflow-y-auto">
+              {feed.map((e) => (
+                <FeedRow key={e.id} entry={e} color={colorById[e.agentId] || colorById[e.from] || '#888'} ageMs={now - e.timestamp} now={now} reducedMotion={reducedMotion} />
+              ))}
+            </div>
           </div>
         </div>
       ) : (!quiet && (
         <div className="flex-1 text-[12px] text-center text-gray-400 dark:text-gray-500 mt-1 pt-3 border-t border-gray-200 dark:border-gray-700" data-roster-feed="empty">
-          {expandedId
-            ? `${charName(expandedId)} — ${t('chat.feedEmptyFocused', 'no recent activity')}`
+          {focusId
+            ? `${charName(focusId)} — ${t('chat.feedEmptyFocused', 'no recent activity')}`
             : t('chat.feedEmpty', 'No activity yet — waiting for the team…')}
         </div>
       ))}
