@@ -13,7 +13,7 @@ import { juiceForEvent } from '../systems/eventJuice'
 import { gateWaiting, GATE_SHEET_CAP } from '../systems/reviewGate'
 import { themeOverlay, cappedThemeOpacity } from '../systems/theme'
 import { SCENE, SIGNS } from '../systems/officePalette'
-import { eventName, charName, t, useLocale } from '../i18n'
+import { eventName, agentDisplayName, t, useLocale } from '../i18n'
 import AgentCharacter from './AgentCharacter'
 import PairLinkOverlay from './PairLink'
 import HelperHuddles from './HelperHuddle'
@@ -332,7 +332,7 @@ function GateWaitingTray() {
           <rect x={0} y={0} width={64} height={7 + names.length * 7} rx={2} fill="#fffdf5" stroke="#cdbf9e" strokeWidth={0.5} />
           <text x={3} y={5.5} fontSize="4" fill="#6b5a3a" fontWeight="bold">{label}</text>
           {names.map((id, i) => (
-            <text key={id} x={3} y={12 + i * 7} fontSize="3.6" fill="#555">{charName(id)} · {t('ui.gateInferred', 'inferred')}</text>
+            <text key={id} x={3} y={12 + i * 7} fontSize="3.6" fill="#555">{agentDisplayName(id)} · {t('ui.gateInferred', 'inferred')}</text>
           ))}
         </g>
       )}

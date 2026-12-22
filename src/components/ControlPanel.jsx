@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react'
 import { SETTINGS_POPOVER_STYLE, isOutsideSettings, focusFirstItem, handleSettingsKey } from './settingsPopover'
 import { useShallow } from 'zustand/react/shallow'
 import { useOfficeStore, STATUS_COLORS } from '../systems/store'
-import { behaviorLabel, charName, t, setLocale, availableLocales, useLocale, eventName } from '../i18n'
+import { behaviorLabel, charName, agentDisplayName, t, setLocale, availableLocales, useLocale, eventName } from '../i18n'
 import { requestNotificationPermission, getNotificationState } from '../inference/desktopNotifier'
 import { PET_TYPES } from '../systems/petState.js'
 import { THEMES } from '../systems/theme.js'
@@ -176,7 +176,7 @@ export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
   }
   const lang = useLocale()
   const attention = React.useMemo(
-    () => attentionStripState({ agents: agentList, externalStatus, nameForId: charName }),
+    () => attentionStripState({ agents: agentList, externalStatus, nameForId: agentDisplayName }),
     [agentList, externalStatus, lang]
   )
   const presence = React.useMemo(
@@ -243,7 +243,7 @@ export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
             {agentList.map((agent) => {
               const ext = externalStatus[agent.id]
               return (
-                <div key={agent.id} className="flex items-center gap-0.5 shrink-0" title={`${charName(agent.id)}: ${ext ? (blockedReasonLabel(ext) || taskChipLabel(ext.task) || ext.status) : agent.behavior}`}>
+                <div key={agent.id} className="flex items-center gap-0.5 shrink-0" title={`${agentDisplayName(agent.id)}: ${ext ? (blockedReasonLabel(ext) || taskChipLabel(ext.task) || ext.status) : agent.behavior}`}>
                   <span className="inline-block w-2 h-2 rounded-full" style={{ backgroundColor: agent.color }} />
                   <span className="inline-block w-1 h-1 rounded-full" style={{ backgroundColor: STATUS_COLORS[agent.status] || '#888' }} aria-hidden="true" />
                 </div>
@@ -447,7 +447,7 @@ export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
 
         <div className="flex items-center gap-3 flex-1 overflow-x-auto">
           {presence.rows.map(({ agent, ext, status }) => {
-            const name = charName(agent.id)
+            const name = agentDisplayName(agent.id)
             const label = ext ? agentLineLabel(ext, t) : behaviorLabel(agent.behavior)
             return (
               <div key={agent.id} className="flex items-center gap-1 shrink-0" title={`${name}: ${ext ? (blockedReasonLabel(ext) || taskChipLabel(ext.task) || ext.status) : agent.behavior}`}>

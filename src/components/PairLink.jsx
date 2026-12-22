@@ -1,7 +1,7 @@
 import React from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { useOfficeStore } from '../systems/store.js'
-import { charName, t, useLocale } from '../i18n'
+import { agentDisplayName, t, useLocale } from '../i18n'
 
 /**
  * AVO-106 — co-editing pair overlay (PURE presentational).
@@ -51,6 +51,6 @@ export default function PairLinkOverlay() {
     return { from: a.targetPosition || a.position, to: b.targetPosition || b.position }
   }))
   if (!link || !positions || !positions.from || !positions.to) return null
-  const ariaLabel = `${charName(link.a)} & ${charName(link.b)} — ${t('pairLink.coediting')} ${link.file}`
+  const ariaLabel = `${agentDisplayName(link.a)} & ${agentDisplayName(link.b)} — ${t('pairLink.coediting')} ${link.file}`
   return <PairLink fromPos={positions.from} toPos={positions.to} file={link.file} ariaLabel={ariaLabel} />
 }

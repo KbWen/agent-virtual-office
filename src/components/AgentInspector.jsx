@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef } from 'react'
 import { useOfficeStore, STATUS_COLORS } from '../systems/store'
-import { charName, behaviorLabel, t, useLocale } from '../i18n'
+import { charName, agentDisplayName, behaviorLabel, t, useLocale } from '../i18n'
 import { formatTimeAgo } from '../utils/formatTime'
 import { useNowTick, NOW_TICK_MS } from '../utils/useNowTick'
 import { buildAgentInspectorMeta, fitInspectorName, INSPECTOR_CARD_W, INSPECTOR_NAME_MAX_WIDTH, INSPECTOR_NAME_WEIGHT, INSPECTOR_NAME_X, inspectorTaskLabel, placeInspector, stateDurationLabel } from './agentInspectorModel'
@@ -89,6 +89,7 @@ export default function AgentInspector() {
   if (!selectedAgent || !agent) return null
 
   const name = charName(selectedAgent)
+  const displayName = agentDisplayName(selectedAgent)
   const status = agent.status || 'idle'
   const statusLabel = t(`statusLabels.${status}`, status)
   // AVO-169: inline "how long" for the actionable waiting states (honest, real changedAt, ≥30s only).
@@ -144,7 +145,7 @@ export default function AgentInspector() {
   return (
     <g
       ref={dialogRef}
-      role="dialog" aria-label={name} tabIndex={-1}
+      role="dialog" aria-label={displayName} tabIndex={-1}
       style={{ opacity: 1, transition: 'opacity 0.2s', outline: 'none' }}
       onClick={(e) => e.stopPropagation()}
     >
@@ -176,7 +177,7 @@ export default function AgentInspector() {
         </clipPath>
         <text x={INSPECTOR_NAME_X} y={18} fontSize={CARD.type.name} fontFamily={CARD.font} fontWeight={INSPECTOR_NAME_WEIGHT} fill={CARD.ink}
           clipPath="url(#inspector-name-clip)">
-          <title>{name}</title>
+          <title>{displayName}</title>
           {fitInspectorName(name)}
         </text>
         <g role="button" tabIndex={0} aria-label={t('aria.close', 'Close inspector')}

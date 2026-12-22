@@ -113,9 +113,9 @@ describe('AVO-215 header wiring', () => {
   })
 
   it('draws the fitted name, keeps the full name as tooltip and dialog label, and clips at the budget edge', () => {
-    expect(src).toContain('<title>{name}</title>')
+    expect(src).toContain('<title>{displayName}</title>')
     expect(src).toContain('{fitInspectorName(name)}')
-    expect(src).toContain('role="dialog" aria-label={name}')
+    expect(src).toContain('role="dialog" aria-label={displayName}')
     expect(src).toMatch(/<rect x=\{0\} y=\{0\} width=\{INSPECTOR_NAME_X \+ INSPECTOR_NAME_MAX_WIDTH\}/)
     expect(src).toContain('clipPath="url(#inspector-name-clip)"')
   })
