@@ -15,7 +15,7 @@ describe('list view team strip', () => {
       externalStatus: { [id]: { status: 'blocked' } },
     }))
     const html = renderToStaticMarkup(<NarrowRoster />)
-    expect(html).toContain('(feat-a-very-lon…)')
+    expect(html).toContain('(feat-a-ve…h-name)')
   })
 })
 
