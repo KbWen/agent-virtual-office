@@ -94,6 +94,26 @@ function HealthDot({ dot, reducedMotion, calm }) {
   )
 }
 
+// AVO-239: each name in the "Waiting on you" strip opens that agent. setSelectedAgent toggles, so
+// an already selected agent is left alone.
+export function AttentionNames({ items }) {
+  return items.map((item, i) => (
+    <React.Fragment key={item.id}>
+      {i > 0 && ', '}
+      <button
+        type="button"
+        className="cursor-pointer hover:underline focus-visible:underline"
+        onClick={() => {
+          const state = useOfficeStore.getState()
+          if (state.selectedAgent !== item.id) state.setSelectedAgent(item.id)
+        }}
+      >
+        {item.name}
+      </button>
+    </React.Fragment>
+  ))
+}
+
 export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
   // Return full agent objects so useShallow can compare by reference. Mapping to
   // new projected objects {id,color,behavior,status} on every call means the inner
@@ -235,7 +255,7 @@ export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
             aria-live="polite"
             title={`${t('chat.teamBlocked', 'Waiting on you')}: ${attention.names.join(', ')}`}
           >
-            ⚠ {t('chat.teamBlocked', 'Waiting on you')}: {attention.names.join(', ')}
+            ⚠ {t('chat.teamBlocked', 'Waiting on you')}: <AttentionNames items={attention.items} />
           </div>
         )}
         <div className="flex items-center gap-2">
@@ -436,7 +456,7 @@ export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
           title={`${t('chat.teamBlocked', 'Waiting on you')}: ${attention.names.join(', ')}`}
         >
           <span aria-hidden="true">⚠</span>
-          <span className="truncate">{t('chat.teamBlocked', 'Waiting on you')}: {attention.names.join(', ')}</span>
+          <span className="truncate">{t('chat.teamBlocked', 'Waiting on you')}: <AttentionNames items={attention.items} /></span>
         </div>
       )}
 
