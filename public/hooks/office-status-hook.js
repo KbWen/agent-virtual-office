@@ -1285,6 +1285,11 @@ function helperRemove(helpers, role, agentId) {
   } catch { return Array.isArray(helpers) ? helpers : [] }
 }
 
+// AVO-237: the neutral row for a role whose earlier block or approval request is over.
+function clearedWaitingRole(role) {
+  return { role, task: null, status: 'idle', label: null, hint: null, reasonCode: null, activeFile: null }
+}
+
 // ─── Main ───
 
 function processEvent(event) {
@@ -1665,10 +1670,13 @@ function processEvent(event) {
           const doneAgents = (Array.isArray(data.agents) ? data.agents : [])
             .filter(a => a && typeof a === 'object' && VALID_HOOK_ROLES.includes(a.role))
             .map(a => {
+              // AVO-237: a turn cannot end with a permission prompt still open. A blocked
+              // role is kept: the turn ended on a failure nobody has answered yet.
+              if (a.status === 'awaiting-approval') return clearedWaitingRole(a.role)
               const wasActive = a.status === 'working' || a.status === 'planning'
               const status = wasActive
                 ? 'done'
-                : ['blocked', 'awaiting-approval', 'idle', 'done'].includes(a.status) ? a.status : 'done'
+                : ['blocked', 'idle', 'done'].includes(a.status) ? a.status : 'done'
               return {
                 role: a.role,
                 task: typeof a.task === 'string' ? a.task.slice(0, 200) : null,
@@ -1683,7 +1691,7 @@ function processEvent(event) {
                 activeFile: null,
               }
             })
-          const activeCount = doneAgents.filter(a => a.status === 'blocked' || a.status === 'awaiting-approval').length
+          const activeCount = doneAgents.filter(a => a.status === 'blocked').length
           const output = {
             _seq: nextSeq(),
             _stopped: true,
@@ -1829,6 +1837,14 @@ function processEvent(event) {
     existingWorkflowAgentId = null
     existingWorkflowPromptId = null
     existingHelpers = []
+  }
+
+  // AVO-237: a new prompt is the user's answer to anything an earlier turn left waiting on
+  // them. Within a turn these statuses still clear only on the role's own next event.
+  if (hookEvent === 'UserPromptSubmit') {
+    existing = existing.map(a => (a.status === 'blocked' || a.status === 'awaiting-approval'
+      ? { ...a, ...clearedWaitingRole(a.role) }
+      : a))
   }
 
   // Detect stale workflow from a previous turn. Two conditions that independently indicate
