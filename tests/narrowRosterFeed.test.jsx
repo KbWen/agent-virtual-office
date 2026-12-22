@@ -64,3 +64,18 @@ describe('list view feed filter (AVO-224)', () => {
     expect(setExpandedSpy).toHaveBeenCalledWith(null)
   })
 })
+
+describe('list view layout contract (AVO-240)', () => {
+  it('scrolls the roster in its own box, above the bottom bar', () => {
+    const html = render()
+    expect(html).toMatch(/class="[^"]*\bpb-11\b[^"]*"[^>]*data-narrow-roster/)
+    expect(html).toMatch(/class="[^"]*\bmin-h-\[5rem\][^"]*\boverflow-y-auto\b[^"]*"[^>]*data-roster-scroll/)
+  })
+
+  it('reserves at least 96px for the feed list', () => {
+    const html = render()
+    expect(html).toMatch(/class="[^"]*\bmin-h-\[96px\][^"]*"[^>]*data-roster-feed-list/)
+    // min-h-0 on the feed block is what let it collapse to nothing
+    expect(html).not.toMatch(/class="[^"]*\bmin-h-0\b[^"]*"[^>]*data-roster-feed="1"/)
+  })
+})
