@@ -89,6 +89,14 @@ export function scheduleRemovedWalkAbort(isUnmountedRef, position, abort) {
   })
 }
 
+// Keyboard on a focused agent: Enter = click (inspector + poke), Space = poke only. A held key
+// acts once per press; its auto-repeats are swallowed so they neither re-poke nor scroll the page.
+export function agentKeyAction(e) {
+  if (e.key !== 'Enter' && e.key !== ' ') return null
+  if (e.repeat) return 'ignore'
+  return e.key === 'Enter' ? 'click' : 'poke'
+}
+
 export function collectArrivalNudgeClaims(agents, id) {
   const blockers = []
   const claims = []
@@ -1603,8 +1611,11 @@ function AgentCharacter({ agent }) {
   // on every one of those frames; useCallback keeps one closure for the lifetime.
   // Enter = click (inspector + poke); Space = poke-only (re-poke without toggling inspector).
   const handleKeyDown = useCallback((e) => {
-    if (e.key === 'Enter') { e.preventDefault(); handleClick(e) }
-    else if (e.key === ' ') { e.preventDefault(); firePoke() }
+    const action = agentKeyAction(e)
+    if (!action) return
+    e.preventDefault()
+    if (action === 'click') handleClick(e)
+    else if (action === 'poke') firePoke()
   }, [handleClick, firePoke])
 
   const state = agentState || {}

@@ -1,6 +1,41 @@
 import { classifyTask } from '../systems/classify.js'
+import { CARD } from '../systems/officePalette.js'
+import { fitBubbleText } from './BehaviorBubble.jsx'
 import { formatTimeAgo } from '../utils/formatTime'
 import { BLOCKED_FAMILY } from '../systems/constants.js'  // AVO-181: single source for the blocked family
+
+// AVO-215: header name fit. SVG <text> has no text-overflow, so a long name is cut by WIDTH with the
+// same fit the speech bubbles use (fitBubbleText: real canvas measurement, grapheme-safe ellipsis),
+// measured in the header's own font. The budget ends 4 units before the close target's hit rect.
+export const INSPECTOR_CARD_W = 200
+export const INSPECTOR_NAME_X = 10
+const CLOSE_RIGHT_INSET = 9.5      // close hit rect: x = W - 9.5 - closeHitSize / 2
+const NAME_CLOSE_GAP = 4
+export const INSPECTOR_NAME_MAX_WIDTH =
+  INSPECTOR_CARD_W - CLOSE_RIGHT_INSET - CARD.closeHitSize / 2 - NAME_CLOSE_GAP - INSPECTOR_NAME_X
+export const INSPECTOR_NAME_WEIGHT = 600
+// The canvas font string for exactly the header <text> — one source, so the measurement cannot drift.
+export const INSPECTOR_NAME_FONT = `${INSPECTOR_NAME_WEIGHT} ${CARD.type.name}px ${CARD.font}`
+
+// Fallback when there is no canvas (tests, SSR): wide scripts ~1 em, everything else ~0.62 em.
+function estimateInspectorName(s) {
+  let w = 0
+  for (const ch of s) w += (ch.codePointAt(0) > 0x2e7f ? 1 : 0.62) * CARD.type.name
+  return w
+}
+let nameMeasureCtx = null
+function measureInspectorName(s) {
+  if (typeof document === 'undefined') return estimateInspectorName(s)
+  if (nameMeasureCtx === null) {
+    nameMeasureCtx = document.createElement('canvas').getContext('2d') || false
+    if (nameMeasureCtx) nameMeasureCtx.font = INSPECTOR_NAME_FONT
+  }
+  return nameMeasureCtx ? nameMeasureCtx.measureText(s).width : estimateInspectorName(s)
+}
+export function fitInspectorName(name, maxWidth = INSPECTOR_NAME_MAX_WIDTH, measure = measureInspectorName) {
+  if (name === null || name === undefined || name === '') return ''
+  return fitBubbleText(String(name), maxWidth, measure)
+}
 
 // The single line of "what is this agent doing" the inspector shows. The hook's
 // human `label` ("✏️ 改 App.jsx", "❌ npm test failed") is richest, so it wins.

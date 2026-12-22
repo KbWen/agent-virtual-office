@@ -1,4 +1,8 @@
-import { afterAll, afterEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
+
+// Spawns real node processes / does real file I/O per case; under a loaded full-suite run on
+// Windows that exceeds vitest's 5 s default. The ceiling changes no assertion.
+vi.setConfig({ testTimeout: 60_000 })
 import { execFileSync, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'

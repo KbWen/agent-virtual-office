@@ -222,11 +222,13 @@ it('executes both adapters from an extracted npm tarball without repository impo
   const npmCli = npmCandidates.find(candidate => fs.existsSync(candidate))
   expect(npmCli, 'installed npm CLI is required for the package boundary test').toBeTruthy()
   const packed = spawnSync(process.execPath, [npmCli, 'pack', '--ignore-scripts', '--json', '--pack-destination', scratch], {
-    cwd: ROOT, encoding: 'utf8', timeout: 20_000, windowsHide: true,
+    cwd: ROOT, encoding: 'utf8', timeout: 90_000, windowsHide: true,  // npm start-up alone can take 8 s+ on Windows
   })
   expect(packed.status, 'npm pack must succeed without lifecycle scripts').toBe(0)
   const archive = path.join(scratch, JSON.parse(packed.stdout)[0].filename)
-  const extracted = spawnSync('tar', ['-xf', archive, '-C', scratch], { encoding: 'utf8', timeout: 10_000, windowsHide: true })
+  // Relative archive name with cwd = scratch: GNU tar (Git for Windows) reads the colon in an absolute
+  // "C:\\..." archive path as a remote host and exits 128; bsdtar and Linux tar accept either form.
+  const extracted = spawnSync('tar', ['-xf', path.basename(archive)], { cwd: scratch, encoding: 'utf8', timeout: 30_000, windowsHide: true })
   expect(extracted.status, 'system tar must extract the locally created package').toBe(0)
   const runtime = path.join(scratch, 'package')
   const project = path.join(scratch, 'project')
@@ -269,4 +271,4 @@ it('executes both adapters from an extracted npm tarball without repository impo
   const merged = scanAndMerge(status, project)
   expect(merged.sessionCount).toBe(2)
   expect(merged.agents.every(agent => agent.status === 'working')).toBe(true)
-}, 35_000)
+}, 150_000)

@@ -3,7 +3,7 @@ import { useOfficeStore, STATUS_COLORS } from '../systems/store'
 import { charName, behaviorLabel, t, useLocale } from '../i18n'
 import { formatTimeAgo } from '../utils/formatTime'
 import { useNowTick, NOW_TICK_MS } from '../utils/useNowTick'
-import { buildAgentInspectorMeta, inspectorTaskLabel, placeInspector, stateDurationLabel } from './agentInspectorModel'
+import { buildAgentInspectorMeta, fitInspectorName, INSPECTOR_CARD_W, INSPECTOR_NAME_MAX_WIDTH, INSPECTOR_NAME_WEIGHT, INSPECTOR_NAME_X, inspectorTaskLabel, placeInspector, stateDurationLabel } from './agentInspectorModel'
 import { CARD } from '../systems/officePalette'
 import { findInspectorOpener, focusElement, restoreInspectorFocus } from './inspectorFocus'
 
@@ -130,7 +130,7 @@ export default function AgentInspector() {
   }
 
   // Panel dimensions — expand for metadata and activity rows
-  const W = 200, H = contentBottomY + 16
+  const W = INSPECTOR_CARD_W, H = contentBottomY + 16
   // POINT 2: scale the whole popover by `s` so its text stays readable when the office is small.
   // REV-01: placed above the agent and clamped (SCALED footprint) inside the live viewBox — the full
   // 800×560 office or a panel crop — shrinking `s` only if the card could not fit there at all.
@@ -168,8 +168,16 @@ export default function AgentInspector() {
             name in readable ink. Rounded top corners follow the card radius. */}
         <path d={`M0 ${CARD.headerHeight} V${cornerR} A${cornerR} ${cornerR} 0 0 1 ${cornerR} 0 H${W - cornerR} A${cornerR} ${cornerR} 0 0 1 ${W} ${cornerR} V${CARD.headerHeight} Z`}
           fill={color} opacity={CARD.headerTintOpacity} />
-        <text x={10} y={18} fontSize={CARD.type.name} fontFamily={CARD.font} fontWeight="600" fill={CARD.ink}>
-          {name}
+        {/* AVO-215: a long name ends in an ellipsis before the close target (width-fitted like the speech
+            bubbles); the clip is the hard edge where no canvas measurement exists. The full name stays on
+            the dialog label and the tooltip. */}
+        <clipPath id="inspector-name-clip">
+          <rect x={0} y={0} width={INSPECTOR_NAME_X + INSPECTOR_NAME_MAX_WIDTH} height={CARD.headerHeight} />
+        </clipPath>
+        <text x={INSPECTOR_NAME_X} y={18} fontSize={CARD.type.name} fontFamily={CARD.font} fontWeight={INSPECTOR_NAME_WEIGHT} fill={CARD.ink}
+          clipPath="url(#inspector-name-clip)">
+          <title>{name}</title>
+          {fitInspectorName(name)}
         </text>
         <g role="button" tabIndex={0} aria-label={t('aria.close', 'Close inspector')}
           onClick={clearSelectedAgent}

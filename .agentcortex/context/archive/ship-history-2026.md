@@ -1194,3 +1194,9 @@ Rotated 1 additional entry on 2026-12-16 (SSoT Update Sequence 170 -> 171).
 ### Ship-fix-seated-chair-back-2026-11-09
 - Quick-win after owner review: seated agents get a low chair back drawn in front of the body (Classic rounded, Pixel stepped), so the waist clip no longer reads as a cut-off half body. Presentation only.
 - Tests: focused 37/37 + full suite in clean worktree; live capture of all 7 desks in both appearances (docs/reviews/2026-11-08-pixel-phase1/seated-chair-back-before-after.jpg).
+
+Rotated 1 additional entry on 2026-12-22 (SSoT Update Sequence 171 -> 172).
+
+### Ship-chore-release-v1.7.0-2026-11-09
+- Release v1.7.0: optional Pixel appearance, seated working view, honesty-gated signature poses, visitor routes on shared navigation (#267), seated chair back (#268) + distribution-provenance docs (#266). package.json and both package-lock version fields 1.6.14 -> 1.7.0; CHANGELOG narrative.
+- Tag, GitHub Release and release-PR merge are recorded externally, not assumed here. No npm publication.

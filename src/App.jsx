@@ -24,6 +24,8 @@ export default function App() {
       // An interactive control owns keys it has already handled (e.g. squeeze/pet).
       if (e.defaultPrevented) return
       if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return
+      // Ctrl/Cmd/Alt chords belong to the browser or shell (Ctrl+L focuses the address bar).
+      if (e.ctrlKey || e.metaKey || e.altKey) return
       if (e.key === ' ') {
         // Leave native activation to focused controls; Space pauses the background.
         if (e.target.tagName === 'BUTTON' || e.target.tagName === 'SELECT' ||
