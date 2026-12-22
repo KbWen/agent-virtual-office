@@ -6,7 +6,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { normalizePost, nextSeq, VALID_ROLES, VALID_STATUSES } from './src/utils/statusContract.mjs'
-import { scanAndMerge, getSessionStats, resolveProjectRoot, STALE_MS } from './src/server/scanSessions.mjs'
+import { scanAndMerge, getSessionStats, resolveProjectRoot, readPackagedHookVersion, STALE_MS } from './src/server/scanSessions.mjs'
+import { startStatusSweep } from './src/server/sweepStatusDir.mjs'
 import { startAntigravityWatcher } from './src/server/antigravityWatcher.mjs'
 import { parseAllowedHostsEnv } from './src/utils/hostAllowlist.mjs'
 
@@ -70,6 +71,7 @@ const HOOK_ACTIVE_MS = 10_000
 // root when launched via bin/cli.js (and therefore npx), so it cannot be used here —
 // see resolveProjectRoot() in src/server/scanSessions.mjs.
 const PROJECT_ROOT = resolveProjectRoot()
+const PACKAGED_HOOK_VERSION = readPackagedHookVersion()
 
 const LOOPBACK_ORIGIN_RE = /^https?:\/\/(localhost|127(?:\.\d{1,3}){3}|\[::1\])(?::\d+)?$/i
 
@@ -224,6 +226,8 @@ function officeStatusPlugin() {
         process.off('exit', stopAntigravity)
       }
       server.httpServer?.once('close', stopAntigravity)
+      const stopSweep = startStatusSweep(STATUS_DIR)
+      server.httpServer?.once('close', stopSweep)
       process.once('SIGTERM', stopAntigravity)
       process.once('exit', stopAntigravity)
       server.middlewares.use('/api/status', (req, res, next) => {
@@ -703,7 +707,7 @@ function officeStatusPlugin() {
           res.setHeader('Allow', 'GET, HEAD, OPTIONS')
           res.statusCode = 405; res.end(JSON.stringify({ error: 'Method not allowed' })); return
         }
-        const stats = getSessionStats(path.dirname(statusPath), PROJECT_ROOT)
+        const stats = getSessionStats(path.dirname(statusPath), PROJECT_ROOT, PACKAGED_HOOK_VERSION)
         res.end(JSON.stringify({ ok: true, uptime: Math.floor(process.uptime()), ...stats }))
       })
 
@@ -808,8 +812,16 @@ function fileWatcherFallbackPlugin() {
     } catch {}
   }
 
+  // Extra chokidar ignore for the project tree, filled in by configureServer below. The
+  // array is read when Vite creates its watcher, before the project root is added to it.
+  let ignoreInProject = () => false
+
   return {
     name: 'office-file-watcher-fallback',
+    config() {
+      if (FILE_WATCHER_DISABLED) return
+      return { server: { watch: { ignored: [(file) => ignoreInProject(file)] } } }
+    },
     configureServer(server) {
       // Measurement runs opt out entirely: see OFFICE_DISABLE_FILE_WATCHER above.
       if (FILE_WATCHER_DISABLED) return
@@ -822,7 +834,10 @@ function fileWatcherFallbackPlugin() {
       // then shows up in ANY project's office (scanSessions.mjs's strict pass admits a bare,
       // no-_cwd office-status.json unconditionally). Only react to edits actually inside the
       // project this dev server is serving.
-      const projectRoot = path.resolve(server.config.root)
+      // The user's project, NOT server.config.root: started through bin/cli.js the Vite root
+      // is the package folder, where the user never edits anything.
+      const projectRoot = path.resolve(PROJECT_ROOT)
+      const viteRoot = path.resolve(server.config.root)
       const projectRootLower = isWin ? projectRoot.toLowerCase() : projectRoot
       function isUnderProjectRoot(file) {
         const resolved = path.resolve(file)
@@ -850,7 +865,29 @@ function fileWatcherFallbackPlugin() {
       function hasIgnoredSegment(resolvedFile) {
         return path.relative(projectRoot, resolvedFile).split(path.sep).some((seg) => IGNORED_SEGMENTS.has(seg))
       }
-      // Watch project source files for changes (Vite's watcher covers src/)
+      // Vite's watcher covers only its own root, so add the project when it lies elsewhere.
+      // Never the home folder, a filesystem root or anything above the home folder: a
+      // recursive watch over those stalls the server.
+      const homeFromProject = path.relative(projectRoot, os.homedir())
+      const tooBroad = !homeFromProject.startsWith('..') && !path.isAbsolute(homeFromProject)
+      const isInside = (dir, file) => {
+        const rel = path.relative(dir, file)
+        return !rel.startsWith('..') && !path.isAbsolute(rel)
+      }
+      if (tooBroad) {
+        console.warn('  File watcher: not watching a project folder that contains the home folder.')
+      } else if (!isInside(viteRoot, projectRoot)) {
+        ignoreInProject = (file) => {
+          const resolved = path.resolve(file)
+          if (resolved === projectRoot || !isInside(projectRoot, resolved) || isInside(viteRoot, resolved)) return false
+          if (hasIgnoredSegment(resolved) || isUnderStatusDir(resolved)) return true
+          // A link could lead anywhere, the status dir included.
+          try { return fs.lstatSync(resolved).isSymbolicLink() } catch { return false }
+        }
+        server.watcher.add(projectRoot)
+      }
+
+      // Watch project source files for changes
       const onFallbackChange = (file) => {
         if (!isUnderProjectRoot(file)) return
         if (isUnderStatusDir(file)) return
