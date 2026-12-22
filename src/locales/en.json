@@ -132,7 +132,7 @@
     "done": "Done",
     "idle": "Idle",
     "planning": "Planning",
-    "awaiting-approval": "Awaiting approval",
+    "awaiting-approval": "Waiting for approval",
     "thinking": "Thinking"
   },
   "skillBubbles": {

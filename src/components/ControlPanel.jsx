@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react'
 import { SETTINGS_POPOVER_STYLE, isOutsideSettings, focusFirstItem, handleSettingsKey } from './settingsPopover'
 import { useShallow } from 'zustand/react/shallow'
 import { useOfficeStore, STATUS_COLORS } from '../systems/store'
-import { behaviorLabel, charName, t, setLocale, availableLocales, useLocale, eventName } from '../i18n'
+import { behaviorLabel, charName, agentDisplayName, t, setLocale, availableLocales, useLocale, eventName } from '../i18n'
 import { requestNotificationPermission, getNotificationState } from '../inference/desktopNotifier'
 import { PET_TYPES } from '../systems/petState.js'
 import { THEMES } from '../systems/theme.js'
@@ -16,7 +16,7 @@ const statusOptions = ['idle', 'working', 'blocked', 'done']
 // existing importers (NarrowRoster, tests). NOTE: `export { x } from './m'` alone re-exports without
 // binding x into THIS module's scope — the component's internal calls would then crash with
 // "x is not defined" (regression caught only by actually loading the page).
-import { taskChipLabel, blockedReasonLabel, blockedReasonGlyph, formatTokens, agentLineLabel, attentionStripState, controlPanelPresenceRows, shouldShowWatchdogDiag, isRafDebugEnabled, healthDotState, healthDotDetail } from './controlPanelLabels.js'
+import { taskChipLabel, blockedReasonLabel, blockedReasonGlyph, formatTokens, agentLineLabel, attentionStripState, controlPanelPresenceRows, shouldShowWatchdogDiag, isRafDebugEnabled, healthDotState, healthDotDetail, labelToneForStatus } from './controlPanelLabels.js'
 import { requestAppearance } from '../systems/characterAppearance'
 import { safeGet, safeSet } from '../utils/safeStorage.js'
 import { useOfficeAppearance } from './CharacterBody.jsx'
@@ -92,6 +92,26 @@ function HealthDot({ dot, reducedMotion, calm }) {
       )}
     </div>
   )
+}
+
+// AVO-239: each name in the "Waiting on you" strip opens that agent. setSelectedAgent toggles, so
+// an already selected agent is left alone.
+export function AttentionNames({ items }) {
+  return items.map((item, i) => (
+    <React.Fragment key={item.id}>
+      {i > 0 && ', '}
+      <button
+        type="button"
+        className="cursor-pointer hover:underline focus-visible:underline"
+        onClick={() => {
+          const state = useOfficeStore.getState()
+          if (state.selectedAgent !== item.id) state.setSelectedAgent(item.id)
+        }}
+      >
+        {item.name}
+      </button>
+    </React.Fragment>
+  ))
 }
 
 export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
@@ -176,7 +196,7 @@ export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
   }
   const lang = useLocale()
   const attention = React.useMemo(
-    () => attentionStripState({ agents: agentList, externalStatus, nameForId: charName }),
+    () => attentionStripState({ agents: agentList, externalStatus, nameForId: agentDisplayName }),
     [agentList, externalStatus, lang]
   )
   const presence = React.useMemo(
@@ -235,7 +255,7 @@ export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
             aria-live="polite"
             title={`${t('chat.teamBlocked', 'Waiting on you')}: ${attention.names.join(', ')}`}
           >
-            ⚠ {t('chat.teamBlocked', 'Waiting on you')}: {attention.names.join(', ')}
+            ⚠ {t('chat.teamBlocked', 'Waiting on you')}: <AttentionNames items={attention.items} />
           </div>
         )}
         <div className="flex items-center gap-2">
@@ -243,7 +263,7 @@ export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
             {agentList.map((agent) => {
               const ext = externalStatus[agent.id]
               return (
-                <div key={agent.id} className="flex items-center gap-0.5 shrink-0" title={`${charName(agent.id)}: ${ext ? (blockedReasonLabel(ext) || taskChipLabel(ext.task) || ext.status) : agent.behavior}`}>
+                <div key={agent.id} className="flex items-center gap-0.5 shrink-0" title={`${agentDisplayName(agent.id)}: ${ext ? (blockedReasonLabel(ext) || taskChipLabel(ext.task) || ext.status) : agent.behavior}`}>
                   <span className="inline-block w-2 h-2 rounded-full" style={{ backgroundColor: agent.color }} />
                   <span className="inline-block w-1 h-1 rounded-full" style={{ backgroundColor: STATUS_COLORS[agent.status] || '#888' }} aria-hidden="true" />
                 </div>
@@ -436,7 +456,7 @@ export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
           title={`${t('chat.teamBlocked', 'Waiting on you')}: ${attention.names.join(', ')}`}
         >
           <span aria-hidden="true">⚠</span>
-          <span className="truncate">{t('chat.teamBlocked', 'Waiting on you')}: {attention.names.join(', ')}</span>
+          <span className="truncate">{t('chat.teamBlocked', 'Waiting on you')}: <AttentionNames items={attention.items} /></span>
         </div>
       )}
 
@@ -447,8 +467,9 @@ export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
 
         <div className="flex items-center gap-3 flex-1 overflow-x-auto">
           {presence.rows.map(({ agent, ext, status }) => {
-            const name = charName(agent.id)
-            const label = ext ? agentLineLabel(ext, t) : behaviorLabel(agent.behavior)
+            const name = agentDisplayName(agent.id)
+            const attentionRow = status === 'blocked' || status === 'awaiting-approval'
+            const label = ext || attentionRow ? agentLineLabel({ ...ext, status }, t) : behaviorLabel(agent.behavior)
             return (
               <div key={agent.id} className="flex items-center gap-1 shrink-0" title={`${name}: ${ext ? (blockedReasonLabel(ext) || taskChipLabel(ext.task) || ext.status) : agent.behavior}`}>
                 <span className="inline-block w-2.5 h-2.5 rounded-full border border-white/50" style={{ backgroundColor: agent.color }} />
@@ -457,7 +478,7 @@ export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
                 {ext && blockedReasonGlyph(ext) && (
                   <span aria-hidden="true" title={blockedReasonLabel(ext) || ''}>{blockedReasonGlyph(ext)}</span>
                 )}
-                <span className={ext ? 'text-emerald-600 dark:text-emerald-400 font-medium' : 'text-gray-500 dark:text-gray-400'}>{label}</span>
+                <span className={ext || attentionRow ? `${labelToneForStatus(status)} font-medium` : 'text-gray-500 dark:text-gray-400'}>{label}</span>
                 <span className="inline-block w-1.5 h-1.5 rounded-full ml-0.5" style={{ backgroundColor: STATUS_COLORS[status] || '#888' }} aria-hidden="true" />
                 <span className="sr-only">{status}</span>
               </div>

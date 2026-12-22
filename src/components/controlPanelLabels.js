@@ -53,16 +53,30 @@ export function formatTokens(n) {
 // The single label a ControlPanel agent row shows. AVO-110: for a blocked agent it is the localized
 // REASON label derived from the structured reasonCode token (claims only what the signal proves —
 // "Test run" / "卡在測試執行", never "test failed"), NOT a re-parse of the raw ext.label. Otherwise:
-// the collapsed tool chip, then the localized status word. `t` is the i18n lookup.
+// the collapsed tool chip, then the localized status word. AVO-238: awaiting-approval shows the
+// status word, since a tool chip reads like work in progress. `t` is the i18n lookup.
 export function agentLineLabel(ext, t) {
   if (!ext) return null
   if (ext.status === 'blocked') {
     const { reason } = classifyBlockedReason(ext.reasonCode)
     return t(`blockedReason.${reason}.label`, t('statusLabels.blocked', 'Blocked'))
   }
-  return taskChipLabel(ext.task)
+  return (ext.status !== 'awaiting-approval' && taskChipLabel(ext.task))
     || t(`statusLabels.${ext.status}`, ext.status)
 }
+
+// AVO-238: bar label colour by status. Colour only backs up the label words, glyph and sr-only text.
+const LABEL_TONE = Object.freeze({
+  blocked:             'text-red-600 dark:text-red-400',
+  'awaiting-approval': 'text-blue-600 dark:text-blue-400',
+})
+export function labelToneForStatus(status) {
+  return LABEL_TONE[status] || 'text-emerald-600 dark:text-emerald-400'
+}
+
+// AVO-238: rows that need a human lead the bar, so they are not scrolled out of a narrow window.
+const ROW_RANK = Object.freeze({ blocked: 0, 'awaiting-approval': 1 })
+const rowRank = (row) => ROW_RANK[row.status] ?? 2
 
 // Persistent action strip: surface only honest human-action states. This mirrors the roster's
 // team strip without importing UI code: blocked and awaiting-approval need attention; workflow
@@ -98,6 +112,7 @@ export function controlPanelPresenceRows({ agents = [], externalStatus = {} } = 
     const hasSignal = !!(ext?.task || ext?.label || ext?.reasonCode)
     if (status !== 'idle' || hasSignal) rows.push({ agent, ext, status })
   }
+  rows.sort((a, b) => rowRank(a) - rowRank(b))  // stable: today's order inside each group
   return {
     rows,
     quietCount: Math.max(0, source.filter((agent) => agent?.id).length - rows.length),

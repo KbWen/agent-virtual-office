@@ -24,7 +24,7 @@
  * environments without Notification or window, the module never throws and
  * polling becomes a no-op.
  */
-import { t, charName } from '../i18n.js'
+import { t, agentDisplayName } from '../i18n.js'
 import { recurringInfo } from '../systems/recurringFailure.js'
 import { BLOCKED_FAMILY } from '../systems/constants.js'  // AVO-181: single source for the blocked family
 
@@ -81,7 +81,7 @@ function isTabHidden() {
 function fireNotification(agentId) {
   if (typeof Notification === 'undefined' || typeof window === 'undefined') return
   if (Notification.permission !== 'granted') return
-  const name = charName(agentId)
+  const name = agentDisplayName(agentId)
   const title = t('notify.blockedTitle', 'Agent stuck')
   const body  = t('notify.blockedBody', '{0} has been blocked for 30+ seconds')
     .replace('{0}', name)
@@ -108,7 +108,7 @@ function fireNotification(agentId) {
 function fireRecurringNotification(agentId, reasonCode) {
   if (typeof Notification === 'undefined' || typeof window === 'undefined') return
   if (Notification.permission !== 'granted') return
-  const name = charName(agentId)
+  const name = agentDisplayName(agentId)
   const title = t('recurringFailure.notifyTitle', 'Recurring failure')
   const body  = t('recurringFailure.notifyBody', '{0} keeps hitting the same kind of failure').replace('{0}', name)
   try {

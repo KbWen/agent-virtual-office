@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react'
 import { useOfficeStore, STATUS_COLORS } from '../systems/store.js'
 import { getNextBehavior } from '../systems/behaviorEngine'
 import { getTargetForBehavior, pickSocialTarget, calcFacing, calculateJourney, needsLocationChange, HOME_POSITIONS, resolveClaimAwareHomePosition, resolveFocusFacing, SOCIAL_BEHAVIORS, visuallyOverlapping, avoidOverlap } from '../systems/movementSystem'
-import { eventBubble, charName, useLocale, t } from '../i18n'
+import { eventBubble, charName, agentDisplayName, useLocale, t } from '../i18n'
 import { BlockedReasonBadge } from './blockedReasonBadge'
 import { recurringInfo } from '../systems/recurringFailure'
 import { selectVisibleBubbles, BUBBLE_VISIBLE_CAP } from '../systems/bubbleVisibility.js'
@@ -1647,7 +1647,7 @@ function AgentCharacter({ agent }) {
       data-agent-status={state.status || 'idle'}
       data-agent-behavior={state.behavior || 'idle'}
       data-supervising={hasActiveHelper ? '1' : '0'}
-      role="button" aria-label={`${name} — ${t(`statusLabels.${state.status || 'idle'}`, state.status || 'idle')}`} tabIndex={0}
+      role="button" aria-label={`${agentDisplayName(id)} — ${t(`statusLabels.${state.status || 'idle'}`, state.status || 'idle')}`} tabIndex={0}
       onKeyDown={handleKeyDown}>
       {/* AVO-158 Poke: a brief in-place acknowledge bob, additive on top of the base
           translate/scale. key={seq} remounts per poke so each click replays. Reduced-motion
