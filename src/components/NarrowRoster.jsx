@@ -143,7 +143,7 @@ function FeedRow({ entry, color, ageMs, now, reducedMotion }) {
   if (entry.type === 'handoff') {
     return (
       <div className="flex items-baseline gap-2 text-[13px] py-1 pl-2 border-l-2" style={{ borderColor: color, opacity, animation: anim }}>
-        <span className="text-gray-600 dark:text-gray-300 truncate">{charName(entry.from)} <span className="text-gray-400">→</span> {charName(entry.to)}</span>
+        <span className="text-gray-600 dark:text-gray-300 truncate">{agentDisplayName(entry.from)} <span className="text-gray-400">→</span> {agentDisplayName(entry.to)}</span>
         <span className="ml-auto text-[10px] text-gray-400 shrink-0 tabular-nums">{ago}</span>
       </div>
     )
@@ -154,7 +154,7 @@ function FeedRow({ entry, color, ageMs, now, reducedMotion }) {
     : 'text-gray-600 dark:text-gray-300'
   return (
     <div className="flex items-baseline gap-2 text-[13px] py-1.5 pl-2.5 border-l-2" style={{ borderColor: color, opacity, animation: anim }}>
-      <span className="font-medium text-gray-700 dark:text-gray-200 shrink-0 min-w-0 max-w-[60%] truncate">{charName(entry.agentId)}</span>
+      <span className="font-medium text-gray-700 dark:text-gray-200 shrink-0 min-w-0 max-w-[60%] truncate">{agentDisplayName(entry.agentId)}</span>
       <span className={`truncate ${tone}`} title={message.title || undefined}>{message.text}</span>
       <span className="ml-auto text-[9px] text-gray-400 shrink-0 tabular-nums">{ago}</span>
     </div>
@@ -352,7 +352,7 @@ export default function NarrowRoster() {
         <div className="flex-1 flex flex-col mt-1 pt-2 [@media(max-height:480px)]:mt-0 [@media(max-height:480px)]:pt-1 border-t border-gray-200 dark:border-gray-700" data-roster-feed="1">
           <div className="text-[11px] uppercase text-gray-400 px-1 pb-1">
             {t('chat.activity', 'Activity')}
-            {focusId && <span className="normal-case text-gray-500"> · {charName(focusId)}</span>}
+            {focusId && <span className="normal-case text-gray-500"> · {agentDisplayName(focusId)}</span>}
           </div>
           {/* The list is out of flow so its entries never add to the block's height: the block
               stays at header + the minimum when squeezed and takes the spare space otherwise.
@@ -368,7 +368,7 @@ export default function NarrowRoster() {
       ) : (!quiet && (
         <div className="flex-1 text-[12px] text-center text-gray-400 dark:text-gray-500 mt-1 pt-3 border-t border-gray-200 dark:border-gray-700" data-roster-feed="empty">
           {focusId
-            ? `${charName(focusId)} — ${t('chat.feedEmptyFocused', 'no recent activity')}`
+            ? `${agentDisplayName(focusId)} — ${t('chat.feedEmptyFocused', 'no recent activity')}`
             : t('chat.feedEmpty', 'No activity yet — waiting for the team…')}
         </div>
       ))}

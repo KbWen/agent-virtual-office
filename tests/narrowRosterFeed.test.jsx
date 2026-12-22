@@ -94,6 +94,19 @@ describe('list view at short window heights', () => {
 })
 
 describe('list view feed rows', () => {
+  // Two worktree sessions of one role must not read as the same name (AVO-223).
+  it('names the branch of a worktree agent in status and handoff rows', () => {
+    fakeState.eventFeed = [
+      entry('e1', 'feat-login~dev', 'edit one'),
+      entry('e2', 'fix-cart~dev', 'run two'),
+      { id: 'e3', type: 'handoff', from: 'feat-login~dev', to: 'fix-cart~dev', timestamp: Date.now() },
+    ]
+    const feed = feedOf(render())
+    expect(feed).toContain('>Developer (feat-login)</span>')
+    expect(feed).toContain('>Developer (fix-cart)</span>')
+    expect(feed).toMatch(/Developer \(feat-login\)(<!-- -->)? <span[^>]*>→<\/span> (<!-- -->)?Developer \(fix-cart\)/)
+  })
+
   it('lets a long agent name truncate so the time stays in the row', () => {
     const html = render()
     expect(feedOf(html)).toMatch(new RegExp(`class="[^"]*\\bmin-w-0\\b[^"]*\\btruncate\\b[^"]*"[^>]*>${charName('dev')}<`))
