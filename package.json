@@ -1,6 +1,6 @@
 {
   "name": "agent-virtual-office",
-  "version": "1.7.4",
+  "version": "1.7.5",
   "description": "Pixel-art virtual office that visualizes your AI coding agents in real time — Claude Code, Codex, Gemini CLI, or any tool that can POST status. Pure SVG, zero backend, runs locally.",
   "main": "bin/cli.js",
   "bin": {
@@ -71,12 +71,12 @@
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "tailwindcss": "^4.3.3",
-    "vite": "^8.2.4",
+    "vite": "~8.2.6",
     "zustand": "^5.0.15"
   },
   "devDependencies": {
     "playwright": "^1.62.1",
-    "vitest": "^4.1.11"
+    "vitest": "^4.1.12"
   },
   "overrides": {
     "esbuild": "^0.28.1",

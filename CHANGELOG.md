@@ -5,6 +5,42 @@ live in `docs/specs/_shipped-log.md`; this file is the high-level story.
 
 Format loosely follows [Keep a Changelog](https://keepachangelog.com).
 
+## v1.7.5 — 2026-12-22 — The office opens promptly on a long-used machine, and long names fit
+
+### Fixed
+
+- **The office no longer stalls at startup on a machine with a long Claude Code history.** The
+  default launch handed the whole `~/.claude` folder, with every transcript in it, to a recursive
+  file watcher. On a machine with 6,612 folders and 32,507 files there, the server needed 26 s to
+  start listening and page requests then timed out for over a minute. It now watches only the
+  top level of that folder, where the status files are, as `serve` already did. Measured after the fix on the
+  same machine: listening in 1.3 s and every request answered, the same as with an empty folder.
+  Status updates still arrive live. (#284)
+- **Long agent names fit inside the inspector.** A long custom name ran past the close button. It
+  is now cut to the measured width with an ellipsis, in Latin and CJK alike; hover shows the full
+  name. (#283)
+- **The Activity Feed stays inside a short window.** In a window about 360 px tall the expanded
+  feed ran under the bottom bar and its last entries could not be reached. Its height now follows
+  the space above the bar, including the "Waiting on you" strip. (#283)
+- **Browser shortcuts no longer trigger office shortcuts.** Ctrl+L also switched the office
+  language, and Ctrl+Space or Alt+Space toggled pause. Key presses with Ctrl, Cmd or Alt are now
+  left to the browser. (#283)
+- **Holding Space or Enter on a focused agent acts once.** Key repeat used to poke the agent, or
+  open and close its inspector, many times a second. (#283)
+
+### Security
+
+- **Vite updated to 8.2.6**, past a critical advisory for its development server
+  (GHSA-p4f5-76q4-ffq7). The default launch runs that server, so this applies to everyone who
+  starts the office with `npx`. Vitest, used only for the project's own tests, moves to 4.1.12
+  past two moderate advisories. `npm audit` now reports no advisories. (#284)
+
+### Changed
+
+- **Off-hours lighting is included but switched off.** A quiet night and weekend look (a softer
+  room glow, drawn blinds) is in the code behind a setting that is off. Nothing looks different in
+  this release; it will be turned on only after its look is approved. (#283)
+
 ## v1.7.4 — 2026-12-16 — Desktop worktree sessions get their own character, and Codex gets a token meter
 
 ### Added

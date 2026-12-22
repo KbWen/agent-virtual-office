@@ -14,7 +14,7 @@
   - Workflows & Policies: `.agent/workflows/*.md`, `.agent/rules/*.md`
 - **Last Updated**: 2026-12-22T09:20:37Z
 - **Last Verified**: 2026-12-22
-- **Update Sequence**: 172
+- **Update Sequence**: 173
 - **ADR Index**:
   - docs/adr/ADR-001-vnext-self-managed-architecture.md — vNext self-managed AI architecture
   - docs/adr/ADR-002-multi-worktree-session-design.md — multi-worktree session isolation design
@@ -29,7 +29,7 @@
   - docs/adr/ADR-011-signal-driven-planning-location.md — Accepted 2026-10-19: narrowly scoped real-planning location intent; applies_to: planningPod/store/movementSystem/AgentCharacter
   - .agentcortex/adr/ADR-001-vnext-self-managed-architecture.md — framework scaffold mirror of ADR-001
 - **Active Backlog**: `docs/specs/_product-backlog.md`
-  - **As of 2026-12-22** the backlog file is the count of record, not this paragraph: 23 open rows after the tidy of that day (order of work and owner decisions are at the top of the file; delivered rows and the 2026-06-19 sections were rotated to `_shipped-log.md`). AVO-201 is In Progress (runtime merged behind `offHoursEnabled=false`, owner capture approval pending); AVO-222 (status from session logs) is the proposed next large item. The 2026-06-15 line below is history.
+  - **As of 2026-12-22** the backlog file is the count of record, not this paragraph: 26 open rows after the v1.7.5 hotfix of that day (23 after the tidy, plus AVO-234 to AVO-236 found while fixing AVO-232 and AVO-233; order of work and owner decisions are at the top of the file; delivered rows and the 2026-06-19 sections were rotated to `_shipped-log.md`). AVO-201 is In Progress (runtime merged behind `offHoursEnabled=false`, owner capture approval pending); AVO-222 (status from session logs) is the proposed next large item. The 2026-06-15 line below is history.
   - **As of 2026-06-15 cleanup** — **no-"Deferred" hygiene rule**: every item is DO / REFINE / CLOSE, never parked. **3 open on-mission items**: AVO-160 (sprite-asset pipeline, P3) · AVO-124 (sprite cosmetics, P3) · AVO-141 (comms rail optimization, P2). 54 Done/Shipped rows rotated to `_shipped-log.md` (AVO-101+ wave). **11 items Cancelled**: 7 off-mission per **ADR-006** (cost/observability/analytics out of scope) + AVO-142/144 (rejected by ADR-005/004) + AVO-112 (eureka cascade — honesty flaw: real eureka can't cluster in 10s) + AVO-137 (density-layer — glance-default already shipped, zen far-view not a target). Drift reconciled: AVO-147 stale-"In Progress"→Done, AVO-120 stale-"Pending"→Cancelled. The highest next-value work (sprite ART, dialogue/text 台詞文字) is intentionally **unticketed** until scoped — do not backfill busywork (REDUCE-not-add). Pre-AVO historical notes below retained for provenance only.
   - 15 features across 5 themes (historical, pre-AVO): 辦公室生命感、資訊密度、互動性、整合延伸、視覺升級
   - **Done (branch `fix/agent-inspector-hooks-crash`, 2026-04-02)**:
@@ -158,6 +158,11 @@
 
 ## Ship History
 
+### Ship-fix-vite-security-v1.7.5-2026-12-22
+- Hotfix and release v1.7.5 (#284): Vite 8.2.4 to 8.2.6 past the critical dev-server advisory GHSA-p4f5-76q4-ffq7 and Vitest 4.1.11 to 4.1.12 (`npm audit` reports 0), held on the 8.2 line because Vite 8.4 allows one dev server per project folder (AVO-235); the dev server now watches the status dir with a non-recursive `fs.watch` instead of Vite's recursive watcher (AVO-233, a startup stall on a large `~/.claude`, found while verifying the update); version 1.7.5 in package.json and both lockfile fields; the CHANGELOG entry covers this PR and the #283 wave.
+- Verification: 189 files / 3236 tests passed with two workers (four-worker runs on a CPU held at 100% by another process failed one to three timing tests, a different set each run, each green alone: AVO-236); build and bundle budget PASS (+1.87%); render, panel and pack smoke PASS; real status dir probe before and after (listening 25.8 s to 1.3 s, longest event-loop stall 62.8 s to 1.1 s) and 60 SSE pushes in 45 s after; test F-5 fails on the old code. Merge, tag and GitHub Release are recorded externally, not assumed here. No npm publication.
+- Backlog: AVO-232 and AVO-233 shipped; AVO-234 (the default launch never prunes status files), AVO-235 and AVO-236 added; 26 open rows.
+
 ### Ship-claude-hopeful-mahavira-1c200c-2026-12-22
 - Feature wave: AVO-201 runtime behind `offHoursEnabled=false` (quiet night/weekend blinds clipped inside each window, softer room glow, OVERTIME chip only with fresh real work; flag off is today's office); AVO-215 inspector header name cut by measured width before the close target; AVO-216 Activity Feed bounded above the control bar including its "Waiting on you" strip; review of v1.7.1..v1.7.4 fixed Ctrl/Cmd/Alt chords acting as office shortcuts (AVO-218), key-repeat re-poking a focused agent (AVO-219) and load-sensitive test timeouts plus a non-portable tar call (AVO-220); AVO-221 recorded.
 - Verification: 189 files / 3235 tests passed, build and bundle budget PASS (+1.91%); headless Chrome before/after measurements for AVO-215/216 and `scripts/verify-off-hours.mjs` over 4 views x 4 scenarios (docs/reviews/2026-12-22-wave/). Not done: owner approval of the off-hours look (very faint at normal size), flag enablement, merge and release are not assumed here.
@@ -195,9 +200,6 @@
 - Quick-win shipped: AVO-207 increment 2 -- every Pixel role walks with a reviewed side cycle. Arch/Dev from single-frame waves (near/far tone fix on Arch f2 and Dev f2/f3 shoes; Dev hair specks cleared); PM from walk sheet 7b (rounder face) and QA/Ops/Designer/Gate from walk sheet 7c (PM sheet redrawn per role): 50-grid sheets uniformly scaled to the master height plus a near/far tone swap -- owner-approved exceptions, recipe in PROVENANCE. Walking up/down reuses the side cycle on the last left/right side; recipe halo rule (Res byte-identical). Commit 3035711 + the follow-up commit on this branch (stacked on PR #273). Owner approved each look on the live server.
 - Tests: full suite PASS except the pre-existing Windows tar failure (load-sensitive watcher/hook tests pass alone); new state-matrix test (role x status x behavior x motion: one view by fixed priority; mirror, bob and seat clip only where they belong); build + budget PASS (+1.05%); live: every role cycles walk-side-0..3 (mirrored left) and the action poses/back view show on a staged all-working server.
 
-### Ship-claude-gemini-image-quota-character-actions-23ad2f-2026-11-14
-- Feature shipped: AVO-207 increment 1 — Res walks with a reviewed 4-frame side cycle in the Pixel appearance (mirrored for left; up/down, reduced motion and incomplete sets keep the front master; Classic unchanged) + deterministic raw-frame derivation recipe with a mandatory --review overlay. PR #273 (6b41b58, 9e0484d). Owner approved the same-state before/after.
-- Tests: 3109 PASS / 1 pre-existing Windows tar failure (also on main); build + budget PASS; independent red-team review PASS (M1/L2/L3 fixed, M2/M3 gated by overlay review, L1 recorded).
 
 ## Spec Index Archive
 

@@ -1200,3 +1200,9 @@ Rotated 1 additional entry on 2026-12-22 (SSoT Update Sequence 171 -> 172).
 ### Ship-chore-release-v1.7.0-2026-11-09
 - Release v1.7.0: optional Pixel appearance, seated working view, honesty-gated signature poses, visitor routes on shared navigation (#267), seated chair back (#268) + distribution-provenance docs (#266). package.json and both package-lock version fields 1.6.14 -> 1.7.0; CHANGELOG narrative.
 - Tag, GitHub Release and release-PR merge are recorded externally, not assumed here. No npm publication.
+
+Rotated 1 additional entry on 2026-12-22 (SSoT Update Sequence 172 -> 173).
+
+### Ship-claude-gemini-image-quota-character-actions-23ad2f-2026-11-14
+- Feature shipped: AVO-207 increment 1 — Res walks with a reviewed 4-frame side cycle in the Pixel appearance (mirrored for left; up/down, reduced motion and incomplete sets keep the front master; Classic unchanged) + deterministic raw-frame derivation recipe with a mandatory --review overlay. PR #273 (6b41b58, 9e0484d). Owner approved the same-state before/after.
+- Tests: 3109 PASS / 1 pre-existing Windows tar failure (also on main); build + budget PASS; independent red-team review PASS (M1/L2/L3 fixed, M2/M3 gated by overlay review, L1 recorded).
