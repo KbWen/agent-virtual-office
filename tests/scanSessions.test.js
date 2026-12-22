@@ -975,6 +975,24 @@ describe('getSessionStats health fields', () => {
     })
   })
 
+  it('watching is null for the home folder or a folder above it, symlinked or not', () => {
+    const home = path.join(dir, 'users', 'someone')
+    fs.mkdirSync(path.join(home, 'code'), { recursive: true })
+    const alias = path.join(dir, 'alias')
+    fs.symlinkSync(home, alias)
+    vi.stubEnv('HOME', home)
+    vi.stubEnv('USERPROFILE', home)
+    try {
+      for (const root of [home, `${home}${path.sep}`, alias, path.dirname(home), path.parse(home).root]) {
+        expect(getSessionStats(dir, root).watching, root).toBeNull()
+      }
+      expect(getSessionStats(dir, path.join(home, 'code')).watching).toBe('code')
+      expect(getSessionStats(dir, path.join(dir, 'users', 'some')).watching).toBe('some')
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it('no Claude session: other writers never count', () => {
     for (const source of ['file-watcher', 'codex-cli', 'gemini-cli']) session(source, { source })
     session('foreign', { _cwd: os.homedir() })
