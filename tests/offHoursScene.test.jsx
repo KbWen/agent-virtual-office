@@ -54,6 +54,9 @@ describe('flag off equals baseline (hard constraint)', () => {
       expect(count(ref, BLIND)).toBe(0)
       expect(glowWrap(ref, '0.7')).toBe(false)
       expect(glowWrap(ref, '0.85')).toBe(false)
+      // No trace of the feature at all: no glow wrapper at any scale, no clip definition.
+      expect(ref).not.toContain('data-off-hours-glow')
+      expect(ref).not.toContain('blind-clip-')
     }
   }, 120_000)
   it('keeps today\'s hour-only OVERTIME chip when the flag is off, even with no work', () => {

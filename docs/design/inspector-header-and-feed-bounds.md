@@ -20,9 +20,10 @@ card, 200 local units wide (unchanged)
 
 - The name is drawn on one line and ends before the close target with a 4-unit gap. A name that does
   not fit is cut and ends in `…`. Font size, weight, colour and position are unchanged.
-- Width is estimated per character (CJK, full-width and emoji count as one em; Latin capitals and
-  wide letters more than narrow ones), so a CJK name is cut earlier than a Latin name of the same
-  length. The estimate errs on the short side: the drawn name never reaches the close target.
+- The cut is by measured width in the header's own font (the same fit the speech bubbles use), never
+  by character count, so a CJK or all-capitals name is cut earlier than a narrow Latin name of the
+  same length, and an emoji sequence is never split. A clip at the same edge is the hard stop where
+  no measurement is available.
 - The full name stays on the dialog's accessible name and is added as a `<title>` on the header text
   (hover tooltip). The close target keeps its size and position.
 - A name that fits is rendered exactly as before, character for character.
@@ -47,5 +48,7 @@ window (any height)
   the bottom control bar. It never drops below one and a half rows, so a row and the hint of a next
   one stay visible.
 - In a window tall enough for 16rem the feed looks exactly as it does today.
+- The space reserved for the bottom control bar is its taller form, with the "Waiting on you" strip
+  that appears while an agent is blocked.
 - Checks: with 20 entries at 640x360 and 320x300 the last row can be scrolled into view and the feed
-  panel's bottom edge stays above the bottom control bar.
+  panel's bottom edge stays above the bottom control bar, with and without a blocked agent.

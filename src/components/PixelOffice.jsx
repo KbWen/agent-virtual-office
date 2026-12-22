@@ -916,8 +916,17 @@ export default function PixelOffice({ animationQuality = 'full', mode = 'full' }
   const calmMode = useOfficeStore((s) => s.officeCalm?.mode)
   const offHoursEnabled = useOfficeStore((s) => s.experienceFlags?.offHoursEnabled === true)
   const freshWork = useOfficeStore((s) => offHoursEnabled && hasFreshExplicitWork(s.externalStatus))
-  const contrastMore = offHoursEnabled && typeof window !== 'undefined'
-    && !!window.matchMedia?.('(prefers-contrast: more)')?.matches
+  // High contrast removes the treatment as soon as the preference changes, not at the next render.
+  const [contrastMore, setContrastMore] = useState(() => typeof window !== 'undefined'
+    && !!window.matchMedia?.('(prefers-contrast: more)')?.matches)
+  useEffect(() => {
+    const mq = offHoursEnabled && window.matchMedia?.('(prefers-contrast: more)')
+    if (!mq?.addEventListener) return
+    const sync = () => setContrastMore(mq.matches)
+    sync()
+    mq.addEventListener('change', sync)
+    return () => mq.removeEventListener('change', sync)
+  }, [offHoursEnabled])
   const { blindFraction, glowScale } = getOffHoursScene({
     hour, weekday, calmMode, lightingEnabled, reducedMotion, contrastMore, offHoursEnabled,
   })

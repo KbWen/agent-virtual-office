@@ -226,7 +226,9 @@ it('executes both adapters from an extracted npm tarball without repository impo
   })
   expect(packed.status, 'npm pack must succeed without lifecycle scripts').toBe(0)
   const archive = path.join(scratch, JSON.parse(packed.stdout)[0].filename)
-  const extracted = spawnSync('tar', ['-xf', archive, '-C', scratch], { encoding: 'utf8', timeout: 30_000, windowsHide: true })
+  // Relative archive name with cwd = scratch: GNU tar (Git for Windows) reads the colon in an absolute
+  // "C:\\..." archive path as a remote host and exits 128; bsdtar and Linux tar accept either form.
+  const extracted = spawnSync('tar', ['-xf', path.basename(archive)], { cwd: scratch, encoding: 'utf8', timeout: 30_000, windowsHide: true })
   expect(extracted.status, 'system tar must extract the locally created package').toBe(0)
   const runtime = path.join(scratch, 'package')
   const project = path.join(scratch, 'project')

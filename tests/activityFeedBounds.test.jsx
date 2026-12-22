@@ -19,9 +19,12 @@ describe('AVO-216 — ActivityFeed list bounds', () => {
     useOfficeStore.setState({ eventFeed, rosterMode: false })
     const html = renderToStaticMarkup(<ActivityFeed mode="full" />)
     expect(html).toContain('overflow-y-auto')
-    const m = html.match(/class="overflow-y-auto" style="([^"]*)"/)
+    // max-h-64 stays as the fallback where the dvh expression is not understood.
+    const m = html.match(/class="max-h-64 overflow-y-auto" style="([^"]*)"/)
     expect(m).not.toBeNull()
     expect(m[1]).toMatch(/max-height:[^;]*100dvh/)
     expect(m[1]).toContain('16rem')
+    // 11rem: sized for the control bar WITH its "Waiting on you" strip (68px measured), not the bare 39px bar.
+    expect(m[1]).toContain('100dvh - 11rem')
   })
 })

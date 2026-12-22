@@ -325,18 +325,18 @@ This watches for file changes and automatically updates the office.
 
 ## Multi-Worktree Support
 
-Running multiple worktrees in parallel? Each worktree's agent appears as a separate character in the lobby:
+Sessions running in different git worktrees of the same repository all appear in one office,
+wherever the office was started (the main checkout or any worktree). Each session is its own
+character; in list view its row shows the session's branch.
 
-```bash
-# Worktree 1: main project
-git worktree add ../feat-auth feat/auth
-cd ../feat-auth && npx github:KbWen/agent-virtual-office --port=5175
+- **Claude Code CLI.** A session started inside a worktree shows up next to the sessions from the
+  main checkout, and the other way round (v1.7.3).
+- **Claude desktop app.** The app runs hooks from the main checkout, so each session records its own
+  checkout once, on its first event, and keeps its own status file for the rest of the session. A
+  later `cd` does not move it (v1.7.4).
+- Other repositories, other clones of the same repository, and submodules stay separate.
 
-# Worktree 2: current project (different port, same office view)
-# Both worktrees share the same ~/.claude/ directory but are isolated by branch slug
-```
-
-Open `http://localhost:5174?session=feat-auth` to see the characters from a specific session. The office shows one representative per active worktree.
+There is nothing to configure per worktree: no extra port and no URL parameter.
 
 ---
 

@@ -3,7 +3,7 @@ import { useOfficeStore, STATUS_COLORS } from '../systems/store'
 import { charName, behaviorLabel, t, useLocale } from '../i18n'
 import { formatTimeAgo } from '../utils/formatTime'
 import { useNowTick, NOW_TICK_MS } from '../utils/useNowTick'
-import { buildAgentInspectorMeta, fitInspectorName, INSPECTOR_CARD_W, INSPECTOR_NAME_MAX_WIDTH, INSPECTOR_NAME_X, inspectorTaskLabel, placeInspector, stateDurationLabel } from './agentInspectorModel'
+import { buildAgentInspectorMeta, fitInspectorName, INSPECTOR_CARD_W, INSPECTOR_NAME_MAX_WIDTH, INSPECTOR_NAME_WEIGHT, INSPECTOR_NAME_X, inspectorTaskLabel, placeInspector, stateDurationLabel } from './agentInspectorModel'
 import { CARD } from '../systems/officePalette'
 import { findInspectorOpener, focusElement, restoreInspectorFocus } from './inspectorFocus'
 
@@ -168,12 +168,13 @@ export default function AgentInspector() {
             name in readable ink. Rounded top corners follow the card radius. */}
         <path d={`M0 ${CARD.headerHeight} V${cornerR} A${cornerR} ${cornerR} 0 0 1 ${cornerR} 0 H${W - cornerR} A${cornerR} ${cornerR} 0 0 1 ${W} ${cornerR} V${CARD.headerHeight} Z`}
           fill={color} opacity={CARD.headerTintOpacity} />
-        {/* AVO-215: a long name ends in an ellipsis before the close target; the clip is the hard edge
-            for fonts wider than the estimate. The full name stays on the dialog label and the tooltip. */}
+        {/* AVO-215: a long name ends in an ellipsis before the close target (width-fitted like the speech
+            bubbles); the clip is the hard edge where no canvas measurement exists. The full name stays on
+            the dialog label and the tooltip. */}
         <clipPath id="inspector-name-clip">
           <rect x={0} y={0} width={INSPECTOR_NAME_X + INSPECTOR_NAME_MAX_WIDTH} height={CARD.headerHeight} />
         </clipPath>
-        <text x={INSPECTOR_NAME_X} y={18} fontSize={CARD.type.name} fontFamily={CARD.font} fontWeight="600" fill={CARD.ink}
+        <text x={INSPECTOR_NAME_X} y={18} fontSize={CARD.type.name} fontFamily={CARD.font} fontWeight={INSPECTOR_NAME_WEIGHT} fill={CARD.ink}
           clipPath="url(#inspector-name-clip)">
           <title>{name}</title>
           {fitInspectorName(name)}

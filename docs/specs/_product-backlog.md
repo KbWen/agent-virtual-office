@@ -2,7 +2,7 @@
 status: living
 title: Agent Virtual Office — Product Backlog
 created: 2026-05-29
-last_updated: 2026-12-04
+last_updated: 2026-12-22
 ---
 
 # Agent Virtual Office — Product Backlog
@@ -35,13 +35,12 @@ last_updated: 2026-12-04
 | AVO-205 | Accurate delivered-state resume pointers and planning-checkout provenance | review-finding | tech-debt | P2 | Draft pending publication | quick-win | Pending | Audit F-06; owner-aware correction using actual delivery evidence; preserve untracked approved AVO-199/200/201 bundle and manifest. |
 | AVO-204 | Soak timing/report truth, forced visitor coverage and watcher-test stability | review-finding | ci-infra | P2 | Draft pending publication | feature | Pending | Audit F-04/F-05; measurement foundation first, forced rendered visitor scenarios after AVO-202; unchanged coverage thresholds. |
 | AVO-203 | Procedural character action, direction and narrow-view readability | review-finding | vibe-rebalance | P2 | Draft pending publication | feature | Pending | Audit F-01/F-02/F-03; preserve scene geometry and existing quiet controls; draft design; follows stable visitor/test baseline, not dependent on PNG pipeline. |
-| AVO-201 | Real-clock quiet night/weekend window and existing-light polish | product | vibe-rebalance | P3 | docs/specs/avo-201-real-clock-off-hours.md | feature | Pending | Plan frozen and design approved; requires AVO-199 quiet state; no added furniture; runtime not started. |
+| AVO-201 | Real-clock quiet night/weekend window and existing-light polish | product | vibe-rebalance | P3 | docs/specs/avo-201-real-clock-off-hours.md | feature | In Progress | Runtime delivered 2026-12-22 behind `offHoursEnabled` (default `false`, so today's office is unchanged): partial blinds and softer room glow only when the office is quiet at night or on a weekend, and the OVERTIME chip only with fresh real work. Remaining: the owner approves the captures in `docs/reviews/2026-12-22-wave/` before the flag is turned on (at normal zoom the treatment is very faint, so the approval may ask for a stronger one); with the flag on, the chip can outlive expired work by up to one clock tick (about 60 s). |
 | AVO-200 | Signal-driven single planning seat in the existing meeting room | product | real-ai-behavior | P3 | docs/specs/avo-200-planning-pod-meeting-room.md | architecture-change | Pending | Plan frozen; ADR-011 and design accepted; after AVO-199 shared rollout config; runtime not started. |
 | AVO-207 | Pixel gait cycles and further reviewed views | product | brand | P3 | docs/specs/avo-207-pixel-walk-cycles.md | feature | In Progress | Increment 1 shipped in PR #273 (2026-11-14): walk-cycle mechanism, derivation recipe (`scripts/pixel_walk_derive.py`, `--review` overlay required) and Res's cycle. Remaining: other roles' cycles after Gemini fix waves 5A/5B pass per-role review (frames must match the master natively; no resizing), then boss/dog/cat. Increment 2 shipped (2026-11-14/15, stacked on PR #273): all eight roles walk (PM/QA/Ops/Designer/Gate from 2x2 walk sheets, uniformly scaled; near/far tone swap), vertical walking reuses the side cycle, halo rule. Remaining: boss/dog/cat; optional sheet-based redo of back/action views. |
 | AVO-124 | Agent appearance customization (sprite cosmetics — hats/accessories/outfits) | product | brand | P3 | — | feature | Pending | AVO-160 for PNG path |
 | AVO-211 | Run a focused Windows CLI smoke job in CI | infra | ci-infra | P3 | — | quick-win | Pending | [CI](../../.github/workflows/ci.yml#L9) currently runs the product jobs on Ubuntu. The [pack smoke spec](npm-pack-install-smoke.md) scoped Windows to local verification. Reuse the existing Windows-aware setup, uninstall, and hook fixtures in a small `windows-latest` job with isolated temporary config directories. |
-| AVO-215 | Fit long custom names inside the agent inspector header | review-finding | ui-rendering | P3 | — | quick-win | Pending | Source repro: an 80-character `?agents=` name reaches the [200-unit SVG card](../../src/components/AgentInspector.jsx#L121) and renders as [unbounded header text](../../src/components/AgentInspector.jsx#L157). Check a long Latin and CJK name in full and panel views. Keep the close target clear and the full name available to assistive technology. |
-| AVO-216 | Keep the expanded Activity Feed scrollable in short windows | review-finding | ui-rendering | P3 | — | quick-win | Pending | Source review: the [floating feed](../../src/components/ActivityFeed.jsx#L47) sits below a fixed toggle and header, but its list uses a fixed `max-h-64` rather than the remaining height. Verify a 20-entry feed at 640×360 and 320×300 reaches its last row without covering the bottom controls. |
+| AVO-221 | Keep a launch record intact on filesystems without hard links | review-finding | tech-debt | P3 | — | quick-win | Pending | Review 2026-12-22 of the v1.7.3/v1.7.4 hook changes: where hard links are unavailable the launch record is written in place, so a crash mid-write can leave a truncated record and that session stays hidden until the 30-day prune. Write to a temporary name and rename, and treat an unparseable record as missing. While there, confirm whether a reused session id can stay pinned to a deleted worktree. No report from a real install yet. |
 
 ---
 
@@ -51,6 +50,11 @@ last_updated: 2026-12-04
 
 | # | Feature | Kind | Labels | Priority | Spec File | Tier | Status | Dependencies |
 |---|---------|------|--------|----------|-----------|------|--------|--------------|
+| AVO-215 | Fit long custom names inside the agent inspector header | review-finding | ui-rendering | P3 | docs/design/inspector-header-and-feed-bounds.md | quick-win | Shipped | Shipped 2026-12-22: the header name is cut by measured width in its own font (the speech-bubble fit) and ends in an ellipsis at least 4 units before the close target; the full name stays on the dialog label and a tooltip. Measured in headless Chrome, full and panel views: an 80-character Latin name ran 211 units past the close target before, and now stops 4 units short of it; CJK 13 units short. |
+| AVO-216 | Keep the expanded Activity Feed scrollable in short windows | review-finding | ui-rendering | P3 | docs/design/inspector-header-and-feed-bounds.md | quick-win | Shipped | Shipped 2026-12-22: the list height is bounded by the space above the bottom control bar, sized for the bar with its "Waiting on you" strip. Measured with 20 entries: at 640x360 the panel covered the bar by 34 px before and now ends 9 px above it even with a blocked agent; at 320x300 the last row is reachable; unchanged at 1280x800. |
+| AVO-218 | Do not treat Ctrl/Cmd/Alt chords as office shortcuts | review-finding | info-density | P3 | — | quick-win | Shipped | Shipped 2026-12-22 (found in the review of v1.7.2-v1.7.4 changes): Ctrl+L (browser address bar) also switched the office language, and Ctrl/Alt+Space toggled pause. Chords with Ctrl, Cmd or Alt are now ignored. |
+| AVO-219 | Poke a focused agent once per key press | review-finding | info-density | P3 | — | quick-win | Shipped | Shipped 2026-12-22 (same review): holding Space or Enter on a focused agent re-poked or re-toggled the inspector on every key repeat. The first press acts; repeats are swallowed and do not scroll the page. |
+| AVO-220 | Stop slow-machine timeouts from failing process and filesystem tests | review-finding | ci-infra | P3 | — | quick-win | Shipped | Shipped 2026-12-22: the long-standing "Windows tar" failure was two things in `tests/googleAdaptersServerIntegration.test.js`: `npm pack` passing its 20 s limit under load, and Git for Windows tar reading `C:` in the archive path as a remote host (exit 128). Extraction now uses a relative archive name; five other spawn-heavy files get a 60 s ceiling. No assertion changed. |
 | AVO-214 | Prevent held keyboard shortcuts from toggling repeatedly | review-finding | info-density | P3 | — | quick-win | Shipped | v1.7.2: held Space and L act once per press; focused controls retain native Space behavior. |
 | AVO-217 | Keep confirmed agent history visible after ambient activity | review-finding | real-ai-behavior | P3 | — | quick-win | Shipped | v1.7.2: confirmed inspector history survives 50 ambient entries; current behavior remains visible. |
 | AVO-208 | Make the Settings gear toggle reliably and restore keyboard focus | review-finding | info-density | P2 | — | quick-win | Shipped | Shipped 2026-11-22 (PR #276): the gear counts as inside for click-outside, so its second click closes; open focuses the first menu item; Escape closes and returns focus to the gear and stops there, so an inspector underneath stays open. Verified in headless Chrome. |
@@ -244,6 +248,10 @@ last_updated: 2026-12-04
 ---
 
 ## Source Summary
+
+### Review of the v1.7.2-v1.7.4 changes on 2026-12-22
+
+Three read-only review passes (hooks/server/CLI, client, test health and docs) over the changes since v1.7.1, each finding re-checked against the source before acting. Fixed in the same wave: AVO-218, AVO-219, AVO-220, and the outdated multi-worktree section of `docs/INTEGRATIONS.md`. Recorded: AVO-221. One reported finding was wrong and dropped: status files are pruned (the server removes slugged status files older than one hour). PRs #279, #280 and #281 (v1.7.3 and v1.7.4) were hook and release deliveries without backlog rows; their record is the changelog.
 
 ### Worktree, inspector, and short-window sweep on 2026-11-11
 

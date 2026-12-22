@@ -90,3 +90,13 @@ source_spec: docs/specs/avo-199-all-quiet-calm-state.md
 source_sha: 41b81c7c8b9f72ec24366ab9d2d7c4e385c043ef
 
 - Cross-reference: docs/architecture/office-runtime.log.md, AVO-199 entry dated 2026-10-21; authoritative decisions are consolidated there.
+
+### [ui-rendering][2026-12-22][claude/hopeful-mahavira-1c200c]
+source_spec: docs/specs/avo-201-real-clock-off-hours.md
+source: docs/design/inspector-header-and-feed-bounds.md (AVO-215, AVO-216)
+
+- [CONSTRAINT] Every single-line SVG label that can carry user text is fitted by measured width in its own font through the shared `fitBubbleText`; the inspector header name now follows the speech-bubble rule. A per-character width table was tried first and dropped: it has to be calibrated per font and still needs a clip.
+- [CONSTRAINT] A floating panel's height budget reserves the tallest form of what it must not cover. The Activity Feed reserves the control bar WITH its "Waiting on you" strip (68 px), because the bare bar (39 px) is the less important case to keep clear.
+- [DECISION] Off-hours treatment (AVO-201) is a pure function of `{hour, weekday, calm mode, flag, accessibility}` drawn beneath the agent layer: blinds are clipped inside each existing window and glow scaling wraps only room lights. Monitor glow and desk lamps are never scaled, because they read as work.
+- [CONSTRAINT] A media-query preference that must remove a visual treatment at once owns a change listener; reading `matchMedia` during render only updates at the next unrelated re-render.
+- [TRADEOFF] With the off-hours flag on, the OVERTIME chip may outlive expired work by up to one clock tick (about 60 s); no dedicated expiry timer was added for a decorative chip.

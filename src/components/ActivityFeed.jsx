@@ -14,10 +14,13 @@ const typeIcons = {
 
 // AVO-216: the list scrolls inside the space left above the bottom control bar. Offsets above/below it:
 // top-3 0.75rem + toggle 2.5rem + gap (mt-2) 0.5rem + feed header 2.3rem (py-2.5 1.25rem + text-xs line
-// 1rem + 1px border) + control bar 3.6rem (py-1.5 + 1px border + up to 2 wrapped text-xs lines at narrow
-// widths) + 0.25rem breathing room = 9.9rem, rounded up to 10rem. Cap stays today's 16rem; floor 4rem is
-// about 1.5 rows. Inline style (not a Tailwind arbitrary value), same approach as SETTINGS_POPOVER_STYLE.
-const FEED_LIST_STYLE = { maxHeight: 'max(4rem, min(16rem, calc(100dvh - 10rem)))' }
+// 1rem + 1px border) + control bar 4.25rem + 0.25rem breathing room = 10.55rem, rounded up to 11rem.
+// The bar is 39px on its own and 68px (4.25rem, measured) with its "Waiting on you" strip, shown while
+// an agent is blocked; the offset is sized for the taller one. Cap stays today's 16rem; floor 4rem is
+// about 1.5 rows. Inline style (not a Tailwind arbitrary value), same approach as
+// SETTINGS_POPOVER_STYLE; the max-h-64 class stays as the fallback for a browser that rejects the dvh
+// expression.
+const FEED_LIST_STYLE = { maxHeight: 'max(4rem, min(16rem, calc(100dvh - 11rem)))' }
 
 export default function ActivityFeed({ mode = 'full' }) {
   useLocale()
@@ -80,7 +83,7 @@ export default function ActivityFeed({ mode = 'full' }) {
               </span>
             )}
           </div>
-          <div className="overflow-y-auto" style={FEED_LIST_STYLE}>
+          <div className="max-h-64 overflow-y-auto" style={FEED_LIST_STYLE}>
             {!hasEntries ? (
               <div className="px-3 py-5 text-center text-xs text-gray-400 dark:text-gray-500">
                 {t('activityFeed.empty', 'No activity yet')}
