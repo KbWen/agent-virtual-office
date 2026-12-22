@@ -25,7 +25,7 @@
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
-const HOOK_VERSION = '1.1.0'
+const HOOK_VERSION = '1.2.0'
 const HOOK_ID = 'agent-virtual-office/claude-hook'
 
 const fs = require('fs')
@@ -1593,6 +1593,7 @@ function processEvent(event) {
             agents: updatedAgents,
             activeCount: updatedAgents.filter(a => a.status === 'working' || a.status === 'blocked').length,
             source: 'claude-cli',
+            _hookVersion: HOOK_VERSION,
           },
         )
         // Meter: this event's values, else the same session's previous ones — never a
@@ -1647,6 +1648,7 @@ function processEvent(event) {
           _stoppedAt: Date.now(),
           helpers: [],
           source: 'claude-cli',
+          _hookVersion: HOOK_VERSION,
         })
         const dir = path.dirname(getStatusFile())
         if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true })
@@ -1713,6 +1715,7 @@ function processEvent(event) {
             _workflowAgentId: typeof data._workflowAgentId === 'string' ? data._workflowAgentId : null,
             _workflowPromptId: typeof data._workflowPromptId === 'string' ? data._workflowPromptId : null,
             source: 'claude-cli',
+            _hookVersion: HOOK_VERSION,
             _promptId: data._promptId || null,
             _preToolPromptId: data._preToolPromptId || null,
             _upstreamPromptHash: typeof data._upstreamPromptHash === 'string' && /^[a-f0-9]{64}$/.test(data._upstreamPromptHash)
@@ -1737,6 +1740,7 @@ function processEvent(event) {
             activeCount: 0,
             workflow: null,
             source: 'claude-cli',
+            _hookVersion: HOOK_VERSION,
             _cwd: sessionDir(),
             _seq: nextSeq(),
             _stopped: true,
@@ -1998,6 +2002,7 @@ function processEvent(event) {
     _workflowAgentId: outWorkflowAgentId,
     _workflowPromptId: outWorkflowPromptId,
     source: 'claude-cli',
+    _hookVersion: HOOK_VERSION,
     helpers: outHelpers,
     // AVO-108: session token usage (context size + last output). When this event has none
     // (failed read, or no assistant reply yet) the file keeps THIS session's previous value;
