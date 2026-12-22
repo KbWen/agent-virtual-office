@@ -384,12 +384,18 @@ function officeStatusPlugin() {
         }
       })
 
-      // Watch ~/.claude/ for hook-written file changes and push via SSE
-      // (hooks write directly to disk, not through POST, so we can't intercept them otherwise)
+      // Watch the status dir for hook-written file changes and push via SSE
+      // (hooks write directly to disk, not through POST, so we can't intercept them otherwise).
+      //
+      // A plain NON-recursive fs.watch — the watcher server.mjs uses in production — and NOT
+      // `server.watcher.add(watchDir)`. Vite's shared chokidar watcher is recursive, and the
+      // default status dir is ~/.claude, which also holds every Claude Code transcript, file
+      // history and plugin (measured 2026-12-22 on a long-used machine: 6,612 directories and
+      // 32,507 files). Registering all of that blocked the dev server's event loop at startup:
+      // every request timed out for over a minute, against about 3 s with a small status dir,
+      // and each transcript write then travelled through the watcher. Only office-status*.json
+      // files directly inside the dir are ever of interest.
       const watchDir = path.dirname(statusPath)
-      // Always register — chokidar watches non-existent dirs and picks them up when created
-      if (!fs.existsSync(watchDir)) fs.mkdirSync(watchDir, { recursive: true })
-      server.watcher.add(watchDir)
       // Debounce: an atomic temp-file rename fires two watcher events on some
       // platforms (one for the tmp unlink, one for the rename target). Without
       // debouncing, a single hook write triggers two full scanAndMerge passes
@@ -409,17 +415,21 @@ function officeStatusPlugin() {
         }, 80)
         if (watchDebounce.unref) watchDebounce.unref()
       }
-      // 'change' alone misses new sessions (add) and finished/removed ones (unlink) — the
-      // browser then waits for the next poll instead of getting an immediate SSE push.
-      // fs.watch (server.mjs's production watcher) fires on rename too, so this closes a
-      // dev-only gap rather than adding new behavior.
-      server.watcher.on('change', onWatchChange)
-      server.watcher.on('add', onWatchChange)
-      server.watcher.on('unlink', onWatchChange)
+      // fs.watch reports a new session file (add) and a finished/removed one (unlink) as
+      // 'rename' and a rewrite as 'change'. All three need an immediate SSE push — otherwise
+      // the browser waits for the next poll — so the event type is not inspected.
+      let statusDirWatcher = null
+      try {
+        if (!fs.existsSync(watchDir)) fs.mkdirSync(watchDir, { recursive: true })
+        statusDirWatcher = fs.watch(watchDir, { persistent: false }, (_event, filename) => {
+          if (filename) onWatchChange(String(filename))
+        })
+        // An unhandled 'error' event (the dir removed while watched, EPERM on Windows) would
+        // crash the whole dev process; losing the push only falls back to the browser's poll.
+        statusDirWatcher.on('error', () => {})
+      } catch {}
       server.httpServer?.on('close', () => {
-        server.watcher.off('change', onWatchChange)
-        server.watcher.off('add', onWatchChange)
-        server.watcher.off('unlink', onWatchChange)
+        try { statusDirWatcher?.close() } catch {}
         clearTimeout(watchDebounce)
       })
 
@@ -803,9 +813,10 @@ function fileWatcherFallbackPlugin() {
     configureServer(server) {
       // Measurement runs opt out entirely: see OFFICE_DISABLE_FILE_WATCHER above.
       if (FILE_WATCHER_DISABLED) return
-      // officeStatusPlugin's server.watcher.add(watchDir) (above) extends this SAME shared
-      // chokidar watcher to also cover STATUS_DIR (~/.claude by default) — so without a
-      // project-root check here, any write under STATUS_DIR (a Claude Code transcript
+      // officeStatusPlugin once extended this SAME shared chokidar watcher to cover STATUS_DIR
+      // (~/.claude by default; it now uses its own non-recursive fs.watch), and a status dir
+      // can still sit inside a watched tree. Without a project-root check here, any write
+      // under such a STATUS_DIR (a Claude Code transcript
       // projects/**/<uuid>.jsonl, a debug/*.txt log, etc.) reaches this handler too and gets
       // misread as a project source edit, fabricating a fake agent status with no `_cwd` that
       // then shows up in ANY project's office (scanSessions.mjs's strict pass admits a bare,

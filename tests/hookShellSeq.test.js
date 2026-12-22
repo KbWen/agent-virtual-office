@@ -13,12 +13,16 @@
  * Runs the script's own `seq_ms` helper under both, using a stub `date` on PATH to emulate BSD.
  * Skipped where no POSIX shell is available (the shell hook cannot run there either).
  */
-import { describe, it, expect, beforeAll } from 'vitest'
+import { describe, it, expect, beforeAll, vi } from 'vitest'
 import { execFileSync, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+
+// Spawns a real shell per case; under a loaded full-suite run on Windows that exceeds vitest's
+// 5 s default (seen 2026-12-22). The ceiling changes no assertion.
+vi.setConfig({ testTimeout: 60_000 })
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const HOOK = path.join(repoRoot, 'public/hooks/office-status-hook.sh')

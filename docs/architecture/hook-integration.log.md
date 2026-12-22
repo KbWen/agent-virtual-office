@@ -131,3 +131,12 @@ source_sha: e01c8acd9c425b99adc2a6d1c3c173e6fb7ca7e6
 - [DECISION] Only `event_msg`/`token_count` is read for usage; thread totals, `token_usage_record` and `rate_limits` are ignored.
 - [CONSTRAINT] The Codex meter carries forward only from its own (cwd, session_id)-keyed status file; it is a context-size indicator, never cost or history (ADR-006).
 - [CONSTRAINT] Scope of the 2026-10-30 rule "the native Codex adapter does not persist transcript contents": the adapter now reads the rollout transcript tail but persists only two non-negative integers (ctx, out) and a model id (string, at most 200 chars). No message text, tool arguments, output or ids from the transcript are written.
+
+### [hook-integration][2026-12-22][fix/vite-security-v1.7.5]
+source_spec: none (hotfix; backlog AVO-232 and AVO-233)
+source_sha: 776fffba05dae2a0da0a086cd183d7624e547d8e
+
+- [DECISION] The dev server watches the status dir with a non-recursive `fs.watch`, the watcher `server.mjs` already uses, and no longer adds that dir to Vite's shared chokidar watcher.
+- [CONSTRAINT] Never hand the status dir to a recursive watcher. Its default is `~/.claude`, which holds every transcript: with 6,612 directories there, startup stalled for over a minute and requests timed out.
+- [CONSTRAINT] Vite stays on the patched 8.2 line (`~8.2.6`) until the 8.4 one-server-per-project lock is decided (AVO-235).
+- [TRADEOFF] Changes in folders below the status dir are no longer seen. Only top-level `office-status*.json` files were ever acted on, so no status is lost.

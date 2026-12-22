@@ -295,6 +295,79 @@ describe('F-3 SSE push on new/removed session files (add/unlink), not just chang
   }, 25_000)
 })
 
+// ─── F-5: the status-dir watcher must not be recursive ────────────────────────
+
+describe('F-5 status dir is watched at its top level only (never the whole tree below it)', () => {
+  // The default status dir is ~/.claude, which also holds every Claude Code transcript, file
+  // history and plugin. The dev server used to hand that dir to Vite's recursive chokidar
+  // watcher; on a long-used machine (6,612 directories, 32,507 files) registering it blocked the
+  // event loop at startup and every request timed out for over a minute (2026-12-22). Recursion
+  // is observable without a big tree: a status-named file written two levels DOWN must not cause
+  // a push, while one written at the top level must.
+  it('a status-named file in a nested folder does not push; one at the top level does', async () => {
+    const { base, tempStatus } = await bootDevServer()
+    const nestedDir = join(tempStatus, 'projects', 'deep')
+    mkdirSync(nestedDir, { recursive: true })
+
+    const controller = new AbortController()
+    const streamRes = await fetch(`${base}/api/status/stream`, { signal: controller.signal })
+    expect(streamRes.status).toBe(200)
+    const reader = streamRes.body.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ''
+    let pushes = 0
+    const pump = (async () => {
+      try {
+        while (true) {
+          const { value, done } = await reader.read()
+          if (done) break
+          buffer += decoder.decode(value, { stream: true })
+          let idx
+          while ((idx = buffer.indexOf('\n\n')) !== -1) {
+            const chunk = buffer.slice(0, idx)
+            buffer = buffer.slice(idx + 2)
+            if (/^event: status\n/.test(chunk)) pushes++
+          }
+        }
+      } catch {}  // cancelled at the end of the test
+    })()
+    const statusFile = (role) => JSON.stringify({
+      _seq: String(Date.now()),
+      _cwd: ROOT,
+      type: 'office-status',
+      agents: [{ role, status: 'working' }],
+    })
+    const waitForPushes = async (atLeast, ms) => {
+      for (const deadline = Date.now() + ms; Date.now() < deadline;) {
+        if (pushes >= atLeast) return true
+        await new Promise((r) => setTimeout(r, 50))
+      }
+      return pushes >= atLeast
+    }
+
+    // Top level first: proves the stream is live, and leaves a status on disk so a later
+    // (wrong) nested-triggered scan would have something to broadcast.
+    await new Promise((r) => setTimeout(r, 300))
+    writeFileSync(join(tempStatus, 'office-status-toplevel.json'), statusFile('dev'))
+    expect(await waitForPushes(1, 10_000), 'a top-level status file must push').toBe(true)
+    await new Promise((r) => setTimeout(r, 600))  // let the debounce and any duplicate event settle
+    const before = pushes
+
+    writeFileSync(join(nestedDir, 'office-status-nested.json'), statusFile('qa'))
+    await new Promise((r) => setTimeout(r, 2000))
+    const afterNested = pushes
+
+    // Liveness again, so "no push" above cannot be a dead stream.
+    writeFileSync(join(tempStatus, 'office-status-toplevel2.json'), statusFile('ops'))
+    const aliveAfter = await waitForPushes(afterNested + 1, 10_000)
+    try { reader.cancel() } catch {}
+    await pump
+
+    expect(afterNested, 'a nested status-named file must not push: the watcher is recursive').toBe(before)
+    expect(aliveAfter, 'the stream must still push for a top-level file afterwards').toBe(true)
+  }, 45_000)
+})
+
 // ─── F-2: fallback overwrite-protection window must match the stale window, not 10s ─────
 
 describe('F-2 fallback overwrite protection outlives 10s (matches the multi-minute stale window)', () => {
@@ -354,13 +427,22 @@ describe('R-1 hook-file guard does not silence the fallback for a foreign projec
     writeFileSync(scratchFile, '// r1 scratch\n')
     await new Promise((r) => setTimeout(r, 300))
     appendFileSync(scratchFile, '// r1 edit\n')
-    await new Promise((r) => setTimeout(r, 2000))
 
-    const merged = await (await fetch(`${base}/api/status`)).json()
+    // Keep editing until the watcher reacts, instead of one edit and a fixed 2 s wait. Under a
+    // loaded full-suite run the watcher was not live yet when the single edit happened, so the
+    // event was lost for good and the test read `null` (seen on unchanged main and again on
+    // 2026-12-22; a longer wait alone did not help). The assertions are unchanged.
+    let merged = null
+    for (const deadline = Date.now() + 15_000; Date.now() < deadline;) {
+      await new Promise((r) => setTimeout(r, 500))
+      merged = await (await fetch(`${base}/api/status`)).json()
+      if (merged) break
+      appendFileSync(scratchFile, '// r1 edit again\n')
+    }
     expect(merged, 'the fallback must still produce a status despite the foreign hook file').not.toBeNull()
     const dev = merged.agents.find((a) => a.role === 'dev')
     expect(dev?.status).toBe('working')
-  }, 25_000)
+  }, 45_000)
 })
 
 // ─── F-4: dev CORS must be governed by the plugin, not Vite's built-in cors middleware ────
