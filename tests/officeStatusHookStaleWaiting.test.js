@@ -101,6 +101,36 @@ describe('AVO-237 — Stop', () => {
   })
 })
 
+describe('AVO-237 — Stop while a helper is still running', () => {
+  const sub = { agent_id: 'bg-1', agent_type: 'reviewer' }
+
+  // The open prompt may be the background helper's: the main turn ending does not answer it.
+  it('keeps awaiting-approval as it was, until the next prompt', () => {
+    prompt()
+    run({ hook_event_name: 'SubagentStart', ...sub })
+    askPermission()
+    const { task, status, label, hint, reasonCode } = role('dev')
+    expect(status).toBe('awaiting-approval')
+
+    stop()
+    expect(role('dev')).toMatchObject({ task, status, label, hint, reasonCode })
+    expect(read().activeCount).toBe(1)  // the permission request and nothing else
+
+    prompt()
+    expect(role('dev')).toMatchObject(CLEARED)
+  })
+
+  it('clears it once that helper has finished', () => {
+    prompt()
+    run({ hook_event_name: 'SubagentStart', ...sub })
+    run({ hook_event_name: 'SubagentStop', ...sub })
+    askPermission()
+    stop()
+    expect(role('dev')).toMatchObject(CLEARED)
+    expect(read().activeCount).toBe(0)
+  })
+})
+
 describe('AVO-237 — nothing changes within a turn (AC-2)', () => {
   it('keeps awaiting-approval while other roles work, and clears it on its next success', () => {
     prompt()
