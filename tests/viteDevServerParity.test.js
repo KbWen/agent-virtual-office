@@ -34,6 +34,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
+import { spawn } from 'node:child_process'
+import { createServer as createNetServer } from 'node:net'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -54,10 +56,11 @@ async function bootDevServer(env = {}) {
   writeFileSync(join(tempRoot, 'index.html'), '<!doctype html><html><body></body></html>')
   const tempStatus = mkdtempTracked('avo-dev-parity-status-')
   const savedEnv = {}
-  const keys = ['OFFICE_STATUS_DIR', 'OFFICE_DISABLE_FILE_WATCHER', 'OFFICE_API_ALLOWED_ORIGINS', 'OFFICE_API_TOKEN']
+  const keys = ['OFFICE_PROJECT_ROOT', 'OFFICE_STATUS_DIR', 'OFFICE_DISABLE_FILE_WATCHER', 'OFFICE_API_ALLOWED_ORIGINS', 'OFFICE_API_TOKEN']
   for (const k of keys) savedEnv[k] = process.env[k]
 
   process.env.OFFICE_STATUS_DIR = tempStatus
+  delete process.env.OFFICE_PROJECT_ROOT
   delete process.env.OFFICE_DISABLE_FILE_WATCHER
   delete process.env.OFFICE_API_ALLOWED_ORIGINS
   delete process.env.OFFICE_API_TOKEN
@@ -533,4 +536,63 @@ describe('AVO-234 the dev server sweeps the status dir', () => {
     expect(existsSync(join(tempStatus, 'office-status.json'))).toBe(true)
     expect(existsSync(join(tempStatus, 'office-status-young.json'))).toBe(true)
   }, 25_000)
+})
+
+// ─── AC-14: both servers return the same health shape ─────────────────────────
+
+describe('AC-14 /api/health parity between the dev server and server.mjs', () => {
+  it('both report the watched folder, the hook version and the skipped counts, with no path', async () => {
+    if (!existsSync(join(ROOT, 'dist', 'index.html'))) {
+      throw new Error('dist/index.html not found — run `npm run build` first (server.mjs requires the bundle).')
+    }
+    const project = mkdtempTracked('avo-health-project-')
+    const home = mkdtempTracked('avo-health-home-')
+    const status = mkdtempTracked('avo-health-status-')
+    const file = (name, data) => writeFileSync(join(status, name), JSON.stringify({
+      type: 'office-status', source: 'claude-cli', _cwd: project, _seq: String(Date.now()), agents: [], ...data,
+    }))
+    file('office-status-mine.json', {})
+    file('office-status-secretother.json', { _cwd: join(tmpdir(), 'secret-other-project') })
+    file('office-status-ahead.json', { _seq: String(Date.now() + 3_600_000) })
+
+    const dev = await bootDevServer({ OFFICE_PROJECT_ROOT: project, OFFICE_STATUS_DIR: status, OFFICE_DISABLE_FILE_WATCHER: '1' })
+    const port = await new Promise((resolve, reject) => {
+      const probe = createNetServer()
+      probe.on('error', reject)
+      probe.listen(0, '127.0.0.1', () => { const { port } = probe.address(); probe.close(() => resolve(port)) })
+    })
+    const serve = spawn(process.execPath, ['server.mjs', `--port=${port}`, '--no-open'], {
+      cwd: ROOT,
+      stdio: 'ignore',
+      env: { ...process.env, HOME: home, USERPROFILE: home, OFFICE_API_TOKEN: '', OFFICE_PROJECT_ROOT: project, OFFICE_STATUS_DIR: status },
+    })
+    try {
+      let prod = null
+      for (const deadline = Date.now() + 15_000; !prod && Date.now() < deadline;) {
+        try { prod = await (await fetch(`http://127.0.0.1:${port}/api/health`)).json() }
+        catch { await new Promise((r) => setTimeout(r, 150)) }
+      }
+      const devBody = await (await fetch(`${dev.base}/api/health`)).json()
+      const packaged = readFileSync(join(ROOT, 'public/hooks/office-status-hook.js'), 'utf8')
+        .match(/const HOOK_VERSION\s*=\s*'([^']+)'/)[1]
+      const expected = {
+        ok: true,
+        hookSessionCount: 1,
+        fileWatcherPresent: false,
+        watching: path.basename(project),
+        hook: { packaged, seen: 'unversioned', outdated: true },
+        skipped: { otherProject: 1, futureClock: 1 },
+      }
+      const { uptime: _a, ...devRest } = devBody
+      const { uptime: _b, ...prodRest } = prod
+      expect(devRest).toEqual(expected)
+      expect(prodRest).toEqual(expected)
+      for (const body of [devBody, prod]) {
+        expect(JSON.stringify(body)).not.toContain(tmpdir())
+        expect(JSON.stringify(body)).not.toContain('secret')
+      }
+    } finally {
+      serve.kill()
+    }
+  }, 45_000)
 })

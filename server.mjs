@@ -20,7 +20,7 @@ import net from 'node:net'
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { execSync } from 'node:child_process'
-import { scanAndMerge, getSessionStats, resolveProjectRoot } from './src/server/scanSessions.mjs'
+import { scanAndMerge, getSessionStats, resolveProjectRoot, readPackagedHookVersion } from './src/server/scanSessions.mjs'
 import { sweepStatusDir, SWEEP_INTERVAL_MS } from './src/server/sweepStatusDir.mjs'
 import { startAntigravityWatcher } from './src/server/antigravityWatcher.mjs'
 // AVO-146: replaced inline normalizePost copy with the canonical src module.
@@ -91,6 +91,7 @@ const STATUS_PATH = path.join(STATUS_DIR, 'office-status.json')
 // cwd set to the package root by bin/cli.js (and therefore by npx), so process.cwd() cannot
 // be used here — see resolveProjectRoot() in src/server/scanSessions.mjs.
 const PROJECT_ROOT = resolveProjectRoot()
+const PACKAGED_HOOK_VERSION = readPackagedHookVersion()
 
 // Fail fast if the state directory is not writable (catches Docker bind-mount misconfiguration).
 try {
@@ -672,7 +673,7 @@ const server = http.createServer((req, res) => {
     setCors(res, req.headers.origin, 'GET, OPTIONS')
     if (req.method === 'OPTIONS') return handlePreflight(req, res)
     if (req.method !== 'GET' && req.method !== 'HEAD') { res.setHeader('Allow', 'GET, HEAD, OPTIONS'); res.statusCode = 405; return res.end() }
-    const stats = getSessionStats(path.dirname(STATUS_PATH), PROJECT_ROOT)
+    const stats = getSessionStats(path.dirname(STATUS_PATH), PROJECT_ROOT, PACKAGED_HOOK_VERSION)
     return res.end(JSON.stringify({ ok: true, uptime: Math.floor(process.uptime()), ...stats }))
   }
   return serveStatic(req, res)
