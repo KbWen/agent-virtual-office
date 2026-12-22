@@ -1334,7 +1334,7 @@ export default function PixelOffice({ animationQuality = 'full', mode = 'full' }
             {t('hint.noConnection')}
           </text>
           <text x="400" y="43" textAnchor="middle" fontSize="8" fill="#ead9a6" fontFamily="monospace">
-            {t('hint.noConnectionCommand', 'npx agent-virtual-office setup')}
+            {t('hint.noConnectionCommand', 'npx github:KbWen/agent-virtual-office setup')}
           </text>
         </g>
       )}

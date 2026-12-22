@@ -112,7 +112,7 @@ function projectMatcher(projectRoot) {
  * The project directory that session files are matched against.
  *
  * Both servers are spawned by `bin/cli.js` with `cwd` set to the PACKAGE root (Vite must
- * resolve its own config and sources from there), so under `npx agent-virtual-office` the
+ * resolve its own config and sources from there), so under `npx` the
  * process cwd is the npx cache directory — not the project the user launched us from.
  * Hooks stamp `_cwd` with the real project, so every hook file then looks foreign and is
  * filtered out, leaving only file-watcher fallback data. `bin/cli.js` forwards the invoking

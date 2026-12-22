@@ -8,8 +8,10 @@
  *
  * Usage:
  *   node server.mjs [--port=5174] [--host] [--no-open]
- *   npx agent-virtual-office serve [--port=5174] [--host]
  *   npm run serve
+ *
+ * Needs a built bundle (dist/), so run it from a clone after `npm run build`; the GitHub install
+ * does not include one.
  */
 
 import http from 'node:http'
@@ -66,7 +68,7 @@ if (lang && !/^[a-zA-Z-]{2,10}$/.test(lang)) {
 const openBrowser = !rawArgs.includes('--no-open')
 
 if (!fs.existsSync(path.join(dist, 'index.html'))) {
-  console.error('\n  dist/index.html not found. Build first:\n    npm run build\n    npx agent-virtual-office serve\n')
+  console.error('\n  dist/index.html not found. Build it in a clone of the repository, then start the server there:\n    npm run build\n    node server.mjs\n')
   process.exit(1)
 }
 

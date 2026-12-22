@@ -305,7 +305,7 @@
   },
   "hint": {
     "noConnection": "還沒收到 Agent 訊號",
-    "noConnectionCommand": "執行: npx agent-virtual-office setup"
+    "noConnectionCommand": "執行: npx github:KbWen/agent-virtual-office setup"
   },
   "onboarding": {
     "description": "這間辦公室把 Claude Code 的真實工作訊號變成一個看得懂的房間 — 每個角色都跟著實際進度移動。",

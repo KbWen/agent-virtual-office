@@ -305,7 +305,7 @@
   },
   "hint": {
     "noConnection": "No agent signal yet",
-    "noConnectionCommand": "Run: npx agent-virtual-office setup"
+    "noConnectionCommand": "Run: npx github:KbWen/agent-virtual-office setup"
   },
   "onboarding": {
     "description": "This office turns your Claude Code session into a readable room — each character moves with real work signals.",

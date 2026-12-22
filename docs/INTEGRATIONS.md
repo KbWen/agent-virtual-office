@@ -10,6 +10,8 @@ Everything needed to wire a real tool into the office. The office has **no backe
 
 > Deploying the office on a server (Docker, Nginx, PM2, TLS, `OFFICE_API_TOKEN`)? See **[deployment/DEPLOYMENT.md](deployment/DEPLOYMENT.md)**.
 
+> The production server needs a built bundle, which the GitHub `npx` install does not include: clone the repository, run `npm run build`, then `node server.mjs`.
+
 ---
 
 ## Status API
@@ -148,6 +150,25 @@ that are intentionally ignored or remain unavailable.
 The hook auto-detects the current git branch slug, writes `~/.claude/office-status-{slug}.json`, and the office filters by the directory it was launched in so sessions from other projects never appear. Set `OFFICE_PROJECT_ROOT` to match against a different project root (e.g. a multi-worktree setup).
 
 ---
+
+### Capture marker (debugging, off by default)
+
+When the file `~/.claude/office-hook-capture` exists, the Claude hook appends every raw event —
+prompts, tool input and tool output included — to `~/.claude/office-hook-capture.jsonl`, rotating
+once to `office-hook-capture.jsonl.1`. Delete the marker to stop capturing. `uninstall` removes the
+marker and both capture files. See [capture mode](../README.md#opt-in-capture-mode-avo-153).
+
+### Uninstall
+
+```bash
+npx github:KbWen/agent-virtual-office uninstall
+```
+
+The hook registrations are removed from `~/.claude/settings.json` first, then the hook script and
+the files the office created under `~/.claude` (status, capture and session-launch files). Hook
+backups are kept and listed. If the settings file cannot be read or written, or an edited hook entry
+still runs the script, the script is kept, the output says what is left, and the command exits
+non-zero.
 
 ### Claude lifecycle coverage and limits
 

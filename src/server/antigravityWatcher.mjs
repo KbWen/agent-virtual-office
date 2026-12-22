@@ -168,7 +168,8 @@ export function startAntigravityWatcher({ projectRoot, statusDir, dataRoot, ...t
     setTimeout: testDependencies.setTimeout ?? setTimeout,
     clearTimeout: testDependencies.clearTimeout ?? clearTimeout,
   }
-  const configuredRoot = dataRoot ?? process.env.OFFICE_ANTIGRAVITY_ROOT ?? path.join(homedir(), '.gemini', 'antigravity')
+  const chosenRoot = dataRoot ?? process.env.OFFICE_ANTIGRAVITY_ROOT
+  const configuredRoot = chosenRoot ?? path.join(homedir(), '.gemini', 'antigravity')
   let stopped = false
   let timer = null
   let inFlight = false
@@ -519,7 +520,15 @@ export function startAntigravityWatcher({ projectRoot, statusDir, dataRoot, ...t
     try {
       if (!canonicalDataRoot || !canonicalProjectRoot) {
         try {
-          [canonicalDataRoot, canonicalProjectRoot] = await Promise.all([canonical(configuredRoot, fileSystem), canonical(projectRoot, fileSystem)])
+          canonicalDataRoot = await canonical(configuredRoot, fileSystem)
+        } catch (error) {
+          // Nothing at the default location means Antigravity is not installed: not a fault.
+          const notInstalled = chosenRoot === undefined && error?.code === 'ENOENT'
+          if (!stopped && !notInstalled) diagnostic('root-unavailable')
+          return
+        }
+        try {
+          canonicalProjectRoot = await canonical(projectRoot, fileSystem)
         } catch { if (!stopped) diagnostic('root-unavailable'); return }
       }
       if (stopped) return

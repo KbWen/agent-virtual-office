@@ -90,6 +90,8 @@ npm install
 npm run dev
 ```
 
+要架 production 伺服器，請在 clone 下來的專案裡執行 `npm run build`，再執行 `node server.mjs`。GitHub `npx` 安裝不含建置好的 bundle，因此 `serve` 需要先 clone。
+
 CLI 旗標：`--port=PORT` · `--lang=en|zh-TW` · `--no-open` · `--no-host`（只綁 localhost；dev 伺服器預設會綁定所有網路介面）。
 
 > GitHub dev 啟動器沒有驗證且預設對 LAN 開放；要只在本機請用 `--no-host`。直接執行 `npm run dev` 則使用 Vite 的 localhost 預設，除非加上 `--host`。production `serve` 預設只綁 localhost，`--host` 才會開放 LAN。`OFFICE_API_TOKEN` 只保護 API 寫入，不保護狀態讀取或 SSE。若狀態需要保持私密，請勿對不可信網路開放 `--host`。
@@ -115,15 +117,38 @@ curl -X POST http://localhost:5174/api/event -d '{"event":"deploy-success"}'
 - **Claude Code** → `npx github:KbWen/agent-virtual-office setup` 註冊支援的 lifecycle hooks；狀態依 hook 實際觀察到的 callback 更新，未支援或缺少的事件仍有缺口。
 - **選擇性的 Codex 桌面版 hooks** → 在每個目標專案根目錄執行 `npx github:KbWen/agent-virtual-office setup --platform codex`。若出現 **Review hook**，展開六個項目，確認都指向這個專案的 adapter，再選 **Allow selected items**。安裝會保留 `notify` 與 trust records；定義變更後可能需要重新核准。選 **Not now** 會讓 Codex 自動觀察保持停用。手動替代方式：[bridge、Status API 或 status helper](docs/INTEGRATIONS.md#native-codex-lifecycle-hooks)。
 - **Codex CLI** → 使用相同的專案本機安裝方式，並以 `/hooks` 檢查與核准。
-- **Codex App bridge / Gemini CLI / GitHub Actions / 任何 CI** → 見 **[整合指南](docs/INTEGRATIONS.md)**。
+- **Gemini CLI** → 在與辦公室相同的專案根目錄執行 `npx github:KbWen/agent-virtual-office setup --platform gemini`。這會安裝專案本機 hooks；需求見下方。
+- **Antigravity 桌面版** → 辦公室被動觀察相容的本機 transcript；限制見下方。
+- **Codex App bridge / GitHub Actions / 任何 CI** → 見 **[整合指南](docs/INTEGRATIONS.md)**。
 
 手動狀態回報反映呼叫者提供的內容；檔案監看只反映觀察到的檔案變化，兩者都不能證明 Codex 執行過工具。核准原生 hook 代表允許本機 adapter 程式碼執行，請先檢查 adapter 與 helper；定義的 hash 不會驗證參照腳本的內容。Codex 原生 adapter 不保留原始 prompt、參數或輸出，但會把狀態中繼資料寫入本機檔案並由辦公室 API 提供；GitHub dev 啟動器預設對 LAN 開放，`npm run dev` 預設 localhost；production `serve` 預設只綁 localhost。`OFFICE_API_TOKEN` 只保護寫入，不保護狀態讀取或 SSE。Claude 另有可選的原始事件擷取模式，可能包含 prompt 與工具內容，預設關閉；平常請勿建立擷取標記，也不要分享未清理的擷取檔。見[擷取模式](#選擇性開啟的事件擷取模式-avo-153)與[整合指南](docs/INTEGRATIONS.md#native-codex-lifecycle-hooks)。
 
-**升級至 v1.6.14？** 請重新執行 `npx github:KbWen/agent-virtual-office setup` 更新 Claude hook；在每個 Codex 目標專案根目錄重新執行 `npx github:KbWen/agent-virtual-office setup --platform codex`。若桌面版出現 **Review hook**，請檢查六個預期定義，並透過正常審查流程核准；不會繞過 trust controls。
+**更新：**更新後請重新執行 `npx github:KbWen/agent-virtual-office setup`，讓已安裝的 hook 一併更新。若使用 Codex 或 Gemini hooks，也請在各專案根目錄重新執行 `setup --platform codex` 或 `setup --platform gemini`。`npx github:KbWen/agent-virtual-office --version` 會顯示執行中的版本。
 
 ### Codex 原生 hooks 能顯示什麼
 
 六個核准的 callback 回報 prompt 送出、工具開始／回呼完成、等待核准、回合停止與 session 結束。`PostToolUse` 只代表 callback 完成，不代表任務成功；`Stop` 會把觀察中的 agent 設為 idle，不代表 done。子代理事件不會成為獨立角色；thinking 標籤是依經過時間推估，不是直接觀察。若有送達 `Interrupt` payload，adapter 會設為 idle，但此安裝不會註冊 Interrupt；沒有 callback 的取消／中斷仍無法觀察。Claude 的獨立事件範圍列於下方。
+
+### Antigravity 與 Gemini CLI adapters
+
+兩個 adapter 都需要 Node.js ≥ 22，並寫入既有的專案範圍狀態路徑。它們使用通用的動作標籤，不會公開 prompt、回應、指令文字、搜尋文字或檔案內容。兩者都不回報成功完成；idle 只代表目前沒有觀察到活動。
+
+**Antigravity 桌面版：**`serve` 與 Vite dev 伺服器都會以唯讀模式觀察相容的本機 `~/.gemini/antigravity/brain/<session>/.system_generated/logs/transcript.jsonl` 目錄結構。設定 `OFFICE_ANTIGRAVITY_MODE=off` 可停用，或用 `OFFICE_ANTIGRAVITY_ROOT` 指定明確可用的資料根目錄。不會在 Antigravity 裡安裝任何 hook。開啟辦公室時會以檔案結尾（EOF）為起點，因此已在進行中的工作一開始可能看不到。只計入新鮮且綁定本專案的工具紀錄；超過 15 秒沒有另一筆被接受的紀錄，會產生一次中性的 idle 更新，所以長時間沒有輸出的工作可能顯示為 idle。來源不存在或不相容時，就是沒有觀察。檔案工具接受絕對路徑的 `TargetFile`、`AbsolutePath`、`Path` 或 `path`（含一層 JSON 字串）。檔案證據只適用於該筆紀錄；沒有 `Cwd` 的指令需要先前有完全相符根目錄的指令綁定，否則維持未觀察。
+Transcript 格式是私有的且隨版本而異；不宣稱支援任何一般性的版本範圍。
+Docker／遠端使用需要明確掛載相容的根目錄；觀察器不會自行尋找遠端資料。
+
+**Gemini CLI：**在你的專案根目錄執行：
+
+```bash
+npx github:KbWen/agent-virtual-office setup --platform gemini
+# 只移除本工具擁有的專案註冊項目與未修改過的腳本：
+npx github:KbWen/agent-virtual-office uninstall --platform gemini
+```
+
+安裝會把六個各自命名的 lifecycle／工具 hook 合併到 `.gemini/settings.json`，並把獨立腳本複製到 `.gemini/hooks/`。還原設定前，請先檢查本機的安裝前備份。專案必須在 Gemini CLI 中受信任且啟用 hooks；停用專案 hooks 是支援的「無觀察」狀態。請從同一個根目錄啟動 Gemini 與辦公室；刻意不把模糊的子目錄啟動對應到猜測的上層專案。參見官方的 [hook 參考文件](https://geminicli.com/docs/hooks/reference/)與[受信任資料夾說明](https://geminicli.com/docs/cli/trusted-folders/)。
+
+Hook 的處理時間有上限，遇到可復原的失敗時會輸出空的 JSON 結果。缺少 Node 執行檔、外部終止或平台 hook 延遲仍可能讓觀察落空。漏掉的結束 callback 依靠既有的五分鐘 session TTL。兩個 adapter 都遵循 `OFFICE_STATUS_DIR`；請讓辦公室與 Gemini process 使用相同的覆寫值。不加參數的 `setup`／`uninstall` 維持 Claude 行為；手動 API／Gemini bridge 仍可使用。
+本版本尚未實機驗證已登入的 Gemini CLI session 與原生 Linux 執行。
 
 ### `setup` 會註冊的 hook 事件
 
