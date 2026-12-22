@@ -5,6 +5,7 @@ import ActivityFeed from './components/ActivityFeed'
 import ErrorBoundary from './components/ErrorBoundary'
 import { detectPlatform, getPlatformConfig } from './systems/platformDetect'
 import { useOfficeStore } from './systems/store'
+import { startTabTitle } from './systems/tabTitle'
 import { setLocale, locale, availableLocales } from './i18n'
 
 function getDisplayMode() {
@@ -42,6 +43,9 @@ export default function App() {
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
   }, [])
+
+  // Tab title: how many agents are waiting on the user.
+  useEffect(() => startTabTitle(useOfficeStore), [])
 
   // Respect prefers-reduced-motion
   useEffect(() => {

@@ -49,3 +49,31 @@ describe('"Waiting on you" names are buttons', () => {
     expect(store.getState().selectedAgent).toBe('arch')
   })
 })
+
+// AC-6 follow-up: names past the edge of a narrow window stay reachable.
+describe('"Waiting on you" strip scrolls on one line', () => {
+  for (const mode of ['full', 'panel']) {
+    it(`${mode} strip: no truncation, horizontal scroll, no scrollbar`, () => {
+      const html = renderToStaticMarkup(<ControlPanel mode={mode} />)
+      const scroller = [...html.matchAll(/<(?:div|span) class="([^"]*overflow-x-auto[^"]*whitespace-nowrap[^"]*)"[^>]*>(?:⚠ (?:<!-- -->)?)?Needs your attention/g)]
+      expect(scroller).toHaveLength(1)
+      expect(scroller[0][1]).toContain('[scrollbar-width:none]')
+      expect(scroller[0][1]).not.toContain('truncate')
+    })
+  }
+})
+
+// Chromium leaves a partly visible button where it is on focus, so the strip scrolls it in itself.
+describe('keyboard focus scrolls a name into view', () => {
+  const focus = (keyboard) => {
+    const scrollIntoView = vi.fn()
+    buttons()[0].props.onFocus({ currentTarget: { matches: () => keyboard, scrollIntoView } })
+    return scrollIntoView
+  }
+  it('scrolls on keyboard focus', () => {
+    expect(focus(true)).toHaveBeenCalledWith({ block: 'nearest', inline: 'nearest' })
+  })
+  it('does not move the strip under a pointer click', () => {
+    expect(focus(false)).not.toHaveBeenCalled()
+  })
+})

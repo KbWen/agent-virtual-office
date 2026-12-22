@@ -1,7 +1,7 @@
 import React, { useState, useMemo } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { useOfficeStore, STATUS_COLORS } from '../systems/store'
-import { charName, behaviorLabel, t, useLocale, eventName } from '../i18n'
+import { charName, agentDisplayName, behaviorLabel, t, useLocale, eventName } from '../i18n'
 import { CharacterPixelSprite } from './AgentCharacter'
 import { CharacterBody, useOfficeAppearance } from './CharacterBody.jsx'
 import { agentLineLabel, taskChipLabel, formatTokens } from './ControlPanel'
@@ -257,7 +257,7 @@ export default function NarrowRoster() {
     return map
   }, [helpers])
   const activeCount = sorted.filter((r) => !isIdleStatus(r.status)).length
-  const blockedNames = sorted.filter((r) => r.status === 'blocked' || r.status === 'awaiting-approval').map((r) => (r.agent.session ? `${charName(r.id)} (${r.agent.session.slice(0, 16)})` : charName(r.id)))
+  const blockedNames = sorted.filter((r) => r.status === 'blocked' || r.status === 'awaiting-approval').map((r) => agentDisplayName(r.id))
   const team = teamStatus({ blockedNames, activeWorkflow, activeCount })
   const totalDone = Object.values(doneCounts).reduce((a, b) => a + (b || 0), 0)
   const quiet = activeCount === 0

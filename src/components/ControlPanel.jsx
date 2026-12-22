@@ -94,6 +94,9 @@ function HealthDot({ dot, reducedMotion, calm }) {
   )
 }
 
+// One line that scrolls sideways, so every name stays reachable; no scrollbar, so no height change.
+const STRIP_SCROLL = 'overflow-x-auto whitespace-nowrap [scrollbar-width:none] [&::-webkit-scrollbar]:hidden'
+
 // AVO-239: each name in the "Waiting on you" strip opens that agent. setSelectedAgent toggles, so
 // an already selected agent is left alone.
 export function AttentionNames({ items }) {
@@ -103,6 +106,10 @@ export function AttentionNames({ items }) {
       <button
         type="button"
         className="cursor-pointer hover:underline focus-visible:underline"
+        onFocus={(e) => {
+          // Keyboard only: scrolling under a pressed pointer would make the click miss.
+          if (e.currentTarget.matches(':focus-visible')) e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+        }}
         onClick={() => {
           const state = useOfficeStore.getState()
           if (state.selectedAgent !== item.id) state.setSelectedAgent(item.id)
@@ -188,6 +195,17 @@ export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
     if (typeof window === 'undefined') return false
     return !safeGet('office-onboarded')
   })
+  // AVO-226: the Help popover follows the Settings popover's Escape and focus rules.
+  const infoRef = React.useRef(null)
+  const infoFromMenu = React.useRef(false)
+  useEffect(() => {
+    if (!showInfo || showSettings) return // an open Settings menu is on top and takes Escape first
+    // Opened from the menu: move focus in. The first-run auto-open leaves focus where it is.
+    if (infoFromMenu.current) { infoFromMenu.current = false; infoRef.current?.focus({ preventScroll: true }) }
+    const onKey = (e) => { handleSettingsKey(e, dismissInfo, gearRef.current) }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [showInfo, showSettings])
   // Notification permission state (#8). Init from current state; refresh after request.
   const [notifyState, setNotifyState] = useState(() => getNotificationState())
   const handleRequestNotify = async () => {
@@ -251,7 +269,7 @@ export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
         </span>
         {attention.count > 0 && (
           <div
-            className="mb-1 -mx-1 rounded border border-red-200/70 bg-red-50/90 px-1.5 py-0.5 text-[10px] font-medium text-red-700 dark:border-red-800/70 dark:bg-red-900/25 dark:text-red-300 truncate"
+            className={`mb-1 -mx-1 rounded border border-red-200/70 bg-red-50/90 px-1.5 py-0.5 text-[10px] font-medium text-red-700 dark:border-red-800/70 dark:bg-red-900/25 dark:text-red-300 ${STRIP_SCROLL}`}
             aria-live="polite"
             title={`${t('chat.teamBlocked', 'Waiting on you')}: ${attention.names.join(', ')}`}
           >
@@ -284,10 +302,20 @@ export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
 
   // ─── Full mode: standard control panel ───
   return (
-    <div className="fixed bottom-0 left-0 right-0 bg-white/90 dark:bg-gray-900/90 backdrop-blur border-t border-gray-200 dark:border-gray-700 px-3 py-1.5 text-xs select-none z-50">
+    // The bar is a stacking context, so it has to outrank the feed button (z-50) while Settings is open.
+    <div className={`fixed bottom-0 left-0 right-0 bg-white/90 dark:bg-gray-900/90 backdrop-blur border-t border-gray-200 dark:border-gray-700 px-3 py-1.5 text-xs select-none ${showSettings ? 'z-[60]' : 'z-50'}`}>
       {/* Onboarding popover */}
       {showInfo && (
-        <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-72 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg p-3 text-xs z-50">
+        <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-72 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg text-xs z-50">
+        {/* Inner scroll box, as in Settings, so the triangle pointer is not clipped. */}
+        <div
+          ref={infoRef}
+          role="dialog"
+          aria-label={t('settings.help', 'Help & shortcuts')}
+          tabIndex={-1}
+          style={SETTINGS_POPOVER_STYLE}
+          className="p-3 rounded-lg"
+        >
           <p className="text-gray-700 dark:text-gray-200 mb-2">
             {t('onboarding.description')}
           </p>
@@ -318,6 +346,7 @@ export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
           >
             {t('onboarding.gotIt')}
           </button>
+        </div>
           {/* Triangle pointer */}
           <div className="absolute top-full left-1/2 -translate-x-1/2 w-0 h-0 border-l-[6px] border-r-[6px] border-t-[6px] border-l-transparent border-r-transparent border-t-white dark:border-t-gray-800" />
         </div>
@@ -359,7 +388,7 @@ export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
             <span aria-hidden="true">▶</span>
           </button>
           {/* Help & shortcuts — opens the info popover (which carries metrics + platform). */}
-          <button onClick={() => { setShowInfo(true); setShowSettings(false) }}
+          <button onClick={() => { infoFromMenu.current = true; setShowInfo(true); setShowSettings(false) }}
             className="w-full flex items-center justify-between px-2 py-1.5 rounded hover:bg-gray-100 dark:hover:bg-gray-700/60 text-gray-700 dark:text-gray-200"
             title={t('aria.info', 'Info')}>
             <span>{t('settings.help', 'Help & shortcuts')}</span>
@@ -456,7 +485,7 @@ export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
           title={`${t('chat.teamBlocked', 'Waiting on you')}: ${attention.names.join(', ')}`}
         >
           <span aria-hidden="true">⚠</span>
-          <span className="truncate">{t('chat.teamBlocked', 'Waiting on you')}: <AttentionNames items={attention.items} /></span>
+          <span className={`min-w-0 ${STRIP_SCROLL}`}>{t('chat.teamBlocked', 'Waiting on you')}: <AttentionNames items={attention.items} /></span>
         </div>
       )}
 
