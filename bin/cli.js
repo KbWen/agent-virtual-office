@@ -9,6 +9,64 @@ const root = path.resolve(__dirname, '..')
 const args = process.argv.slice(2)
 const command = args[0]
 
+function printHelp() {
+  console.log(`
+  agent-virtual-office — Pixel-art virtual office for AI agents
+
+  Usage:
+    npx github:KbWen/agent-virtual-office [options]
+    npx github:KbWen/agent-virtual-office setup       Install Claude Code hooks (one-time)
+    npx github:KbWen/agent-virtual-office setup --platform codex
+                                         Install Codex CLI hooks in this project
+    npx github:KbWen/agent-virtual-office setup --platform gemini
+                                         Install Gemini CLI hooks in this project
+    npx github:KbWen/agent-virtual-office uninstall   Remove Claude Code hooks
+    npx github:KbWen/agent-virtual-office uninstall --platform codex
+                                         Remove this project's Codex CLI hooks
+    npx github:KbWen/agent-virtual-office uninstall --platform gemini
+                                         Remove this project's Gemini CLI hooks
+    npx github:KbWen/agent-virtual-office serve       Serve production build (no Vite needed)
+
+  Options:
+    --port=PORT    Port number (default: 5174)
+    --lang=LANG    Language: en, zh-TW (default: auto-detect)
+    --no-open      Don't open browser automatically
+    --no-host      Dev mode only: don't expose to LAN (dev server binds 0.0.0.0 by
+                   default; serve mode is loopback-only by default, so --no-host is
+                   a no-op there)
+    --help, -h     Show this help
+    --version, -v  Show the version
+
+  Quick start:
+    npx github:KbWen/agent-virtual-office setup   # one-time: install hooks
+    npx github:KbWen/agent-virtual-office --no-host  # start locally (dev mode)
+
+  Production / static deploy:
+    npm run build                    # build to dist/
+    npx github:KbWen/agent-virtual-office serve   # serve dist/ + /api/status
+
+  Then use Claude Code in any project — the office lights up automatically.
+`)
+}
+
+// Answered before any subcommand runs, so `setup --help` and `uninstall --help` change nothing.
+if (args.includes('--help') || args.includes('-h')) {
+  printHelp()
+  process.exit(0)
+}
+if (args.includes('--version') || args.includes('-v')) {
+  console.log(require(path.join(root, 'package.json')).version)
+  process.exit(0)
+}
+// A mistyped subcommand must not fall through to starting the server.
+const COMMANDS = ['setup', 'uninstall', 'serve']
+const positional = args.find((arg, i) => !arg.startsWith('-') && !['--platform', '--port', '--lang'].includes(args[i - 1]))
+if (positional !== undefined && !COMMANDS.includes(positional)) {
+  console.error(`  Error: Unknown command "${positional}".`)
+  console.error('  Usage: npx github:KbWen/agent-virtual-office [setup|uninstall|serve] [options]  (--help for details)')
+  process.exit(1)
+}
+
 // Both servers are spawned with `cwd: root` so Vite can resolve its own config and sources.
 // That makes their process.cwd() the package directory — under `npx` the npx cache — while
 // the hooks stamp each session file with the real project directory. Without forwarding the
@@ -1229,47 +1287,6 @@ if (lang && lang !== 'en' && lang !== 'zh-TW') {
   process.exit(1)
 }
 const open = !args.includes('--no-open')
-const help = args.includes('--help') || args.includes('-h')
-
-if (help) {
-  console.log(`
-  agent-virtual-office — Pixel-art virtual office for AI agents
-
-  Usage:
-    npx github:KbWen/agent-virtual-office [options]
-    npx github:KbWen/agent-virtual-office setup       Install Claude Code hooks (one-time)
-    npx github:KbWen/agent-virtual-office setup --platform codex
-                                         Install Codex CLI hooks in this project
-    npx github:KbWen/agent-virtual-office setup --platform gemini
-                                         Install Gemini CLI hooks in this project
-    npx github:KbWen/agent-virtual-office uninstall   Remove Claude Code hooks
-    npx github:KbWen/agent-virtual-office uninstall --platform codex
-                                         Remove this project's Codex CLI hooks
-    npx github:KbWen/agent-virtual-office uninstall --platform gemini
-                                         Remove this project's Gemini CLI hooks
-    npx github:KbWen/agent-virtual-office serve       Serve production build (no Vite needed)
-
-  Options:
-    --port=PORT    Port number (default: 5174)
-    --lang=LANG    Language: en, zh-TW (default: auto-detect)
-    --no-open      Don't open browser automatically
-    --no-host      Dev mode only: don't expose to LAN (dev server binds 0.0.0.0 by
-                   default; serve mode is loopback-only by default, so --no-host is
-                   a no-op there)
-    --help, -h     Show this help
-
-  Quick start:
-    npx github:KbWen/agent-virtual-office setup   # one-time: install hooks
-    npx github:KbWen/agent-virtual-office --no-host  # start locally (dev mode)
-
-  Production / static deploy:
-    npm run build                    # build to dist/
-    npx github:KbWen/agent-virtual-office serve   # serve dist/ + /api/status
-
-  Then use Claude Code in any project — the office lights up automatically.
-`)
-  process.exit(0)
-}
 
 // Resolve Vite's CLI entry via Node module resolution. This honors npm's
 // dependency hoisting — when this package is installed as a dependency (or
