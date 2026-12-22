@@ -7,6 +7,7 @@ import path from 'node:path'
 import os from 'node:os'
 import { normalizePost, nextSeq, VALID_ROLES, VALID_STATUSES } from './src/utils/statusContract.mjs'
 import { scanAndMerge, getSessionStats, resolveProjectRoot, STALE_MS } from './src/server/scanSessions.mjs'
+import { startStatusSweep } from './src/server/sweepStatusDir.mjs'
 import { startAntigravityWatcher } from './src/server/antigravityWatcher.mjs'
 import { parseAllowedHostsEnv } from './src/utils/hostAllowlist.mjs'
 
@@ -224,6 +225,8 @@ function officeStatusPlugin() {
         process.off('exit', stopAntigravity)
       }
       server.httpServer?.once('close', stopAntigravity)
+      const stopSweep = startStatusSweep(STATUS_DIR)
+      server.httpServer?.once('close', stopSweep)
       process.once('SIGTERM', stopAntigravity)
       process.once('exit', stopAntigravity)
       server.middlewares.use('/api/status', (req, res, next) => {

@@ -29,7 +29,7 @@
 
 import { describe, it, expect, afterEach } from 'vitest'
 import { createServer } from 'vite'
-import { mkdtempSync, writeFileSync, appendFileSync, mkdirSync, unlinkSync, rmSync, readFileSync } from 'node:fs'
+import { mkdtempSync, writeFileSync, appendFileSync, mkdirSync, unlinkSync, rmSync, readFileSync, existsSync, utimesSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -514,5 +514,23 @@ describe('F-5 unguarded scanAndMerge call sites are hardened', () => {
 
     const health = await fetch(`${base}/api/health`)
     expect(health.status).toBe(200)
+  }, 25_000)
+})
+
+// ─── AVO-234: the default launch prunes stale status files too ────────────────
+
+describe('AVO-234 the dev server sweeps the status dir', () => {
+  it('removes an old slugged file at startup and keeps the main and young files', async () => {
+    const tempStatus = mkdtempTracked('avo-dev-parity-status-')
+    const old = new Date(Date.now() - 2 * 3_600_000)
+    for (const name of ['office-status.json', 'office-status-old.json', 'office-status-young.json']) {
+      writeFileSync(join(tempStatus, name), '{}')
+      if (!name.includes('young')) utimesSync(join(tempStatus, name), old, old)
+    }
+    await bootDevServer({ OFFICE_STATUS_DIR: tempStatus, OFFICE_DISABLE_FILE_WATCHER: '1' })
+
+    expect(existsSync(join(tempStatus, 'office-status-old.json'))).toBe(false)
+    expect(existsSync(join(tempStatus, 'office-status.json'))).toBe(true)
+    expect(existsSync(join(tempStatus, 'office-status-young.json'))).toBe(true)
   }, 25_000)
 })

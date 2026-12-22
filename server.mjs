@@ -21,6 +21,7 @@ import { createHash, timingSafeEqual } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { execSync } from 'node:child_process'
 import { scanAndMerge, getSessionStats, resolveProjectRoot } from './src/server/scanSessions.mjs'
+import { sweepStatusDir, SWEEP_INTERVAL_MS } from './src/server/sweepStatusDir.mjs'
 import { startAntigravityWatcher } from './src/server/antigravityWatcher.mjs'
 // AVO-146: replaced inline normalizePost copy with the canonical src module.
 // This also fixes the #52 divergence: the old inline copy dropped agents with
@@ -762,44 +763,18 @@ let _watchDebounce = null
   } catch {}
 }
 
-// ─── Stale session cleanup (runs every 10 min, not in the GET hot path) ──────
+// ─── Stale session cleanup (at startup and every 10 min, not in the GET hot path) ──────
+sweepStatusDir(STATUS_DIR)
 setInterval(() => {
-  try {
-    const dir = path.dirname(STATUS_PATH)
-    if (!fs.existsSync(dir)) return
-    const now = Date.now()
-
-    // Sweep rate-limiter map while we're here (avoids unbounded growth under IP rotation).
-    const cutoff = now - RATE_WINDOW
-    for (const [k, v] of postCounts) {
-      const fresh = Array.isArray(v) ? v.filter(t => t >= cutoff) : []
-      if (fresh.length === 0) postCounts.delete(k)
-      else postCounts.set(k, fresh)
-    }
-
-    for (const file of fs.readdirSync(dir)) {
-      if (file === 'office-status.json') continue           // never auto-delete main
-      const isStatus = /^office-status-[^.]+\.json$/.test(file)
-      const isSkill  = /^office-skill-[^.]+\.json$/.test(file)
-      // Clean up orphan temp files left by EBUSY rename failures.
-      const isTmp = /^office-(?:status|skill|lang).*\.tmp\.\d+\.[a-z0-9]+$/.test(file)
-      if (!isStatus && !isSkill && !isTmp) continue
-      try {
-        if (isTmp || isSkill) {
-          // skill/tmp files have no _seq — use mtime (10-min TTL for tmp, 1h for skill)
-          const { mtimeMs } = fs.statSync(path.join(dir, file))
-          const ttl = isTmp ? 600_000 : 3_600_000
-          if (now - mtimeMs > ttl) fs.unlinkSync(path.join(dir, file))
-        } else {
-          let seq = NaN
-          try { seq = parseInt(JSON.parse(fs.readFileSync(path.join(dir, file), 'utf-8'))._seq, 10) } catch {}
-          const age = Number.isFinite(seq) ? now - seq : now - fs.statSync(path.join(dir, file)).mtimeMs
-          if (age > 3_600_000) fs.unlinkSync(path.join(dir, file))
-        }
-      } catch {}
-    }
-  } catch {}
-}, 600_000).unref()
+  // Sweep rate-limiter map while we're here (avoids unbounded growth under IP rotation).
+  const cutoff = Date.now() - RATE_WINDOW
+  for (const [k, v] of postCounts) {
+    const fresh = Array.isArray(v) ? v.filter(t => t >= cutoff) : []
+    if (fresh.length === 0) postCounts.delete(k)
+    else postCounts.set(k, fresh)
+  }
+  sweepStatusDir(STATUS_DIR)
+}, SWEEP_INTERVAL_MS).unref()
 
 // ─── Graceful shutdown ────────────────────────────────────────────────────────
 // server.close() stops accepting new connections but is async — it fires its

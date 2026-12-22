@@ -215,6 +215,12 @@ function readSessionFileCached(fullPath) {
   } catch {
     return null  // file vanished between readdir and stat
   }
+  // Every producer stamps _seq when it writes, so a file not modified within the stale window
+  // cannot be fresh: skip it before reading, and keep it out of the cache.
+  if (Date.now() - st.mtimeMs > STALE_MS) {
+    _parseCache.delete(fullPath)
+    return null
+  }
   const cached = _parseCache.get(fullPath)
   if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
     return cached.parsed

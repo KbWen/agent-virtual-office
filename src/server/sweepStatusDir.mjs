@@ -1,0 +1,63 @@
+/**
+ * Stale-file sweep over the status dir, shared by server.mjs and vite.config.mjs.
+ *
+ * Only the tool's own file names, directly inside the dir, are ever removed, and age is
+ * decided by mtime alone so no file is read. `office-status.json` is never removed.
+ */
+
+import fs from 'node:fs'
+import path from 'node:path'
+
+const PRUNE_AGE_MS = 3_600_000
+const TMP_AGE_MS = 600_000
+export const SWEEP_INTERVAL_MS = 600_000
+
+const RULES = [
+  // Orphan temp files left behind by a failed atomic rename.
+  [/^office-(?:status|skill|lang).*\.tmp\.\d+\.[a-z0-9]+$/, TMP_AGE_MS],
+  [/^office-(?:status|skill)-[^.]+\.json$/, PRUNE_AGE_MS],
+  // Per-session state and lock of public/hooks/office-status-codex-hook.js.
+  [/^\.office-status-codex-hook-[0-9a-f]{24}\.(?:state|lock)$/, PRUNE_AGE_MS],
+]
+
+const logged = new Set()
+function warnOnce(action, err) {
+  const kind = `${action} ${err?.code || err?.name}`
+  if (logged.has(kind)) return
+  logged.add(kind)
+  console.warn(`  Status sweep: could not ${action} (${err?.code || err?.message}); further cases are not logged.`)
+}
+
+/** @returns {number} how many files were removed */
+export function sweepStatusDir(dir, now = Date.now()) {
+  let files
+  try {
+    files = fs.readdirSync(dir)
+  } catch (err) {
+    if (err.code !== 'ENOENT') warnOnce('list the status dir', err)
+    return 0
+  }
+  let removed = 0
+  for (const file of files) {
+    const rule = RULES.find(([pattern]) => pattern.test(file))
+    if (!rule) continue
+    const full = path.join(dir, file)
+    try {
+      const st = fs.lstatSync(full)  // lstat: a symlink is not a file of ours
+      if (!st.isFile() || now - st.mtimeMs <= rule[1]) continue
+      fs.unlinkSync(full)
+      removed++
+    } catch (err) {
+      if (err.code !== 'ENOENT') warnOnce('remove a stale file', err)  // ENOENT: already gone
+    }
+  }
+  return removed
+}
+
+/** Sweep now and every SWEEP_INTERVAL_MS. Returns a stop function. */
+export function startStatusSweep(dir) {
+  sweepStatusDir(dir)
+  const timer = setInterval(() => sweepStatusDir(dir), SWEEP_INTERVAL_MS)
+  timer.unref?.()
+  return () => clearInterval(timer)
+}

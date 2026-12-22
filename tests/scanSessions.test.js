@@ -931,3 +931,24 @@ describe('server observed activity summary', () => {
     expect(result._postStatusInvalid).toBeUndefined()
   })
 })
+
+// ─── old files are skipped unread (AVO-234) ───────────────────────────────────
+
+describe('a file not modified within the stale window', () => {
+  it('is not read at all', () => {
+    const dir = tmpDir()
+    try {
+      const full = path.join(dir, 'office-status-old-mtime.json')
+      writeSession(dir, 'office-status-old-mtime.json', { type: 'office-status', _seq: freshSeq(), agents: [] })
+      const old = new Date(Date.now() - 3_600_000)
+      fs.utimesSync(full, old, old)
+      const read = vi.spyOn(fs, 'readFileSync')
+      expect(scanAndMerge(dir, dir)).toBeNull()
+      expect(getSessionStats(dir, dir).hookSessionCount).toBe(0)
+      expect(read.mock.calls.filter(([p]) => p === full)).toEqual([])
+      read.mockRestore()
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
