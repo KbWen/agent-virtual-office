@@ -812,16 +812,8 @@ function fileWatcherFallbackPlugin() {
     } catch {}
   }
 
-  // Extra chokidar ignore for the project tree, filled in by configureServer below. The
-  // array is read when Vite creates its watcher, before the project root is added to it.
-  let ignoreInProject = () => false
-
   return {
     name: 'office-file-watcher-fallback',
-    config() {
-      if (FILE_WATCHER_DISABLED) return
-      return { server: { watch: { ignored: [(file) => ignoreInProject(file)] } } }
-    },
     configureServer(server) {
       // Measurement runs opt out entirely: see OFFICE_DISABLE_FILE_WATCHER above.
       if (FILE_WATCHER_DISABLED) return
@@ -834,10 +826,7 @@ function fileWatcherFallbackPlugin() {
       // then shows up in ANY project's office (scanSessions.mjs's strict pass admits a bare,
       // no-_cwd office-status.json unconditionally). Only react to edits actually inside the
       // project this dev server is serving.
-      // The user's project, NOT server.config.root: started through bin/cli.js the Vite root
-      // is the package folder, where the user never edits anything.
-      const projectRoot = path.resolve(PROJECT_ROOT)
-      const viteRoot = path.resolve(server.config.root)
+      const projectRoot = path.resolve(server.config.root)
       const projectRootLower = isWin ? projectRoot.toLowerCase() : projectRoot
       function isUnderProjectRoot(file) {
         const resolved = path.resolve(file)
@@ -865,29 +854,7 @@ function fileWatcherFallbackPlugin() {
       function hasIgnoredSegment(resolvedFile) {
         return path.relative(projectRoot, resolvedFile).split(path.sep).some((seg) => IGNORED_SEGMENTS.has(seg))
       }
-      // Vite's watcher covers only its own root, so add the project when it lies elsewhere.
-      // Never the home folder, a filesystem root or anything above the home folder: a
-      // recursive watch over those stalls the server.
-      const homeFromProject = path.relative(projectRoot, os.homedir())
-      const tooBroad = !homeFromProject.startsWith('..') && !path.isAbsolute(homeFromProject)
-      const isInside = (dir, file) => {
-        const rel = path.relative(dir, file)
-        return !rel.startsWith('..') && !path.isAbsolute(rel)
-      }
-      if (tooBroad) {
-        console.warn('  File watcher: not watching a project folder that contains the home folder.')
-      } else if (!isInside(viteRoot, projectRoot)) {
-        ignoreInProject = (file) => {
-          const resolved = path.resolve(file)
-          if (resolved === projectRoot || !isInside(projectRoot, resolved) || isInside(viteRoot, resolved)) return false
-          if (hasIgnoredSegment(resolved) || isUnderStatusDir(resolved)) return true
-          // A link could lead anywhere, the status dir included.
-          try { return fs.lstatSync(resolved).isSymbolicLink() } catch { return false }
-        }
-        server.watcher.add(projectRoot)
-      }
-
-      // Watch project source files for changes
+      // Watch project source files for changes (Vite's watcher covers src/)
       const onFallbackChange = (file) => {
         if (!isUnderProjectRoot(file)) return
         if (isUnderStatusDir(file)) return
