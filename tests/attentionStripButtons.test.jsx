@@ -62,3 +62,18 @@ describe('"Waiting on you" strip scrolls on one line', () => {
     })
   }
 })
+
+// Chromium leaves a partly visible button where it is on focus, so the strip scrolls it in itself.
+describe('keyboard focus scrolls a name into view', () => {
+  const focus = (keyboard) => {
+    const scrollIntoView = vi.fn()
+    buttons()[0].props.onFocus({ currentTarget: { matches: () => keyboard, scrollIntoView } })
+    return scrollIntoView
+  }
+  it('scrolls on keyboard focus', () => {
+    expect(focus(true)).toHaveBeenCalledWith({ block: 'nearest', inline: 'nearest' })
+  })
+  it('does not move the strip under a pointer click', () => {
+    expect(focus(false)).not.toHaveBeenCalled()
+  })
+})

@@ -106,6 +106,10 @@ export function AttentionNames({ items }) {
       <button
         type="button"
         className="cursor-pointer hover:underline focus-visible:underline"
+        onFocus={(e) => {
+          // Keyboard only: scrolling under a pressed pointer would make the click miss.
+          if (e.currentTarget.matches(':focus-visible')) e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+        }}
         onClick={() => {
           const state = useOfficeStore.getState()
           if (state.selectedAgent !== item.id) state.setSelectedAgent(item.id)
