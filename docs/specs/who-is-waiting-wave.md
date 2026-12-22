@@ -104,6 +104,27 @@ First run, update and uninstall
 - **AC-19 (AVO-248)** README and README.zh-TW carry a current "Updating" note (re-run `setup` after
   an update; how to check the version), and README.zh-TW has the Antigravity and Gemini CLI section.
 
+## Amendments after independent review (2026-12-22)
+
+Two fresh reviewers ran the round-1 code and returned NOT READY. These changes to the criteria
+above follow from their findings; the owner had delegated wave decisions that day (chat).
+
+- **AC-1.** A background subagent's permission prompt can still be open when the main agent's
+  `Stop` fires. `Stop` therefore clears `awaiting-approval` only when the status file records no
+  live helper; with a live helper those roles are kept as before. The next prompt still clears them.
+- **AC-12.** Applies to all three platforms: a registration that still runs the tool's script keeps
+  that script and makes `uninstall` exit non-zero, whatever form the command takes. A removal that
+  fails is listed and exits non-zero. The legacy `.sh` hook is removed only when it carries this
+  tool's header.
+- **AC-14.** `watching` is `null` when the project root is the home folder or an ancestor of it.
+- **AC-16.** The Codex hook's `.state` and `.lock` files are swept after seven days, not one hour:
+  a live turn paused for over an hour needs its state, and losing it hides a later approval
+  request. The sweep starts with the dev server, never when the config is merely loaded.
+- **AC-17, watcher half: withdrawn.** Watching the user's project recursively brought back the
+  risk AVO-233 removed (a large tree stalls startup), had no error handler, and wrote a fallback
+  status without its project, so another project's office could show it. The change was reverted;
+  AVO-231 part 2 stays open with these three conditions. The wording half of AC-17 stands.
+
 ## Domain Decisions
 
 - [DECISION] A user's next prompt is the real signal that an earlier block or approval request is
