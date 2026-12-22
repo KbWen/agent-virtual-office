@@ -45,19 +45,38 @@ describe('gate tray line', () => {
     expect(gateTrayLine('Developer', measure)).toBe('Developer')
     expect(gateTrayLine('Developer (fix/api-timeout)', measure)).toBe('Developer (fix/api-timeout)')
   })
-  it('never cuts the branch: branches that differ anywhere stay different', () => {
-    const narrow = (s) => [...s].length * 2.5
+  it('fits Latin branch pairs whole, so they stay different', () => {
     const pairs = [
       ['Developer (fix/api-timeout)', 'Developer (fix/db-timeout)'],
-      ['Developer (feat/alpha-page-v2)', 'Developer (feat/beta-page-v2)'],
+      ['Developer (feat/alph…age-v2)', 'Developer (feat/beta…age-v2)'],
       ['Developer (feature/c…ign-v2)', 'Developer (feature/c…ign-v3)'],
     ]
     for (const [a, b] of pairs) {
-      const la = gateTrayLine(a, narrow), lb = gateTrayLine(b, narrow)
-      expect(la).not.toBe(lb)
-      expect(la.endsWith(a.slice(a.indexOf('(')))).toBe(true)
-      expect(narrow(la)).toBeLessThanOrEqual(GATE_LINE_WIDTH)
+      expect(gateTrayLine(a, measure)).toBe(a)
+      expect(gateTrayLine(b, measure)).toBe(b)
     }
+  })
+  // A CJK branch is twice as wide. The role stays whole and the branch keeps both its ends.
+  it('cuts a wide branch in the middle, keeping the role, both ends and the bracket', () => {
+    const wide = (s) => [...s].reduce((w, ch) => w + (/[\u2E80-\u9FFF]/.test(ch) ? 4 : 2), 0)
+    const v1 = gateTrayLine('Developer (修復使用者登…訊息第一版)', wide)
+    const v2 = gateTrayLine('Developer (修復使用者登…訊息第二版)', wide)
+    const qa = gateTrayLine('QA (修復使用者登…訊息第一版)', wide)
+    expect(v1).not.toBe(v2)
+    expect(v1).not.toBe(qa)
+    for (const line of [v1, v2, qa]) {
+      expect(line).toMatch(/^(Developer|QA) \(修.*…[^…]*版\)$/)
+      expect(line.match(/…/g)).toHaveLength(1)
+      expect(wide(line)).toBeLessThanOrEqual(GATE_LINE_WIDTH)
+    }
+    expect(v1.endsWith('第一版)')).toBe(true)
+    expect(v2.endsWith('第二版)')).toBe(true)
+  })
+  it('cuts an uncut wide branch in the middle too', () => {
+    const wide = (s) => [...s].length * 4
+    const line = gateTrayLine('Dev (abcdefghijklmnop)', wide)
+    expect(line).toMatch(/^Dev \(a.*….*p\)$/)
+    expect(wide(line)).toBeLessThanOrEqual(GATE_LINE_WIDTH)
   })
   it('cuts a long name without a branch at its end', () => {
     const line = gateTrayLine('A very long custom agent name that cannot fit', measure)

@@ -299,14 +299,23 @@ function measureGateLine(s) {
   return gateMeasureCtx ? gateMeasureCtx.measureText(s).width / 10 : [...s].length * 3.6
 }
 // The "inferred" marker is in the tray header once, so a name has the whole line. If it still
-// does not fit, only the part before "(branch)" is cut: the branch tells two worktrees apart.
+// does not fit (a CJK branch is twice as wide), the branch is cut in its middle: the role stays
+// whole and the branch keeps both ends, which is what tells two agents apart.
 export function gateTrayLine(name, measure = measureGateLine) {
   if (measure(name) <= GATE_LINE_WIDTH) return name
   const open = name.endsWith(')') ? name.lastIndexOf(' (') : -1
   if (open > 0) {
-    const branch = name.slice(open)
-    const room = GATE_LINE_WIDTH - measure(branch)
-    if (room >= measure('…')) return fitBubbleText(name.slice(0, open), room, measure) + branch
+    const head = name.slice(0, open + 2)
+    const branch = Array.from(name.slice(open + 2, -1))
+    const cut = branch.indexOf('…')
+    const mid = cut >= 0 ? cut : Math.ceil(branch.length / 2)
+    const left = branch.slice(0, mid)
+    const right = branch.slice(cut >= 0 ? mid + 1 : mid)
+    const line = () => `${head}${left.join('')}…${right.join('')})`
+    while (measure(line()) > GATE_LINE_WIDTH && left.length + right.length > 2) {
+      if (left.length >= right.length) left.pop(); else right.shift()
+    }
+    if (measure(line()) <= GATE_LINE_WIDTH) return line()
   }
   return fitBubbleText(name, GATE_LINE_WIDTH, measure)
 }
