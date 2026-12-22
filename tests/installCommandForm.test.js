@@ -39,7 +39,7 @@ describe('install command form', () => {
   it('the first-run hint names the GitHub install in both locales and the fallback', () => {
     const command = 'npx github:KbWen/agent-virtual-office setup'
     expect(JSON.parse(read('src/locales/en.json')).hint.noConnectionCommand).toBe(`Run: ${command}`)
-    expect(JSON.parse(read('src/locales/zh-TW.json')).hint.noConnectionCommand).toBe(`執行: ${command}`)
+    expect(JSON.parse(read('src/locales/zh-TW.json')).hint.noConnectionCommand).toBe(`執行：${command}`)
     expect(read('src/components/PixelOffice.jsx')).toContain(`'hint.noConnectionCommand', '${command}'`)
   })
 })
