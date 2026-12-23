@@ -55,6 +55,7 @@ Restore honest observation of real agent work, failure and waiting states after 
 - Codex: standalone public/hooks/office-status-codex-hook.js reads one bounded stdin native JSON event. Reuse public/hooks/office-status-codex.js normalization without altering its explicit input API; installation copies both scripts together. Native files use source codex-cli, a one-way hash of cwd plus session_id, and a separate office-status-codex-hook-* namespace. Each root thread has one representative agent, fixed tool/role labels, numeric fresh sequence and exact cwd scoping. No raw session id in the filename, no raw payload content in emitted metadata.
 - CLI: existing bare setup/uninstall remains Claude; explicit --platform codex selects project-local native Codex setup/uninstall. Gemini routes are preserved.
 - No new HTTP endpoint, status enum, role enum, browser injection or rendering path.
+- (changed 2026-12-23: PR #289 review) The explicit helper writes under `OFFICE_STATUS_DIR` when set, else `~/.claude`, and bounds stdin at 1 MiB. File-contention and transcript-path rules: docs/specs/hook-robustness-privacy.md.
 
 ## Evidence and Validation
 - Baseline report: docs/reviews/2026-10-29-signal-compatibility-research.md.
