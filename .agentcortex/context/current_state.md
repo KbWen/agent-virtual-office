@@ -12,9 +12,8 @@
   - Task Isolation: `.agentcortex/context/work/<worklog-key>.md`
   - Active Work Log Path: derive <worklog-key> from the raw branch name using filesystem-safe normalization before any gate checks.
   - Workflows & Policies: `.agent/workflows/*.md`, `.agent/rules/*.md`
-- **Last Updated**: 2026-12-22T14:28:00Z
-- **Last Verified**: 2026-12-22
-- **Update Sequence**: 174
+- **Last Updated**: 2026-12-23T11:37:47Z
+- **Update Sequence**: 175
 - **ADR Index**:
   - docs/adr/ADR-001-vnext-self-managed-architecture.md — vNext self-managed AI architecture
   - docs/adr/ADR-002-multi-worktree-session-design.md — multi-worktree session isolation design
@@ -159,6 +158,10 @@
 
 ## Ship History
 
+### Ship-chore-upgrade-agentic-os-v1.9.1-2026-12-23
+- Shipped: governance brain Agentic OS v1.8.39 -> v1.9.1 (0cf78ed); framework files only, retired skill verification-before-completion removed.
+- Ref: .agentcortex/context/archive/chore-upgrade-agentic-os-v1.9.1-20261223.md
+
 ### Ship-claude-sharp-heisenberg-cv7r7f-2026-12-22
 - Feature wave and release v1.8.0 (#285), "who is waiting on you": hook 1.2.0 clears a stale blocked or awaiting-approval role on the next prompt and clears awaiting-approval at Stop unless a helper may still hold the prompt (AVO-237); inferred updates no longer extend expiry (AVO-244); `Name (branch)` at every naming site (AVO-223); bar order and status words (AVO-238); clickable, counted, scrolling strip (AVO-239); tab-title count (AVO-246); Help popover and feed-button stacking (AVO-226, 247); list-view feed (AVO-224, 240); first-run hint and hook-outdated notice from new `/api/health` fields (AVO-243, 227); CLI help/version/unknown command, uninstall safety on three platforms, GitHub install form in every message (AVO-242, 228, 241); one shared status sweep (AVO-234 with 229); Antigravity quiet when absent (AVO-245); README updates (AVO-248); AVO-231 wording half. Added after an end-to-end run (installed hook, default launch, browser): an agent waiting for approval keeps the waiting behaviour and its place instead of being taken over by the ambient behaviour schedule (AC-20), and list-view cards state blocked or waiting-for-approval in words, blocked first (AC-21). Version 1.8.0 in package.json and both lockfile fields; CHANGELOG entry tells users to run setup again.
 - Verification: 207 files / 3437 tests passed; build and bundle budget PASS (+3.45%); render, panel and pack smoke PASS (render and panel run with the container's Chromium through a local preload, since the repo's Playwright build does not match it); validate fail=0. End-to-end, hook to screen, in English and Traditional Chinese: 32 steps passed after the two fixes above. Eleven independent review passes: nine NOT READY, each finding fixed with a failing-first test; PASS on the wave and PASS on the end-to-end fixes; captures in docs/reviews/2026-12-22-who-is-waiting/. Not verified: the owner's approval of the look (design stays draft); real Claude Code event order around background subagents (synthetic events only); one reviewer's manual run of documented CLI forms (blocked by its sandbox, covered by tests). Merge, tag and GitHub Release are recorded externally, not assumed here. No npm publication.
@@ -197,10 +200,6 @@
 ### Ship-claude-project-sorting-optimization-e0f24e-2026-11-22
 - Quick-win shipped (PR #276): top-ranked P2 review findings AVO-208 (gear toggle + focus), AVO-209 (settings menu bounded and scrollable in short windows, above the Activity Feed), AVO-210 (office loads when localStorage throws; safeStorage helper), AVO-212 (worktree agents and their blockers in list view), AVO-213 (inspector dialog focus path). Implemented by 4 parallel Sonnet subagents in isolated worktrees, merged and reviewed here.
 - Tests: focused 63/63; full 3132 PASS / 5 fail (watcher + codex hook load flakes pass alone 59/59; Windows tar test pre-existing); build + budget PASS (+1.37%); independent review: 2 minor findings fixed (444e15f); headless Chrome checks per item.
-
-### Ship-chore-upgrade-agentic-os-v1.8.39-2026-11-15
-- Hotfix shipped: governance brain Agentic OS v1.8.25 (f250db1) -> v1.8.39 (21b2a9a, main tip = tag). Deploy 203 updated / 2 skipped / 5 new; git: 75 modified + 5 new, framework paths only; 192 manifest files byte-equal to upstream. Kept team-owned current_state.md, .claude/settings.json and .codex/INSTALL.md (deploy force-overwrite reverted: it removed the AVO native Codex hooks section); product EOL rules re-appended below the new framework-scoped .gitattributes block. Owner request 2026-11-15.
-- Tests: validate fail=0; vitest PASS except the pre-existing Windows tar test (watcher flake passes alone); independent review PASS (no blocking defects).
 
 ## Spec Index Archive
 
