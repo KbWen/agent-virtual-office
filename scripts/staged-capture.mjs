@@ -19,9 +19,9 @@
 //                                                        # Render-only — changes no source.
 import { chromium } from 'playwright-core'
 import { spawn } from 'child_process'
-import { mkdirSync, mkdtempSync, rmSync } from 'fs'
-import { tmpdir } from 'os'
+import { mkdirSync } from 'fs'
 import path from 'path'
+import { createIsolatedServerEnv, exitOnSignals, resolvePort } from './isolatedServerEnv.mjs'
 
 const arg = (name, fallback) => {
   const i = process.argv.indexOf(name)
@@ -29,7 +29,7 @@ const arg = (name, fallback) => {
 }
 
 const SCENARIO = arg('--scenario', 'busy')
-const PORT = Number(arg('--port', '5199'))
+const PORT = await resolvePort(arg('--port'), '--port')
 const HIDE_NAMES = process.argv.includes('--hide-names')
 const OUT = arg('--out', `.pet-shots/staged-${SCENARIO}${HIDE_NAMES ? '-nonames' : ''}.png`)
 const LANG = arg('--lang', 'en')
@@ -59,7 +59,9 @@ if (!staged) {
   process.exit(2)
 }
 
-const statusDir = mkdtempSync(path.join(tmpdir(), 'avo-staged-status-'))
+const isolated = createIsolatedServerEnv()
+const { statusDir } = isolated
+exitOnSignals()
 mkdirSync(path.dirname(OUT), { recursive: true })
 
 let server = null
@@ -67,19 +69,19 @@ let browser = null
 const cleanup = () => {
   try { if (browser) browser.close() } catch {}
   try { if (server) server.kill() } catch {}
-  try { rmSync(statusDir, { recursive: true, force: true }) } catch {}
+  isolated.cleanup()
 }
 process.on('exit', cleanup)
 
 const fail = (msg) => { console.error(`staged-capture FAILED: ${msg}`); cleanup(); process.exit(1) }
 
 // ── isolated dev server ───────────────────────────────────────────────────────────────────────
-server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--port', String(PORT), '--strictPort'], {
-  env: { ...process.env, OFFICE_STATUS_DIR: statusDir },
+server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', String(PORT), '--strictPort'], {
+  env: isolated.env,
   stdio: 'ignore',
 })
 
-const base = `http://localhost:${PORT}`
+const base = `http://127.0.0.1:${PORT}`
 const deadline = Date.now() + 40000
 let up = false
 while (Date.now() < deadline) {

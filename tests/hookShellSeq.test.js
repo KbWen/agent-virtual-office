@@ -37,13 +37,17 @@ function seqMsSource() {
   return m[0]
 }
 
-function runSeqMs(extraPath) {
-  const script = `${seqMsSource()}\nseq_ms\n`
-  return execFileSync('bash', ['-c', script], {
-    encoding: 'utf-8',
-    env: extraPath ? { ...process.env, PATH: `${extraPath}${path.delimiter}${process.env.PATH}` } : process.env,
+// The stub goes on PATH inside the shell: Git Bash on Windows puts /usr/bin in front of the PATH it
+// is started with, and needs the folder in its own /c/... form.
+const USE_STUB = 'if [ -n "$AVO_STUB_DIR" ]; then PATH="$(cygpath -u "$AVO_STUB_DIR" 2>/dev/null || printf %s "$AVO_STUB_DIR"):$PATH"; fi'
+
+function runBash(script, stubDir) {
+  return execFileSync('bash', ['-c', `${USE_STUB}\n${script}`], {
+    encoding: 'utf-8', env: { ...process.env, AVO_STUB_DIR: stubDir || '' },
   }).trim()
 }
+
+const runSeqMs = (stubDir) => runBash(`${seqMsSource()}\nseq_ms\n`, stubDir)
 
 describe.skipIf(!hasBash)('shell hook _seq is a millisecond epoch on every platform', () => {
   let bsdStubDir
@@ -62,10 +66,7 @@ describe.skipIf(!hasBash)('shell hook _seq is a millisecond epoch on every platf
 
   it('the raw `date +%s%N` this replaced is NOT a valid seq (guards against a vacuous test)', () => {
     // Proves the stub really emulates BSD and that the old expression was broken.
-    const bsdRaw = execFileSync('bash', ['-c', 'date +%s%N'], {
-      encoding: 'utf-8',
-      env: { ...process.env, PATH: `${bsdStubDir}${path.delimiter}${process.env.PATH}` },
-    }).trim()
+    const bsdRaw = runBash('date +%s%N', bsdStubDir)
     expect(bsdRaw).toMatch(/N$/)
     expect(/^\d+$/.test(bsdRaw)).toBe(false)
   })

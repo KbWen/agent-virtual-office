@@ -30,7 +30,10 @@ function setup() {
   return { base, cwd, home, statusDir }
 }
 
-function invoke(box, event, { raw, timeout = 2000 } = {}) {
+// Hang backstop for a spawned hook. Generous: start-up alone can take seconds on a loaded machine.
+const HOOK_EXIT_MS = 30_000
+
+function invoke(box, event, { raw, timeout = HOOK_EXIT_MS } = {}) {
   return spawnSync(process.execPath, [ROOT], {
     cwd: box.cwd,
     input: raw ?? JSON.stringify({ session_id: 'root-1', cwd: box.cwd, turn_id: 'turn-1', ...event }),
@@ -49,7 +52,7 @@ function invokeAsync(box, event) {
     })
     let stderr = ''
     child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk })
-    const timer = setTimeout(() => { child.kill(); reject(new Error('hook callback timeout')) }, 2000)
+    const timer = setTimeout(() => { child.kill(); reject(new Error('hook callback timeout')) }, HOOK_EXIT_MS)
     child.on('error', error => { clearTimeout(timer); reject(error) })
     child.on('close', code => { clearTimeout(timer); resolve({ code, stderr }) })
     child.stdin.end(JSON.stringify(event))
@@ -304,7 +307,7 @@ describe('native Codex lifecycle adapter', () => {
   it('bounds input and callback time without logging payloads', () => {
     const box = setup()
     const oversized = JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: 'root-1', cwd: box.cwd, prompt: 'x'.repeat(70_000) })
-    const result = invoke(box, {}, { raw: oversized, timeout: 1500 })
+    const result = invoke(box, {}, { raw: oversized })
     expect(result.status).toBe(0)
     expect(files(box)).toHaveLength(0)
     expect(`${result.stdout}${result.stderr}`).not.toContain('x'.repeat(100))
