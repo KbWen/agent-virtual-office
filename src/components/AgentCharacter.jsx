@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react'
-import { useOfficeStore, STATUS_COLORS } from '../systems/store.js'
+import { useOfficeStore, STATUS_COLORS, helperLeadId } from '../systems/store.js'
 import { getNextBehavior } from '../systems/behaviorEngine'
 import { getTargetForBehavior, pickSocialTarget, calcFacing, calculateJourney, needsLocationChange, HOME_POSITIONS, resolveClaimAwareHomePosition, resolveFocusFacing, SOCIAL_BEHAVIORS, visuallyOverlapping, avoidOverlap } from '../systems/movementSystem'
 import { eventBubble, charName, agentDisplayName, useLocale, t } from '../i18n'
@@ -788,7 +788,7 @@ function AgentCharacter({ agent }) {
   // referentially stable, re-renders only on a false<->true transition. When true, the lead
   // shows a calm 'supervising' state (steady halo + 👀) and the pulsing working ring is
   // suppressed — the helper huddle carries the live "work is happening" motion instead.
-  const hasActiveHelper = useOfficeStore((s) => s.helpers.some((h) => h.parentRole === id))
+  const hasActiveHelper = useOfficeStore((s) => s.helpers.some((h) => helperLeadId(h) === id))
   // POINT 2: counter-scale name/status/bubble labels by the office's live shrink factor so
   // glance-text stays readable when the office is docked small. Primitive subscription →
   // re-renders only when the scale actually changes (PixelOffice no-ops equal writes).

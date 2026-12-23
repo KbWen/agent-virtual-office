@@ -391,6 +391,15 @@ const LOGGABLE_BEHAVIORS = new Set([
 // Inline here to avoid a circular import with movementSystem (which imports store).
 const VALID_ROLES = new Set(['pm', 'arch', 'dev', 'qa', 'ops', 'res', 'gate', 'designer'])
 
+// The office character a helper belongs to: the session-qualified lead when the server named
+// one, else the base role. Scene, list and lead marker must all read it through here.
+export const helperLeadId = (h) => h.parentId || h.parentRole
+export function helperCounts(helpers) {
+  const counts = {}
+  for (const h of helpers) counts[helperLeadId(h)] = (counts[helperLeadId(h)] || 0) + 1
+  return counts
+}
+
 // Static lookup tables for applyExternalStatus — hoisted to module scope so they
 // are NOT reallocated on every update inside the per-update loop. behaviorMap maps
 // a work status to its visual behavior/expression; roleItems maps a base role to
@@ -792,6 +801,7 @@ export const useOfficeStore = create((set) => ({
         .map(h => ({
           id: h.id,
           parentRole: h.parentRole,
+          ...(typeof h.parentId === 'string' ? { parentId: h.parentId } : {}),
           label: typeof h.label === 'string' ? h.label : null,
           expiresAt: now + 60_000,
         }))
