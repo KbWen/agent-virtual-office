@@ -993,6 +993,21 @@ describe('getSessionStats health fields', () => {
     }
   })
 
+  it.each([
+    '/mnt/c/Users/alice', '/mnt/c/Users/alice/', '/c/Users/alice', '/cygdrive/c/Users/alice',
+    '/var/home/alice', '/var/roothome', '/export/home/alice', '/mnt/c/Users', '/var/home',
+    '\\\\wsl$\\Ubuntu\\home\\alice',
+  ])('watching is null for the home folder %s', (root) => {
+    expect(getSessionStats(dir, root).watching).toBeNull()
+  })
+
+  it.each([
+    '/mnt/c/Users/alice/proj', '/c/Users/alice/proj', '/var/home/alice/proj', '/srv/users/proj',
+    '/mnt/c/work/proj', '\\\\wsl$\\Ubuntu\\home\\alice\\proj',
+  ])('watching names the project folder in %s', (root) => {
+    expect(getSessionStats(dir, root).watching).toBe('proj')
+  })
+
   it('no Claude session: other writers never count', () => {
     for (const source of ['file-watcher', 'codex-cli', 'gemini-cli']) session(source, { source })
     session('foreign', { _cwd: os.homedir() })

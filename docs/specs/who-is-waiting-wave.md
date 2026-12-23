@@ -85,7 +85,8 @@ First run, update and uninstall
 - **AC-14 (AVO-227, AVO-243)** `GET /api/health` on both servers adds
   `watching` (base name of the watched project folder; `null` when that folder is the server's
   home folder or above it, or by its shape a home folder: `/home`, `/Users`, one folder inside
-  either, or `/root`, with or without a drive letter; a Windows path read by a server in a
+  either, or `/root`, with or without a drive letter, also as written by WSL, Git Bash or Fedora Atomic:
+  `/mnt/c/Users`, `/c/Users`, `/var/home`, `\\wsl$\<distro>\home`; a Windows path read by a server in a
   Linux container shows its last folder only) (changed 2026-12-23: in a container the watched
   root is a host path, which exposed a whole Windows path or the user name),
   `hook: { packaged, seen, outdated }` and
