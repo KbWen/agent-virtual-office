@@ -34,7 +34,7 @@ last_updated: 2026-12-23
 ## Feature Inventory — Open / On-Mission Work
 
 > **Found 2026-12-23:** the 2026-10-23 draft that AVO-202 and AVO-204 call "never committed" still exists, untracked, in the
-> owner's main checkout (`docs/specs/visual-event-remediation.md`). Ask the owner before rewriting it from scratch.
+> owner's main checkout (`visual-event-remediation.md`, in the specs folder). Ask the owner before rewriting it from scratch.
 
 > **Order of work (2026-12-22, after v1.8.0).** v1.8.0 (#285, [spec](who-is-waiting-wave.md)) shipped the
 > "who is waiting" wave; its rows are under Recently Delivered.
