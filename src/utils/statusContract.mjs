@@ -87,6 +87,28 @@ export function sanitizeCarryFields(src, target = {}) {
   return target
 }
 
+// ─── File identity (AVO-106 / AVO-255) ───────────────────────────────────────
+// Comparison form of a file path: one separator, lower case (the host FS may be
+// case-insensitive). Shared by the pair detector and the public serializer.
+export function normalizeFilePath(p) {
+  if (typeof p !== 'string' || p.length === 0) return null
+  return p.replace(/\\/g, '/').toLowerCase()
+}
+
+// Base name of a path (display only: it is the real file name).
+export function fileBasename(p) {
+  if (typeof p !== 'string' || p.length === 0) return ''
+  const norm = p.replace(/\\/g, '/').replace(/\/+$/, '')
+  const slash = norm.lastIndexOf('/')
+  return slash === -1 ? norm : norm.slice(slash + 1)
+}
+
+// Opaque same-file key minted by the server. Deliberately NOT an AGENT_CARRY_FIELDS
+// member: producers and POST bodies never supply it.
+export function sanitizeActiveFileKey(v) {
+  return typeof v === 'string' && /^[0-9a-f]{16}$/.test(v) ? v : null
+}
+
 // ─── Utilities ───────────────────────────────────────────────────────────────
 
 function clampMoodDuration(raw) {
