@@ -69,7 +69,7 @@ Detail label strings reuse the EXISTING i18n keys (`ui.live`, `ui.fallbackAgents
 
 ### Gear popover additions
 
-The existing ⚙ popover (`role="menu"`, Esc + click-outside close) gains, above the current cosmetic toggles and separated by a divider:
+The existing ⚙ popover (`role="dialog"`, Esc + click-outside close) (changed 2026-12-23: a menu may not hold switches and radio groups) gains, above the current cosmetic toggles and separated by a divider:
 
 - **Language** — row that cycles locale (same `cycleLang`), shows next-locale label.
 - **View mode** — Office / List toggle (drives `toggleRosterMode`, `aria-pressed`).
@@ -83,7 +83,7 @@ All rows are focusable buttons; tab order within the menu is linear; existing no
 1. **One dot, not pills.** In full mode, at most one connection/integration indicator (the health dot) renders at a time; the four separate pills are gone. Panel mode likewise shows one dot.
 2. **Severity precedence.** Unit tests pin `healthDotState` precedence: offline > degraded > fallback > live > idle, including combined inputs (e.g. `statusSource==='external'` + `integrationHealth==='offline'` → `offline`).
 3. **Trouble is glanceable; detail is reachable.** Healthy (live/idle) shows a quiet dot only; trouble shows dot + inline label. The precise detail text is revealed on hover AND on keyboard focus AND on click.
-4. **No functionality removed.** Language switch, list-view, run-workflow, help, notifications, and test-panel are all still reachable (now via ⚙ / its sub-popover). `Space` and `L` shortcuts still work.
+4. **No functionality removed.** Language switch, list-view, run-workflow, help, notifications, and test-panel are all still reachable (now via ⚙ / its sub-popover). `Space` and `L` shortcuts still work while the office has focus; they do nothing while focus is in a dialog (inspector, Help, postcard), the Settings menu or a form control, or during IME composition. With nothing focused, an open menu or modal dialog still holds them; the non-modal first-run Help hint does not. (changed 2026-12-23: A11Y-2, keys leaked to the office from overlays)
 5. **Keyboard access complete.** Every demoted control is focusable and operable by keyboard; gear menu Esc/click-outside still close; health-dot detail reachable by focus.
 6. **Narrow layout.** At a narrow viewport the resting bar has no overflow/clipped text or buttons (fewer persistent buttons than baseline).
 7. **Before/after density.** Verification includes before/after screenshots at a representative width showing the reduced resting bar.

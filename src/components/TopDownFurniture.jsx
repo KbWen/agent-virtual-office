@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { classifyMood } from '../systems/classify.js'
+import { moodToWeather } from '../systems/classify.js'
 import { useOfficeStore } from '../systems/store.js'
 import { t, useLocale } from '../i18n.js'
 import { useCozyInteractions } from './useCozyInteractions.js'
@@ -272,16 +272,8 @@ export const GateBooth = React.memo(function GateBooth({ x, y }) {
 })
 
 // ─── Mood → Weather mapping ─────────────────────────────────────────────
-// #A2 delegation: the source of truth now lives in `src/systems/classify.js`
-// where mood mapping joins task/status under one standards-aligned classifier
-// (W3C Activity Streams + MCP + OT GenAI direction). This export stays so
-// PixelOffice's single import doesnt churn — and weatherSystem.test.js verifies
-// `classifyMood(mood).family` is byte-identical to the original switch for all
-// 7 documented moods. Unknown moods conservatively default to 'clear' (no
-// false-positive scary weather), matching the pre-delegation behavior.
-export function moodToWeather(mood) {
-  return classifyMood(mood).family
-}
+// Defined in systems/classify.js; re-exported so PixelOffice and the tests keep this import.
+export { moodToWeather }
 
 // ─── Weather Overlay (drawn inside WallWindow before the cross) ──────────
 // CSS keyframes live in src/index.css (#27 CSP fix) and are bundled by Vite

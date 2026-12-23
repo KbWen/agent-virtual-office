@@ -1,9 +1,10 @@
-import React, { useState, useMemo } from 'react'
+import React, { useState, useMemo, useEffect, useRef } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { useOfficeStore } from '../systems/store'
 import { agentDisplayName, eventName, useLocale, t } from '../i18n'
 import { formatTimeAgo } from '../utils/formatTime'
 import { useNowTick, NOW_TICK_MS } from '../utils/useNowTick'
+import { isOutsideSettings, handleSettingsKey } from './settingsPopover'
 import { activityFeedMessage } from '../utils/activityFeedLabel'
 
 const typeIcons = {
@@ -45,6 +46,25 @@ export default function ActivityFeed({ mode = 'full' }) {
   // early returns below (rules of hooks) and switched off whenever the widget is hidden.
   const now = useNowTick(NOW_TICK_MS, !hidden)
 
+  // Dismissed like the Settings popover: Escape (focus returns to the button) and a click outside.
+  const rootRef = useRef(null)
+  const toggleRef = useRef(null)
+  useEffect(() => {
+    if (collapsed || hidden) return
+    const close = () => setCollapsed(true)
+    const onKey = (e) => {
+      // Focus in another panel: that Escape is not ours.
+      const focused = document.activeElement
+      if (focused && focused !== document.body && !rootRef.current?.contains(focused)) return
+      handleSettingsKey(e, close, toggleRef.current)
+    }
+    const onDown = (e) => { if (isOutsideSettings(e.target, rootRef.current, toggleRef.current)) close() }
+    // Capture: with focus in the feed, its Escape comes before an open Help popover's.
+    document.addEventListener('keydown', onKey, true)
+    document.addEventListener('mousedown', onDown)
+    return () => { document.removeEventListener('keydown', onKey, true); document.removeEventListener('mousedown', onDown) }
+  }, [collapsed, hidden])
+
   if (mode === 'panel') return null  // too compact for panel mode
   // AVO-141 dedup: in roster mode the inline presence-rail feed already shows these real events, so the
   // floating widget is redundant — self-hide (mirrors the mode==='panel' guard). Office mode keeps it.
@@ -54,9 +74,12 @@ export default function ActivityFeed({ mode = 'full' }) {
   const unreadCount = entries.filter(e => now - e.timestamp < 30000).length
 
   return (
-    <div className={`fixed top-3 right-3 z-50 select-none transition-all duration-200 motion-reduce:transition-none ${collapsed ? 'w-10' : 'w-72 max-w-[calc(100vw-1.5rem)]'}`}>
+    <div ref={rootRef} className={`fixed top-3 right-3 z-50 select-none transition-all duration-200 motion-reduce:transition-none ${collapsed ? 'w-10' : 'w-72 max-w-[calc(100vw-1.5rem)]'}`}>
       {/* Toggle button */}
       <button
+        data-activity-toggle
+        ref={toggleRef}
+        aria-expanded={!collapsed}
         onClick={() => setCollapsed(!collapsed)}
         className="w-10 h-10 rounded-full bg-white/90 dark:bg-gray-800/90 backdrop-blur border border-gray-200 dark:border-gray-700 shadow-lg flex items-center justify-center hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors relative"
         title={collapsed ? t('activityFeed.expand', 'Activity Feed') : t('activityFeed.collapse', 'Collapse')}

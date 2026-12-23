@@ -25,6 +25,9 @@ import OneShotSmil from './OneShotSmil.jsx'
 import ScenePaperStar from './ScenePaperStar.jsx'
 import ScenePostcard from './ScenePostcard.jsx'
 import CozyCardPreview from './CozyCardPreview.jsx'
+import ErrorBoundary from './ErrorBoundary'
+import { overlayFallback } from './OverlayNotice.jsx'
+import { findInspectorOpener } from './inspectorFocus'
 import { captureSceneCardInput } from '../systems/sceneCozy.js'
 import { VISITOR_FEET_OFFSET, VISITOR_STOPS, buildVisitorRoute, measureRoute, sampleRoute, visitorDepthIndex } from '../systems/visitorRoutes.js'
 import {
@@ -360,6 +363,7 @@ function GateWaitingTray() {
     return gateWaiting(s.agents, s.activeWorkflow)
   }, [gateSig])
   React.useEffect(() => { if (count === 0 && open) setOpen(false) }, [count, open])
+  const sceneScale = useOfficeStore((s) => s.sceneScale)
   if (count === 0) return null
   const ax = 116, ay = 70   // near WAYPOINTS.gate {100,80}, offset clear of the Gatekeeper sprite
   const sheets = Math.min(count, GATE_SHEET_CAP)
@@ -378,6 +382,8 @@ function GateWaitingTray() {
     }
   }
   const trayHeight = trayY - 5
+  // Invisible hit square, 24 CSS px down to a 0.6 scale. It grows right and up, away from the Gatekeeper.
+  const hit = Math.max(24, Math.min(40, 24 / (sceneScale > 0 ? sceneScale : 1)))
   return (
     <g>
       <g style={{ cursor: 'pointer', ...(reducedMotion ? {} : { animation: 'pet-pop 0.15s ease-out' }) }}
@@ -385,6 +391,7 @@ function GateWaitingTray() {
         role="button" tabIndex={0}
         onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpen((v) => !v) } }}
         aria-label={t('aria.gateWaiting', '{0} waiting on you — click for details').replace('{0}', String(count))}>
+        <rect data-gate-hit="1" x={ax - 1} y={ay + 14 - hit} width={hit} height={hit} fill="transparent" />
         <rect x={ax} y={ay + 8} width={16} height={3} rx={1} fill="#8a6d4a" opacity={0.85} />
         {Array.from({ length: sheets }).map((_, i) => (
           <rect key={i} x={ax + 2 + i * 0.7} y={ay + 6 - i * 2} width={11} height={5} rx={0.5}
@@ -901,6 +908,22 @@ export function ConnectionHint({ health, offline = false, reducedMotion, measure
   )
 }
 
+// Optional overlays fail on their own; the office, status and attention bar stay up.
+function ContainedPet() {
+  const officePet = useOfficeStore((s) => s.officePet)
+  return <ErrorBoundary fallback={null} resetKey={officePet}><OfficePet /></ErrorBoundary>
+}
+
+function ContainedInspector() {
+  const selectedAgent = useOfficeStore((s) => s.selectedAgent)
+  const clearSelectedAgent = useOfficeStore((s) => s.clearSelectedAgent)
+  const fallback = selectedAgent ? overlayFallback({
+    titleKey: 'errors.inspectorFailed', title: 'The agent inspector could not be shown',
+    onClose: clearSelectedAgent, opener: () => findInspectorOpener(document, selectedAgent), userOpened: true,
+  }) : null
+  return <ErrorBoundary fallback={fallback} resetKey={selectedAgent}><AgentInspector /></ErrorBoundary>
+}
+
 export default function PixelOffice({ animationQuality = 'full', mode = 'full' }) {
   // Only re-render PixelOffice when agent IDs change, not on every property update.
   // AgentCharacter subscribes to its own agent state independently.
@@ -1181,6 +1204,8 @@ export default function PixelOffice({ animationQuality = 'full', mode = 'full' }
 
   const svgElement = (
     <svg
+      role="region"
+      aria-label={t('aria.office', 'Virtual office')}
       ref={svgRef}
       viewBox={viewBox}
       xmlns="http://www.w3.org/2000/svg"
@@ -1534,16 +1559,16 @@ export default function PixelOffice({ animationQuality = 'full', mode = 'full' }
 
       {/* ═══ OFFICE PET ═══ (#39 — ambient cat; signal-driven barometer. Painted behind agents so
           they naturally occlude it when overlapping. Renders nothing when toggled off.) */}
-      <OfficePet />
+      <ContainedPet />
 
       {/* ═══ SUBAGENT HELPER HUDDLES ═══ (capped helper figures — painted BEHIND the agents
           so the full-size lead is never clipped by its own helpers; they trail the lead's live pos) */}
-      <HelperHuddles />
+      <ErrorBoundary fallback={null}><HelperHuddles /></ErrorBoundary>
 
       {/* ═══ CO-EDITING PAIR LINK ═══ (AVO-106 — faint desk-to-desk link when two agents co-edit
           the same file; painted BEHIND agents so sprites occlude the endpoints. Pure overlay — never
           moves an agent. Renders nothing when no pair.) */}
-      <PairLinkOverlay />
+      <ErrorBoundary fallback={null}><PairLinkOverlay /></ErrorBoundary>
 
       {/* ═══ AGENTS + EVENT VISITORS ═══ One keyed list so a visitor is painted between the
           employees above and below its feet (depth order) without remounting anyone. */}
@@ -1557,13 +1582,13 @@ export default function PixelOffice({ animationQuality = 'full', mode = 'full' }
       })()}
 
       {/* ═══ FLYING DOCUMENTS (handoff animation) ═══ */}
-      <FlyingDocuments />
-      <WhiteboardAnimation />
-      <EventJuice />
+      <ErrorBoundary fallback={null}><FlyingDocuments /></ErrorBoundary>
+      <ErrorBoundary fallback={null}><WhiteboardAnimation /></ErrorBoundary>
+      <ErrorBoundary fallback={null}><EventJuice /></ErrorBoundary>
       <GateWaitingTray />
 
       {/* ═══ AGENT INSPECTOR (click-to-inspect popover) ═══ */}
-      <AgentInspector />
+      <ContainedInspector />
 
       {/* ═══ EVENT / WORKFLOW BANNER ═══ */}
       {(activeEvent || activeWorkflow) && (
@@ -1629,7 +1654,14 @@ export default function PixelOffice({ animationQuality = 'full', mode = 'full' }
       <div ref={containerRef} className="w-full flex-1 overflow-hidden min-h-0 flex items-center justify-center">
         {svgElement}
       </div>
-      {cardInput && <CozyCardPreview input={cardInput} onClose={closeSceneCard} reducedMotion={reducedMotion} />}
+      {cardInput && (
+        <ErrorBoundary resetKey={cardInput} fallback={overlayFallback({
+          titleKey: 'cozy.cardError', title: 'The postcard could not be made. Please try again.',
+          onClose: closeSceneCard, userOpened: true,
+        })}>
+          <CozyCardPreview input={cardInput} onClose={closeSceneCard} reducedMotion={reducedMotion} />
+        </ErrorBoundary>
+      )}
     </>
   )
 }
