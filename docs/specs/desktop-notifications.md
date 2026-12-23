@@ -62,7 +62,9 @@ on mount would auto-reject in Chrome/Firefox/Safari.
 
 ## Acceptance criteria (Done)
 
-- [x] Notification fires exactly once per blocked episode
+- [x] Notification fires exactly once per blocked episode, counting the recurring-failure
+  notice: whichever comes first is the only one until the agent leaves the blocked family
+  (changed 2026-12-23: AVO-170, both notices could fire for one episode)
 - [x] No fire when tab is visible
 - [x] No fire when permission is `default` or `denied`
 - [x] Tag-collapse prevents stacked OS notifications per agent

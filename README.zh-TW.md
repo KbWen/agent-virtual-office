@@ -214,6 +214,8 @@ window.__office_config__ = {
 
 `?agents=` 只改**名字**；`window.__office_config__` 可改**名字 + 顏色**。這是改既有角色「是誰」，不是改它們的像素外觀——自訂 sprite 美術（帽子、服裝、配件）是另一條**尚未實作**的軌道（見 `docs/SPRITE_REQUIREMENTS.md`）。
 
+兩邊都替同一個角色命名時，以網址的名字為準，config 的顏色仍會套用。名字超過 40 個字元會以 `…` 截短。
+
 ---
 
 ## 診斷與 soak 測試

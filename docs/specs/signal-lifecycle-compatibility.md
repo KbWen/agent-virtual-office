@@ -40,6 +40,7 @@ Restore honest observation of real agent work, failure and waiting states after 
 - [CONSTRAINT] The native Codex adapter persists only bounded, fixed status metadata; it does not persist prompts, arguments, patches, output, transcript contents, or raw session IDs.
 - [DECISION] Claude's supported lifecycle evidence includes tool/subagent work, attributable approval waits, reported failures, turn end, and session end; unsupported paths remain gaps.
 - [DECISION] For a Claude branch/working-directory lane, the latest verified session owns its visible state; handoff drops the previous owner's helpers and stale roles, and stale callbacks must not revive them.
+- [DECISION] The Claude status file's `activeCount` counts `working`, `blocked`, `planning` and `awaiting-approval`, as the server merge and the client do; while any of these is present, a later event no longer carries Stop's idle flag forward (changed 2026-12-23: planning and approval waits were left out).
 - [DECISION] Codex native status represents one root thread per session. Child events do not create office roles or finish the parent; separate producers remain isolated and merge as session representatives.
 - [CONSTRAINT] Approval requires attributable lifecycle evidence; PermissionDenied is auto-mode-only, and idle/notification signals do not imply approval.
 - [CONSTRAINT] Tool callback completion and Stop are not business-task success. Thinking remains an elapsed-time inference, not direct upstream evidence.
@@ -56,6 +57,7 @@ Restore honest observation of real agent work, failure and waiting states after 
 - Codex: standalone public/hooks/office-status-codex-hook.js reads one bounded stdin native JSON event. Reuse public/hooks/office-status-codex.js normalization without altering its explicit input API; installation copies both scripts together. Native files use source codex-cli, a one-way hash of cwd plus session_id, and a separate office-status-codex-hook-* namespace. Each root thread has one representative agent, fixed tool/role labels, numeric fresh sequence and exact cwd scoping. No raw session id in the filename, no raw payload content in emitted metadata.
 - CLI: existing bare setup/uninstall remains Claude; explicit --platform codex selects project-local native Codex setup/uninstall. Gemini routes are preserved.
 - No new HTTP endpoint, status enum, role enum, browser injection or rendering path.
+- (changed 2026-12-23: PR #289 review) The explicit helper writes under `OFFICE_STATUS_DIR` when set, else `~/.claude`, and bounds stdin at 1 MiB. File-contention and transcript-path rules: docs/specs/hook-robustness-privacy.md.
 
 ## Evidence and Validation
 - Baseline report: docs/reviews/2026-10-29-signal-compatibility-research.md.
