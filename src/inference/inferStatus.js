@@ -241,6 +241,17 @@ export function isHookOrigin(source) {
   return HOOK_ORIGIN.has(source)
 }
 
+// Producers whose status file holds exactly one current representative
+// (office-status-gemini.js, antigravityWatcher.mjs): each API delivery replaces what they
+// owned before. The name counts only on API transport; a browser message can claim any source.
+const SINGLE_REPRESENTATIVE_SOURCES = new Set(['gemini-cli', 'antigravity'])
+
+// True when the message's _seq comes from this machine's clock (stale-drop applies).
+function sharesHookClock(msg) {
+  return isHookOrigin(msg.source) ||
+    (Boolean(msg[TRANSPORT_META]) && SINGLE_REPRESENTATIVE_SOURCES.has(msg.source))
+}
+
 // Which of `updates` represent a REAL status/task change vs the prior externalStatus snapshot.
 // Used to gate the moodEngine feed: a poll/heartbeat that re-delivers unchanged statuses (new ETag
 // from a cosmetic re-write) must not push repeated events into the sliding-window mood/teamPulse
@@ -803,7 +814,7 @@ export function startStatusIntegration(store) {
     // Only track numeric _seq from hook-origin sources as the high-water mark.
     // External sources (window global, hash-bridge, postMessage) have independent clocks
     // and would poison the guard if their _seq were treated as comparable to hook seqs.
-    if (msg._seq && /^\d+$/.test(String(msg._seq)) && isHookOrigin(msg.source) && !isAuthoritativeSnapshotSource(msg.source)) lastAppliedSeq = msg._seq
+    if (msg._seq && /^\d+$/.test(String(msg._seq)) && sharesHookClock(msg) && !isAuthoritativeSnapshotSource(msg.source)) lastAppliedSeq = msg._seq
     const s = store.getState()
     const transportMeta = msg[TRANSPORT_META]
     if (transportMeta) {
@@ -843,19 +854,22 @@ export function startStatusIntegration(store) {
       // Only known filesystem scan representations have snapshot ownership semantics.
       // Other API payloads (including POST-backed manual integrations) may be incremental.
       const isMultiSnapshot = msg.source === 'multi-session' && Number.isInteger(msg.sessionCount) && msg.sessionCount > 1
-      const isSingleFileSnapshot = ['codex-cli', 'claude-cli', 'file-watcher'].includes(msg.source)
+      const isSingleRepresentative = SINGLE_REPRESENTATIVE_SOURCES.has(msg.source)
+      const isSingleFileSnapshot = isSingleRepresentative ||
+        ['codex-cli', 'claude-cli', 'file-watcher'].includes(msg.source)
       const nextRepresentation = isMultiSnapshot ? 'multi' : isSingleFileSnapshot ? `single:${msg.source}` : null
       if (nextRepresentation) {
         const representationChanged = apiRepresentation !== null && apiRepresentation !== nextRepresentation
-        if (representationChanged) {
+        if (representationChanged || isSingleRepresentative) {
           // Bare roles and worktree~role IDs are different store identities. Retire the
-          // prior file-snapshot identities only at this representation boundary, never on
-          // each poll/SSE delivery. API/manual sources outside this allowlist are incremental.
+          // prior file-snapshot identities at a representation boundary, and on every
+          // single-representative delivery (the role itself can change there). Multi-role
+          // file payloads and API/manual sources outside this allowlist are incremental.
           for (const agentId of apiOwnedAgentIds) {
             if (!snapshotAgentIds.has(agentId)) s.clearExternalStatus?.(agentId)
           }
         }
-        if (isMultiSnapshot || representationChanged) {
+        if (isMultiSnapshot || representationChanged || isSingleRepresentative) {
           apiOwnedAgentIds = snapshotAgentIds
         } else {
           for (const agentId of snapshotAgentIds) apiOwnedAgentIds.add(agentId)
@@ -974,10 +988,9 @@ export function startStatusIntegration(store) {
       // older pending or in-flight API receipt so it cannot resurrect that proof.
       latestTransportGeneration = Math.max(latestTransportGeneration, nextTransportGeneration())
       store.getState().setObservedActivity?.(null)
-      if (pendingMsg?.[TRANSPORT_META]) {
-        delete pendingMsg[TRANSPORT_META]
-        delete pendingMsg.observedActivity
-      }
+      // The pending message keeps its transport meta (ownership and clock still apply);
+      // the generation bump above already stops its proof from being restored.
+      if (pendingMsg?.[TRANSPORT_META]) delete pendingMsg.observedActivity
     }
     if (!msg) return
     const incomingTransportMeta = msg[TRANSPORT_META]
@@ -996,7 +1009,7 @@ export function startStatusIntegration(store) {
     // Stale-drop only applies to hook-origin messages — they share the same clock.
     // External channels (postMessage, BroadcastChannel, window global, URL hash) have
     // independent clocks and must not be stale-dropped against or used to stale-drop hooks.
-    const hookOriginMsg = isHookOrigin(msg.source)
+    const hookOriginMsg = sharesHookClock(msg)
     if (isNumericSeq(msg._seq) && hookOriginMsg) {
       // Clock-skew tolerance: if the incoming seq is more than 5 minutes behind the
       // high-water mark, treat it as a clock reset (NTP large correction, manual change,
@@ -1010,7 +1023,7 @@ export function startStatusIntegration(store) {
           // may be newer than the skew-tripping message (e.g. hook A queued, straggler B
           // trips the reset). Discarding A silently would be a lost update. Apply it now
           // so the office reflects A's state, then accept B as the new pending.
-          if (pendingMsg && isHookOrigin(pendingMsg.source)) {
+          if (pendingMsg && sharesHookClock(pendingMsg)) {
             if (debounceTimer) { clearTimeout(debounceTimer); debounceTimer = null }
             applyMessage(pendingMsg)
           }
@@ -1025,12 +1038,12 @@ export function startStatusIntegration(store) {
       }
       // Only compare against a hook-origin pendingMsg: a non-hook-origin pending (e.g.
       // window global with an independent clock) must not evict a legitimate hook message.
-      if (pendingMsg && isHookOrigin(pendingMsg.source) && isNumericSeq(pendingMsg._seq) && Number(msg._seq) < Number(pendingMsg._seq) && !isAuthoritativeSnapshotSource(msg.source)) return
+      if (pendingMsg && sharesHookClock(pendingMsg) && isNumericSeq(pendingMsg._seq) && Number(msg._seq) < Number(pendingMsg._seq) && !isAuthoritativeSnapshotSource(msg.source)) return
     }
     // Passive/non-hook-origin messages must not evict a queued hook-origin message from the
     // debounce slot: a hash-change within the 150ms window would otherwise
     // discard a fresher SSE/file-poll delivery whose seq comparison block was skipped.
-    if (!hookOriginMsg && pendingMsg && isHookOrigin(pendingMsg.source) && isNumericSeq(pendingMsg._seq)) return
+    if (!hookOriginMsg && pendingMsg && sharesHookClock(pendingMsg) && isNumericSeq(pendingMsg._seq)) return
     pendingMsg = msg
     if (debounceTimer) clearTimeout(debounceTimer)
     debounceTimer = setTimeout(() => {
