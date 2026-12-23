@@ -2,7 +2,7 @@
 status: living
 title: Agent Virtual Office — Product Backlog
 created: 2026-05-29
-last_updated: 2026-12-22
+last_updated: 2026-12-23
 ---
 
 # Agent Virtual Office — Product Backlog
@@ -32,6 +32,9 @@ last_updated: 2026-12-22
 ---
 
 ## Feature Inventory — Open / On-Mission Work
+
+> **Found 2026-12-23:** the 2026-10-23 draft that AVO-202 and AVO-204 call "never committed" still exists, untracked, in the
+> owner's main checkout (`visual-event-remediation.md`, in the specs folder). Ask the owner before rewriting it from scratch.
 
 > **Order of work (2026-12-22, after v1.8.0).** v1.8.0 (#285, [spec](who-is-waiting-wave.md)) shipped the
 > "who is waiting" wave; its rows are under Recently Delivered.
@@ -78,12 +81,18 @@ last_updated: 2026-12-22
 | AVO-264 | A blocked or planning agent still follows the ambient behaviour schedule | review-finding | real-ai-behavior | P2 | — | feature | Pending | Read 2026-12-22 while fixing the same fault for `awaiting-approval` in v1.8.0: `behaviorEngine` gives a blocked agent a 40% chance per cycle of a work, daily, social or away behaviour, and has no entry for `planning`. The blocked weights are a recorded design choice ("those states deserve voice"), so changing them needs the owner's view and a rendered look. Seen in the end-to-end run of that day (`docs/reviews/2026-12-22-who-is-waiting/e2e2-gate-en.png`): a blocked DevOps walked over to a developer who was waiting for approval and stood on top of it, so the two labels and sprites overlap in the scene. The strip, bar, tab title and gate tray still listed all three. Also from the review: the pass-document write gives its target a reading pose and a line even when the target is a tracked agent that is really working (v1.8.0 guards only a target that waits for approval). |
 | AVO-265 | In the list view a working agent can sit below idle ones, out of view | review-finding | ui-rendering | P3 | — | feature | Pending | Run 2026-12-22 at 640x360 with three worktree sessions: the working `docs` developer was the fifth card, under idle roles, because working and idle share one tier ordered by id. The single tier is a recorded choice against a column that reshuffles, so the fix is a design question (for example leave out idle base roles while worktree sessions are present). |
 | AVO-266 | Keep the hook-to-screen check as a script in the repository | review-finding | tech-debt | P3 | — | quick-win | Pending | The v1.8.0 end-to-end run (installed hook, default launch, browser, 32 steps in two languages) found two faults that store-level and hand-written-file checks had passed. It was run from scratch scripts that are not kept. Add it under `scripts/` with a temporary home and port, and decide whether CI runs it. |
+| AVO-267 | The office fit rule contradicts the code | review-finding | ui-rendering | P3 | [responsive-office-roster](responsive-office-roster.md) | quick-win | Pending | Waits for the owner, see Decisions below. `current_state.md` Protected Surfaces demands fill-width with no space left or right; since PR #130 (2026-06-11) [PixelOffice.jsx](../../src/components/PixelOffice.jsx) shows the whole scene (`xMidYMid meet`), so a wide pane has space at the sides. Do not change either side before the answer. |
+| AVO-268 | Shrink `current_state.md` below the 20 KB advisory | tech-debt | tech-debt | P3 | — | quick-win | Pending | 46 KB on 2026-12-23, read at the start of every governed task; Agentic OS v1.9.1 advises 20 KB. Candidates: the "Done" history under Active Backlog (already in `_shipped-log.md`) and long Spec Index descriptions. Move, do not drop; keep Global Lessons and Protected Surfaces whole. |
 
 ---
 
 ## Decisions Waiting on the Owner
 
-> None open. On 2026-12-22 the owner delegated the open decisions to a quick roundtable (chat that
+**Open since 2026-12-23: AVO-267, how the office fits a wide window.** Default: keep today's whole scene with space at the
+sides and correct the rule. Alternative: fill the width again, which clips top and bottom; that is a visual change and needs
+before/after captures first.
+
+> Earlier decisions: none open. On 2026-12-22 the owner delegated the open decisions to a quick roundtable (chat that
 > day): a daily-user seat, a signal-honesty seat and a tenth man required to argue against each
 > default. Results:
 
