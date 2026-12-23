@@ -10,6 +10,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
+import { execFileSync } from 'node:child_process'
 import { scanAndMerge, getSessionStats, readPackagedHookVersion } from '../src/server/scanSessions.mjs'
 import { normalizePost } from '../src/utils/normalizePost.js'
 import { OBSERVED_ACTIVITY_TTL_MS } from '../src/utils/statusContract.mjs'
@@ -942,7 +943,7 @@ describe('a file not modified within the stale window', () => {
       writeSession(dir, 'office-status-old-mtime.json', { type: 'office-status', _seq: freshSeq(), agents: [] })
       const old = new Date(Date.now() - 3_600_000)
       fs.utimesSync(full, old, old)
-      const read = vi.spyOn(fs, 'readFileSync')
+      const read = vi.spyOn(fs, 'openSync')
       expect(scanAndMerge(dir, dir)).toBeNull()
       expect(getSessionStats(dir, dir).hookSessionCount).toBe(0)
       expect(read.mock.calls.filter(([p]) => p === full)).toEqual([])
@@ -1025,5 +1026,77 @@ describe('getSessionStats health fields', () => {
   it('reads the packaged hook version from the hook source', () => {
     expect(readPackagedHookVersion()).toMatch(/^\d+\.\d+\.\d+$/)
     expect(readPackagedHookVersion(path.join(dir, 'missing.js'))).toBeNull()
+  })
+})
+
+// ─── only bounded regular files are read (SEC-3) ──────────────────────────────
+
+describe('status files that are not bounded regular files', () => {
+  let dir
+  beforeEach(() => { dir = tmpDir() })
+  afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }) })
+
+  const session = (extra = {}) => ({
+    _seq: freshSeq(), _cwd: dir, type: 'office-status', source: 'claude-cli',
+    agents: [{ role: 'dev', status: 'working' }], ...extra,
+  })
+
+  // A child process: a blocking read would hang the test worker itself.
+  function scanInChild() {
+    const url = new URL('../src/server/scanSessions.mjs', import.meta.url).href
+    const script = `const { scanAndMerge, getSessionStats } = await import(${JSON.stringify(url)})
+      const dir = process.argv[1]
+      console.log(JSON.stringify({ merged: scanAndMerge(dir, dir), stats: getSessionStats(dir, dir) }))`
+    return JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', script, dir],
+      { encoding: 'utf8', timeout: 8000, stdio: ['ignore', 'pipe', 'pipe'] }))
+  }
+
+  it.skipIf(process.platform === 'win32')('skips a FIFO, also behind a link, and keeps the valid sibling', () => {
+    writeSession(dir, 'office-status-good.json', session())
+    execFileSync('mkfifo', [path.join(dir, 'office-status-pipe.json')])
+    execFileSync('mkfifo', [path.join(dir, 'other-pipe')])
+    fs.symlinkSync(path.join(dir, 'other-pipe'), path.join(dir, 'office-status-linkpipe.json'))
+    const { merged, stats } = scanInChild()
+    expect(merged.agents[0].role).toBe('dev')
+    expect(stats.hookSessionCount).toBe(1)
+  }, 15_000)
+
+  it('skips an oversized file and keeps the valid sibling', () => {
+    writeSession(dir, 'office-status-good.json', session())
+    writeSession(dir, 'office-status-huge.json', session({ workflow: 'x'.repeat(1024 * 1024) }))
+    const merged = scanAndMerge(dir, dir)
+    expect(merged.sessionCount).toBeUndefined()
+    expect(merged.workflow).toBeUndefined()
+    expect(getSessionStats(dir, dir).hookSessionCount).toBe(1)
+  })
+
+  it('still reads the largest file a producer can write', () => {
+    const text = '\u0001'.repeat(200)  // worst JSON escaping: 6 bytes per character
+    const roles = ['pm', 'arch', 'dev', 'qa', 'ops', 'res', 'gate', 'designer']
+    const data = session({
+      workflow: text,
+      agents: roles.map(role => ({
+        role, status: 'working', task: text, label: text, hint: text, activeFile: text, skill: text,
+      })),
+      helpers: Array.from({ length: 64 }, (_, i) => ({ id: `designer#${i}`, parentRole: 'designer', label: text })),
+    })
+    fs.writeFileSync(path.join(dir, 'office-status-max.json'), JSON.stringify(data, null, 2))
+    const merged = scanAndMerge(dir, dir)
+    expect(merged.agents).toHaveLength(8)
+    expect(merged.helpers).toHaveLength(64)
+  })
+
+  it.skipIf(process.platform === 'win32')('still follows a linked status file and a linked status directory', () => {
+    const elsewhere = tmpDir()
+    try {
+      writeSession(elsewhere, 'target.json', session())
+      fs.symlinkSync(path.join(elsewhere, 'target.json'), path.join(dir, 'office-status-linked.json'))
+      expect(scanAndMerge(dir, dir).agents[0].role).toBe('dev')
+      const linkedDir = path.join(elsewhere, 'status-link')
+      fs.symlinkSync(dir, linkedDir, 'junction')
+      expect(scanAndMerge(linkedDir, dir).agents[0].role).toBe('dev')
+    } finally {
+      fs.rmSync(elsewhere, { recursive: true, force: true })
+    }
   })
 })

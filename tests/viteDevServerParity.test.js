@@ -34,8 +34,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
-import { spawn } from 'node:child_process'
-import { createServer as createNetServer } from 'node:net'
+import { spawn, execFileSync } from 'node:child_process'
+import { createServer as createNetServer, connect } from 'node:net'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -625,4 +625,88 @@ describe('AC-14 /api/health parity between the dev server and server.mjs', () =>
       serve.kill()
     }
   }, 45_000)
+})
+
+// ─── BUG-16 / SEC-7: transport parity with server.mjs ─────────────────────────
+
+describe('API routes match the exact path only', () => {
+  it('a longer path is not answered by the API, and a query string still is', async () => {
+    const { base } = await bootDevServer({ OFFICE_DISABLE_FILE_WATCHER: '1' })
+    for (const p of ['/api/health/foo', '/api/event/bar', '/api/lang/x', '/api/status/x', '/api/status/stream/x', '/API/health', '/api/health/']) {
+      const res = await fetch(`${base}${p}`, { signal: AbortSignal.timeout(5000) })
+      expect(res.headers.get('content-type') || '', p).not.toMatch(/json|event-stream/)
+      expect(res.status, p).not.toBe(405)
+    }
+    for (const p of ['/api/health?x=1', '/api/status?t=1']) {
+      expect((await fetch(`${base}${p}`)).headers.get('content-type'), p).toMatch(/json/)
+    }
+  }, 25_000)
+})
+
+describe('SSE heartbeat', () => {
+  it('arrives within 20 s, well under the 30 s proxy read timeout', async () => {
+    const { base } = await bootDevServer({ OFFICE_DISABLE_FILE_WATCHER: '1' })
+    const res = await fetch(`${base}/api/status/stream`, { signal: AbortSignal.timeout(20_000) })
+    const reader = res.body.getReader()
+    let seen = ''
+    while (!seen.includes(':heartbeat')) {
+      const { value, done } = await reader.read()
+      if (done) break
+      seen += new TextDecoder().decode(value)
+    }
+    expect(seen).toContain(':heartbeat')
+    await reader.cancel()
+  }, 30_000)
+})
+
+describe('an oversized POST that keeps sending', () => {
+  it('gets the 413 and is then disconnected', async () => {
+    const { server } = await bootDevServer({ OFFICE_DISABLE_FILE_WATCHER: '1' })
+    const port = server.httpServer.address().port
+    for (const path of ['/api/status', '/api/event', '/api/lang']) {
+      const res = await new Promise((resolve) => {
+        const sock = connect(port, '127.0.0.1')
+        let data = '', feed
+        const giveUp = setTimeout(() => finish(false), 7000)
+        function finish(closed) {
+          clearInterval(feed); clearTimeout(giveUp); sock.destroy()
+          resolve({ closed, firstLine: data.split('\r\n')[0] })
+        }
+        sock.on('connect', () => {
+          sock.write(`POST ${path} HTTP/1.1\r\nHost: localhost\r\nContent-Length: 100000000\r\n\r\n${'x'.repeat(20000)}`)
+          feed = setInterval(() => { if (sock.writable) sock.write('x'.repeat(1000)) }, 100)
+        })
+        sock.on('data', d => { data += d })
+        sock.on('error', () => {})
+        sock.on('close', () => finish(true))
+      })
+      expect(res.firstLine, path).toContain('413')
+      expect(res.closed, path).toBe(true)
+    }
+    const big = await fetch(`http://127.0.0.1:${port}/api/status`, { method: 'POST', body: 'x'.repeat(5_000_000) })
+    expect(big.status).toBe(413)
+  }, 40_000)
+})
+
+describe('the dev fallback writer', () => {
+  it.skipIf(process.platform === 'win32')('does not block on a FIFO in the status dir', async () => {
+    const { base, tempStatus, tempRoot } = await bootDevServer()
+    const pipe = join(tempStatus, 'office-status-pipe.json')
+    execFileSync('mkfifo', [pipe])
+    // Release a blocked reader after 6 s so a regression fails instead of hanging the worker.
+    const rescue = spawn('sh', ['-c', `sleep 6; while :; do echo '{}' > "${pipe}"; sleep 1; done`], { stdio: 'ignore' })
+    try {
+      const src = join(tempRoot, 'edited.js')
+      writeFileSync(src, '1\n')
+      scratchFiles.push(src)
+      const started = Date.now()
+      await new Promise((r) => setTimeout(r, 300))
+      appendFileSync(src, '2\n')
+      await new Promise((r) => setTimeout(r, 2500))
+      await fetch(`${base}/api/status`)
+      expect(Date.now() - started).toBeLessThan(5000)
+    } finally {
+      rescue.kill()
+    }
+  }, 25_000)
 })
