@@ -61,6 +61,7 @@ export const Desk = React.memo(function Desk({ x, y, color = '#B8864E', hasMonit
 
 // ─── Coffee Cup ──────────────────────────────────────────────────────────
 export const CoffeeCup = React.memo(function CoffeeCup({ x, y, steaming = true }) {
+  const still = useOfficeStore((s) => s.reducedMotion)
   return (
     <g>
       <rect x={x} y={y} width={6} height={7} rx={1} fill="#F5E6D3" stroke="#D4C4B0" strokeWidth="0.5" />
@@ -68,11 +69,11 @@ export const CoffeeCup = React.memo(function CoffeeCup({ x, y, steaming = true }
       <ellipse cx={x + 3} cy={y} rx={3} ry={1.2} fill="#6B4226" />
       {steaming && (
         <g opacity="0.5">
-          <path d={`M${x + 2},${y - 2} Q${x + 3},${y - 5} ${x + 2},${y - 8}`} fill="none" stroke="#bbb" strokeWidth="0.5">
-            <animate attributeName="opacity" values="0.2;0.6;0.2" dur="2.2s" repeatCount="indefinite" />
+          <path d={`M${x + 2},${y - 2} Q${x + 3},${y - 5} ${x + 2},${y - 8}`} fill="none" stroke="#bbb" strokeWidth="0.5" opacity={still ? 0.4 : undefined}>
+            {!still && <animate attributeName="opacity" values="0.2;0.6;0.2" dur="2.2s" repeatCount="indefinite" />}
           </path>
-          <path d={`M${x + 4},${y - 2} Q${x + 5},${y - 6} ${x + 4},${y - 9}`} fill="none" stroke="#bbb" strokeWidth="0.4">
-            <animate attributeName="opacity" values="0.4;0.1;0.4" dur="1.8s" repeatCount="indefinite" />
+          <path d={`M${x + 4},${y - 2} Q${x + 5},${y - 6} ${x + 4},${y - 9}`} fill="none" stroke="#bbb" strokeWidth="0.4" opacity={still ? 0.25 : undefined}>
+            {!still && <animate attributeName="opacity" values="0.4;0.1;0.4" dur="1.8s" repeatCount="indefinite" />}
           </path>
         </g>
       )}
@@ -235,8 +236,8 @@ export const CoffeeMachine = React.memo(function CoffeeMachine({ x, y, busy = fa
           ))}
         </g>
       )}
-      <circle cx={x + 9} cy={y + 18} r={3.5} fill="#E24B4A">
-        <animate attributeName="opacity" values="0.6;1;0.6" dur="2.5s" repeatCount="indefinite" />
+      <circle cx={x + 9} cy={y + 18} r={3.5} fill="#E24B4A" opacity={reducedMotion ? 0.8 : undefined}>
+        {!reducedMotion && <animate attributeName="opacity" values="0.6;1;0.6" dur="2.5s" repeatCount="indefinite" />}
       </circle>
       <rect x={x + 2} y={y + 23} width={14} height={3} rx={1} fill="#888" />
     </g>
@@ -356,6 +357,8 @@ function WeatherOverlay({ x, y, w, h, weather, reducedMotion }) {
 // ─── Wall Window ─────────────────────────────────────────────────────────
 export const WallWindow = React.memo(function WallWindow({ x, y, w = 42, h = 26, hour = 12, weather = 'clear', reducedMotion = false, blind = 0 }) {
   const isNight = hour >= 19 || hour < 6
+  // Not the `reducedMotion` prop: that one is also set when only weather effects are off.
+  const still = useOfficeStore((s) => s.reducedMotion)
   const sky = hour >= 20 ? '#0a0a2a' : hour >= 19 ? '#0f1535' : hour >= 17 ? '#FF8844' : hour >= 7 ? '#87CEEB' : '#0a0a2a'
   return (
     <g>
@@ -363,15 +366,15 @@ export const WallWindow = React.memo(function WallWindow({ x, y, w = 42, h = 26,
       {/* Stars at night */}
       {isNight && (
         <g>
-          <circle cx={x + 8} cy={y + 5} r={0.8} fill="#fff" opacity="0.7">
-            <animate attributeName="opacity" values="0.4;0.9;0.4" dur="3s" repeatCount="indefinite" />
+          <circle cx={x + 8} cy={y + 5} r={0.8} fill="#fff" opacity={still ? 0.65 : 0.7}>
+            {!still && <animate attributeName="opacity" values="0.4;0.9;0.4" dur="3s" repeatCount="indefinite" />}
           </circle>
           <circle cx={x + w - 10} cy={y + 8} r={0.6} fill="#fff" opacity="0.5">
-            <animate attributeName="opacity" values="0.3;0.7;0.3" dur="2.5s" repeatCount="indefinite" />
+            {!still && <animate attributeName="opacity" values="0.3;0.7;0.3" dur="2.5s" repeatCount="indefinite" />}
           </circle>
           <circle cx={x + w / 2 + 5} cy={y + 4} r={0.5} fill="#fff" opacity="0.4" />
-          <circle cx={x + 14} cy={y + h - 8} r={0.6} fill="#fff" opacity="0.6">
-            <animate attributeName="opacity" values="0.5;0.8;0.5" dur="4s" repeatCount="indefinite" />
+          <circle cx={x + 14} cy={y + h - 8} r={0.6} fill="#fff" opacity={still ? 0.65 : 0.6}>
+            {!still && <animate attributeName="opacity" values="0.5;0.8;0.5" dur="4s" repeatCount="indefinite" />}
           </circle>
           {/* Moon (only in some windows to avoid repetition) */}
           {(Math.round(x) % 200 < 100) && (
@@ -418,6 +421,7 @@ export const WallWindow = React.memo(function WallWindow({ x, y, w = 42, h = 26,
 
 // ─── Desk Lamp (visible at night) ────────────────────────────────────────
 export const DeskLamp = React.memo(function DeskLamp({ x, y, on = true }) {
+  const still = useOfficeStore((s) => s.reducedMotion)
   if (!on) return null
   return (
     <g>
@@ -433,7 +437,7 @@ export const DeskLamp = React.memo(function DeskLamp({ x, y, on = true }) {
       <path d={`M${x - 4},${y} Q${x},${y - 3} ${x + 4},${y}`} fill="#555" stroke="#444" strokeWidth="0.5" />
       {/* Bulb glow */}
       <circle cx={x} cy={y + 1} r={2} fill="#FFD060" opacity="0.9">
-        <animate attributeName="opacity" values="0.8;1;0.8" dur="4s" repeatCount="indefinite" />
+        {!still && <animate attributeName="opacity" values="0.8;1;0.8" dur="4s" repeatCount="indefinite" />}
       </circle>
     </g>
   )
@@ -458,14 +462,15 @@ export const Whiteboard = React.memo(function Whiteboard({ x, y, w = 65, h = 42 
 
 // ─── Server Rack ──────────────────────────────────────────────────────────
 export const ServerRack = React.memo(function ServerRack({ x, y }) {
+  const still = useOfficeStore((s) => s.reducedMotion)
   return (
     <g>
       <rect x={x} y={y} width={24} height={42} rx={2} fill="#2a2a2a" stroke="#222" strokeWidth="1" />
       {[0, 1, 2, 3, 4].map((i) => (
         <g key={i}>
           <rect x={x + 2} y={y + 3 + i * 8} width={20} height={6} rx={0.5} fill="#1a1a1a" />
-          <circle cx={x + 18} cy={y + 6 + i * 8} r={1.2} fill={i % 2 === 0 ? '#0f0' : '#f80'}>
-            <animate attributeName="opacity" values="0.4;1;0.4" dur={`${1.2 + i * 0.3}s`} repeatCount="indefinite" />
+          <circle cx={x + 18} cy={y + 6 + i * 8} r={1.2} fill={i % 2 === 0 ? '#0f0' : '#f80'} opacity={still ? 0.7 : undefined}>
+            {!still && <animate attributeName="opacity" values="0.4;1;0.4" dur={`${1.2 + i * 0.3}s`} repeatCount="indefinite" />}
           </circle>
         </g>
       ))}

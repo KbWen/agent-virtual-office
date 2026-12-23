@@ -102,6 +102,9 @@ gated by the toggle.
 - AC-3 Pet wander never lands on furniture/walls (uses `clampToFloor`/obstacle check);
   Protected Surfaces (HOME_POSITIONS, agent coords, separation) are untouched.
 - AC-4 `reduced-motion` → static mode-pose, no wander, no animation.
+- AC-4b Every skin (cat, dog, rabbit, bird, hamster) draws its own `alert` and `celebrate` silhouette;
+  the vacuum reads them by its light colour, and its alert blink changes brightness only, never position
+  (changed 2026-12-23: rabbit, bird and hamster had no alert/celebrate pose and the vacuum light left the chassis).
 - AC-5 `officePet` toggle (default ON) persists across reload; OFF removes the pet entirely.
 - AC-6 No regression: full vitest suite green; build clean; weather/agent/roster behavior
   unchanged.
