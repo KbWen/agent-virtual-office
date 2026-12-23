@@ -33,6 +33,10 @@ caused re-install on every launch).
      first run may npm-install dev deps per the launcher design), then GET `/` → 200 + HTML
      containing the app root. Kill the child (and any spawned subprocess tree) in finally.
   5. Exit non-zero with diagnostics on ANY failure; clean up temp dir + tarball.
+- **AC-6 Gemini and uninstall** (added 2026-12-23): `setup --platform gemini` in the temp project
+  registers its events and the copied hook runs; `uninstall` for Claude, Codex and Gemini leaves no
+  registration or hook script. Every packed command runs under a throwaway HOME without the
+  operator's `OFFICE_*` settings.
 - **AC-2 CI job** `pack-smoke` in ci.yml (ubuntu, Node 22): `npm ci` → `node scripts/pack-smoke.mjs`.
 - **AC-3 Local** `npm run smoke:pack` works on Windows (this machine) — path/quoting safe.
 - **AC-4 Test-the-test**: prove the gate catches a real packaging break — temporarily remove a

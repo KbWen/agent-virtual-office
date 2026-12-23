@@ -967,4 +967,37 @@ describe('Antigravity passive watcher', () => {
     watcher.stop()
     await fs.unlink(lockPath)
   })
+
+  it('does not re-read unchanged archives on rotation, yet keeps their binding when they wake', async () => {
+    vi.useFakeTimers()
+    let clock = Date.now()
+    vi.setSystemTime(clock)
+    const dirs = await makeRoots()
+    const ids = Array.from({ length: 40 }, (_, index) => `conv-${String(index).padStart(2, '0')}`)
+    for (const id of ids) {
+      const file = await transcriptFor(dirs, id)
+      await fs.writeFile(file, row({ time: new Date(clock - 60_000).toISOString(), args: { Cwd: dirs.projectRoot } }))
+    }
+    let reads = 0
+    const io = { ...fs, open: async (file, flags, mode) => {
+      if (flags === 'r') reads += 1
+      return fs.open(file, flags, mode)
+    } }
+    const stepped = steppedWatcher({ ...dirs, mode: 'auto', fs: io, now: () => clock })
+    const tick = async (count) => { for (let i = 0; i < count; i += 1) { clock += 1000; await stepped.tick() } }
+    try {
+      await tick(30) // three discoveries: every conversation has been probed
+      reads = 0
+      await tick(50)
+      expect(reads).toBe(0)
+      // A write with no Cwd of its own publishes only if the cached binding survived eviction.
+      const last = path.join(dirs.dataRoot, 'brain', 'conv-39', '.system_generated', 'logs', 'transcript.jsonl')
+      for (let step = 2; step < 80; step += 1) {
+        await fs.appendFile(last, row({ step, time: new Date(clock + 1000).toISOString(), name: 'search', args: {} }))
+        await tick(1)
+        if ((await fs.readdir(dirs.statusDir)).some(name => name.endsWith('.json'))) break
+      }
+      expect((await fs.readdir(dirs.statusDir)).filter(name => name.endsWith('.json'))).toHaveLength(1)
+    } finally { stepped.watcher.stop() }
+  })
 })
