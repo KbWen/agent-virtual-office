@@ -132,6 +132,11 @@ describe('Docker runner stage ships server.mjs\'s full import closure', () => {
     ).toEqual([])
   })
 
+  it('copies the packaged hook that /api/health reads its version from', () => {
+    // Read as a file, not imported, so the import walk above cannot see it.
+    expect(copied).toContain('public/hooks/office-status-hook.js')
+  })
+
   it('the runtime closure needs no npm package (runner ships no node_modules)', () => {
     const offenders = [...bare.entries()].map(([f, specs]) => `${f}: ${specs.join(', ')}`)
     expect(

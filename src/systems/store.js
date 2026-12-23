@@ -352,21 +352,38 @@ const _mode = (() => {
 
 // ─── Custom agent profiles (cached — URL params don't change) ───
 // Supported via: ?agents=Alice:dev,Bob:qa  OR  window.__office_config__.agents
+// Both given: the per-page URL wins for the name; the config still supplies the color.
+const PROFILE_NAME_CAP = 40  // code points, ellipsis included
+// Every roster's ids; a worktree key ('<branch>~dev') counts by its role.
+const PROFILE_ROLE_IDS = new Set(Object.values(characters).flat().map((c) => c.id))
+const isProfileKey = (key) => PROFILE_ROLE_IDS.has(key.slice(key.lastIndexOf('~') + 1))
+
+function profileName(value) {
+  if (typeof value !== 'string') return undefined
+  const chars = Array.from(value.trim())
+  if (chars.length <= PROFILE_NAME_CAP) return chars.join('') || undefined
+  return `${chars.slice(0, PROFILE_NAME_CAP - 1).join('')}…`
+}
+
 const _customProfiles = (() => {
-  if (typeof window === 'undefined') return {}
-  const profiles = {}
+  // No prototype: a lookup of 'constructor' or 'toString' must find nothing.
+  const profiles = Object.create(null)
+  if (typeof window === 'undefined') return profiles
   const cfg = window.__office_config__?.agents
   if (cfg && typeof cfg === 'object') {
     for (const [id, override] of Object.entries(cfg)) {
-      profiles[id] = { name: override.name, color: override.color }
+      if (!isProfileKey(id)) continue
+      const color = typeof override?.color === 'string' ? override.color : undefined
+      profiles[id] = { name: profileName(override?.name), color }
     }
   }
   const params = new URLSearchParams(window.location.search)
   const agentsParam = params.get('agents')
   if (agentsParam) {
     for (const entry of agentsParam.split(',')) {
-      const [name, role] = entry.split(':').map(s => s.trim())
-      if (name && role) profiles[role] = { name, ...(profiles[role] || {}) }
+      const [rawName, role] = entry.split(':').map(s => s.trim())
+      const name = profileName(rawName)
+      if (name && role && isProfileKey(role)) profiles[role] = { ...profiles[role], name }
     }
   }
   return profiles
@@ -466,7 +483,10 @@ const ROLE_GROWTH_ITEMS = {
 function buildExtEntry(prevExt, u, now, isInferred = false) {
   const sigChanged = !prevExt || prevExt.status !== u.status || (prevExt.task || '') !== (u.task || '')
   const nextActiveFile = u.activeFile || null
-  const fileChanged = !prevExt || (prevExt.activeFile || null) !== nextActiveFile
+  const nextActiveFileKey = (nextActiveFile && u.activeFileKey) || null
+  // Two files can share a base name; the key tells them apart.
+  const fileChanged = !prevExt || (prevExt.activeFile || null) !== nextActiveFile ||
+    (prevExt.activeFileKey || null) !== nextActiveFileKey
   const activeFileAt = nextActiveFile == null
     ? null
     : (fileChanged ? now : (Number.isFinite(prevExt.activeFileAt) ? prevExt.activeFileAt : now))
@@ -480,6 +500,7 @@ function buildExtEntry(prevExt, u, now, isInferred = false) {
     ...carryFields,
     activeFile: nextActiveFile,
     activeFileAt,
+    ...(nextActiveFileKey ? { activeFileKey: nextActiveFileKey } : {}),
     // AVO-244: a guess about silence keeps the expiry the last real signal set.
     expiresAt: isInferred && Number.isFinite(prevExt?.expiresAt) ? prevExt.expiresAt
       : u.status === 'done' ? now + 10000 : now + 300000,
