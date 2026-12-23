@@ -323,6 +323,8 @@
   "errors": {
     "title": "Something went wrong",
     "unknown": "Unknown error",
+    "inspectorFailed": "The agent inspector could not be shown",
+    "feedFailed": "The activity feed could not be shown",
     "retry": "Retry"
   },
   "status": {

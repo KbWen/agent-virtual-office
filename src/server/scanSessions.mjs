@@ -20,11 +20,11 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { OBSERVED_ACTIVITY_TTL_MS } from '../utils/statusContract.mjs'
+import { OBSERVED_ACTIVITY_TTL_MS, VALID_ROLES as ROLE_IDS } from '../utils/statusContract.mjs'
 
 const STATUS_FILE_RE = /^office-status(-[^.]+)?\.json$/
 const isWin = process.platform === 'win32'
-const VALID_ROLES = new Set(['pm', 'arch', 'dev', 'qa', 'ops', 'res', 'gate', 'designer'])
+const VALID_ROLES = new Set(ROLE_IDS)
 const VALID_SOURCE_STATUSES = new Set(['idle', 'working', 'thinking', 'blocked', 'done', 'planning', 'awaiting-approval'])
 
 // Shared TTL constants — keep in sync between scanAndMerge and getSessionStats.
@@ -455,7 +455,6 @@ export function scanAndMerge(dir, projectRoot) {
     // AVO-helpers: concatenate helpers from all RECENT ACTIVE sessions, filter to well-formed
     // entries, de-dupe by id, and cap at 64. helpers are hook-produced (not POST-settable);
     // no restriction to activeSlugs — helpers may be emitted by any non-stale session.
-    const VALID_PARENT_ROLES = new Set(['pm','arch','dev','qa','ops','res','gate','designer'])
     const seenHelperIds = new Set()
     const allHelpers = []
     for (const { slug, data } of sessions) {
@@ -463,7 +462,7 @@ export function scanAndMerge(dir, projectRoot) {
       for (const h of data.helpers) {
         if (!h || typeof h !== 'object') continue
         if (typeof h.id !== 'string' || !h.id) continue
-        if (typeof h.parentRole !== 'string' || !VALID_PARENT_ROLES.has(h.parentRole)) continue
+        if (typeof h.parentRole !== 'string' || !VALID_ROLES.has(h.parentRole)) continue
         if (seenHelperIds.has(h.id)) continue
         seenHelperIds.add(h.id)
         // parentId names this session's lead. If that character is not in the office, the

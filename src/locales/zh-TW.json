@@ -323,6 +323,8 @@
   "errors": {
     "title": "發生錯誤",
     "unknown": "未知錯誤",
+    "inspectorFailed": "無法顯示角色詳情",
+    "feedFailed": "無法顯示活動記錄",
     "retry": "重試"
   },
   "status": {
