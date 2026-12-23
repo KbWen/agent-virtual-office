@@ -22,6 +22,7 @@ import OfficePet from './OfficePet'
 import NarrowRoster from './NarrowRoster'
 import AgentInspector from './AgentInspector'
 import OneShotSmil from './OneShotSmil.jsx'
+import SceneAction from './SceneAction.jsx'
 import ScenePaperStar from './ScenePaperStar.jsx'
 import ScenePostcard from './ScenePostcard.jsx'
 import CozyCardPreview from './CozyCardPreview.jsx'
@@ -642,11 +643,13 @@ const PersonalDesk = React.memo(function PersonalDesk({ x, y, label, color, vari
       {variant === 'ops' && (
         <g>
           {/* Big red deploy button */}
-          <g style={{ cursor: 'pointer' }} onClick={(e) => { e.stopPropagation(); onDeployClick?.() }}>
+          <SceneAction name="deploy" labelKey="aria.deployAria" fallback="Press the office deploy button (animation only, deploys nothing)"
+            onActivate={(e) => { e.stopPropagation(); onDeployClick?.() }}>
+            <circle cx={x + 20} cy={y + 4} r={11} fill="transparent" />
             <circle cx={x + 20} cy={y + 4} r={7} fill="#CC3333" stroke="#AA2222" strokeWidth="1" />
             <circle cx={x + 20} cy={y + 3} r={5} fill="#E24B4A" />
             <text x={x + 20} y={y + 5} textAnchor="middle" fontSize="3.5" fill="white" fontFamily="monospace" fontWeight="bold">GO</text>
-          </g>
+          </SceneAction>
           {/* Terminal */}
           <rect x={x - 28} y={y - 2} width={12} height={8} rx={1} fill="#1a1a1a" />
           <line x1={x - 26} y1={y + 1} x2={x - 20} y2={y + 1} stroke="#0f0" strokeWidth="0.6" opacity="0.8" />
@@ -841,9 +844,10 @@ function CoffeeCorner() {
   }, [])
 
   return (
-    <g style={{ cursor: 'pointer' }} onClick={onClick}>
+    <SceneAction name="coffee" labelKey="aria.coffeeAria" fallback="Call a coffee break at the coffee machine" onActivate={onClick}>
+      <rect x={16} y={442} width={26} height={32} fill="transparent" />
       <CoffeeMachine x={20} y={445} busy={busyKey > 0} busyKey={busyKey} reducedMotion={reducedMotion} />
-    </g>
+    </SceneAction>
   )
 }
 
@@ -1396,9 +1400,10 @@ export default function PixelOffice({ animationQuality = 'full', mode = 'full' }
       ))}
 
       {/* Whiteboard (left of east wall) — clickable triggers eureka */}
-      <g style={{ cursor: 'pointer' }} onClick={() => triggerInteractiveEvent(useOfficeStore, 'eureka')}>
+      <SceneAction name="whiteboard" labelKey="aria.whiteboardAria" fallback="Tap the whiteboard for an office moment"
+        onActivate={() => triggerInteractiveEvent(useOfficeStore, 'eureka')}>
         <Whiteboard {...WHITEBOARD} />
-      </g>
+      </SceneAction>
       <Plant x={575} y={385} />
       <Plant x={22} y={290} />
 

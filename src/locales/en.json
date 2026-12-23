@@ -357,7 +357,10 @@
     "info": "Info",
     "showOffice": "Show office",
     "showList": "Show list view",
-    "close": "Close inspector"
+    "close": "Close inspector",
+    "coffeeAria": "Call a coffee break at the coffee machine",
+    "whiteboardAria": "Tap the whiteboard for an office moment",
+    "deployAria": "Press the office deploy button (animation only, deploys nothing)"
   },
   "settings": {
     "langNotSaved": "Only this browser changed language. Hook messages keep theirs.",
