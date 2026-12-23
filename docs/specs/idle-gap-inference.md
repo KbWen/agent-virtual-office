@@ -1,5 +1,5 @@
 ---
-title: Idle-gap inference for thinking and awaiting-approval
+title: Idle-gap inference for thinking
 status: shipped
 date: 2026-05-29
 shipped_in: v1.1.0
@@ -23,11 +23,14 @@ The office needs to bridge it without inventing fake activity.
 
 `startIdleGapInference(store)` runs a 10s polling loop and a zustand
 subscription. The subscription stamps `lastUpdatedAt.set(id, now())`
-whenever an agent's `(status, task)` signature changes — *not* on
-position/behavior, which mutate every animation frame. Each tick
-computes `elapsed = now - lastUpdatedAt[id]`. If an agent is `working`
-and elapsed ≥45s, it is reclassified to `thinking`; if `blocked` and
-elapsed ≥90s, it is reclassified to `awaiting-approval`. Updates are
+whenever an agent's status or task changes — *not* on position/behavior.
+The two values are compared per agent, so a task may contain any
+character, and an evicted agent's clock is forgotten at once
+(changed 2026-12-23: a `;` in a task broke the old joined signature).
+Each tick computes `elapsed = now - lastUpdatedAt[id]`. If an agent is
+`working` and elapsed ≥45s, it is reclassified to `thinking`. A
+`blocked` agent stays blocked: time alone never proves a pending approval
+(changed 2026-12-23: signal-lifecycle-compatibility). Updates are
 routed through `applyExternalStatus(..., { source: 'idle-gap-infer',
 hasWorkflow: false })` so they share the real-hook pipeline (behavior
 selection, classifier mapping) but skip the mood engine — inferred
@@ -37,28 +40,25 @@ by construction.
 
 ## Files
 
-- `src/inference/idleGapInfer.js` — `computeSig()`, `parseSig()`,
-  `subscribeAgentUpdates()`, `tick()`, `startIdleGapInference()`,
+- `src/inference/idleGapInfer.js` — `subscribeAgentUpdates()`, `tick()`, `startIdleGapInference()`,
   `_resetIdleGapState()` test helper.
 - `src/components/PixelOffice.jsx` — `useEffect` starts the inference
   loop alongside the desktop notifier; cleanup returns the stop fn.
-- `tests/idleGapInfer.test.js` — threshold edges, signature diffing,
+- `tests/idleGapInfer.test.js` — threshold edges, change detection,
   thrash prevention via `INFERRED_STATUSES` short-circuit, real-hook
   override, jsdom safety.
 
 ## Key decisions
 
-- **Conservative thresholds (45s / 90s)**: a normal Bash test can run
+- **Conservative threshold (45s)**: a normal Bash test can run
   30–60s with no hook traffic. 30s working would misfire on every test
-  run; 45s catches genuine stalls. 90s for blocked is deliberately even
-  more lenient — permission prompts often sit for minutes.
+  run; 45s catches genuine stalls.
 - **Skip mood-engine emit**: `classifyStatus('thinking')` belongs to
   the COGNITION family; counting it toward team mood would conflate
   *inferred* state with *measured* state. `hasWorkflow: false` blocks
   the emit cleanly.
-- **`(status, task)` signature, not full agent**: position/behavior tick
-  ~60 Hz from movementSystem; subscribing to the full object would
-  reset the clock every frame and defeat the entire mechanism.
+- **Status and task only, not the full agent**: movement rewrites
+  position and behavior, which would otherwise keep resetting the clock.
 - **No marker on the inferred state**: real hook events flow through
   `applyExternalStatus` and overwrite status directly; nothing to clean
   up. Reversibility is free.
@@ -68,7 +68,8 @@ by construction.
 ## Acceptance criteria (Done)
 
 - [x] working + 45s gap → `thinking`
-- [x] blocked + 90s gap → `awaiting-approval`
+- [x] blocked stays blocked however long it is silent (changed 2026-12-23:
+  signal-lifecycle-compatibility)
 - [x] Real hook event overwrites inferred status
 - [x] Mood engine does not see inferred events
 - [x] No thrashing once an agent is already inferred

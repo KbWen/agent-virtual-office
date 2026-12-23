@@ -778,7 +778,7 @@ export const useOfficeStore = create((set) => ({
   // desk never accumulates stale helpers. The authoritative list is re-sent by the hook each
   // poll (refreshing TTL), so a live SubagentStop removes the helper next tick regardless.
   setHelpers: (list, now = Date.now()) =>
-    set(() => {
+    set((s) => {
       // (a) reject entries with an invalid parentRole; (b) de-dupe by id (last wins)
       // so a doubled id never renders twice; (c) cap at 64 after dedup.
       const seen = new Map()
@@ -795,6 +795,8 @@ export const useOfficeStore = create((set) => ({
           label: typeof h.label === 'string' ? h.label : null,
           expiresAt: now + 60_000,
         }))
+      // Most payloads carry an empty list: returning the same state wakes no subscriber.
+      if (!helpers.length && !s.helpers.length) return s
       return { helpers }
     }),
   pruneHelpers: (now = Date.now()) =>

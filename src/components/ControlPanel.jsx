@@ -16,7 +16,7 @@ const statusOptions = ['idle', 'working', 'blocked', 'done']
 // existing importers (NarrowRoster, tests). NOTE: `export { x } from './m'` alone re-exports without
 // binding x into THIS module's scope — the component's internal calls would then crash with
 // "x is not defined" (regression caught only by actually loading the page).
-import { taskChipLabel, blockedReasonLabel, blockedReasonGlyph, formatTokens, agentLineLabel, attentionStripState, controlPanelPresenceRows, shouldShowWatchdogDiag, isRafDebugEnabled, healthDotState, healthDotDetail, isHookOutdated, labelToneForStatus, wheelScrollStrip, stripFadeMask } from './controlPanelLabels.js'
+import { taskChipLabel, blockedReasonLabel, blockedReasonGlyph, formatTokens, agentLineLabel, attentionStripState, makeBarAgentsSelector, controlPanelPresenceRows, shouldShowWatchdogDiag, isRafDebugEnabled, healthDotState, healthDotDetail, isHookOutdated, labelToneForStatus, wheelScrollStrip, stripFadeMask } from './controlPanelLabels.js'
 import { requestAppearance } from '../systems/characterAppearance'
 import { safeGet, safeSet } from '../utils/safeStorage.js'
 import { useOfficeAppearance } from './CharacterBody.jsx'
@@ -166,11 +166,10 @@ export function AttentionNames({ items }) {
 }
 
 export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
-  // Return full agent objects so useShallow can compare by reference. Mapping to
-  // new projected objects {id,color,behavior,status} on every call means the inner
-  // objects are never Object.is-equal, which breaks React 19's useSyncExternalStore
-  // consistency check and causes an infinite update loop.
-  const agentList = useOfficeStore(useShallow((s) => Object.values(s.agents)))
+  // Returns the store's own agent objects, so fields the bar does not show may be stale: read
+  // those from getState(). A projected copy per call would loop useSyncExternalStore.
+  const selectBarAgents = React.useMemo(makeBarAgentsSelector, [])
+  const agentList = useOfficeStore(selectBarAgents)
   const isPaused = useOfficeStore((s) => s.isPaused)
   const togglePause = useOfficeStore((s) => s.togglePause)
   const rosterMode = useOfficeStore((s) => s.rosterMode)
@@ -197,7 +196,8 @@ export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
   const externalStatus = useOfficeStore(useShallow((s) => s.externalStatus))
   const statusSource = useOfficeStore((s) => s.statusSource)
   const tokens = useOfficeStore(useShallow((s) => s.tokens))  // AVO-108
-  const integrationHealth = useOfficeStore(useShallow((s) => s.integrationHealth))
+  // Only the state is shown; the whole object is replaced by every successful poll.
+  const healthState = useOfficeStore((s) => s.integrationHealth?.state)
   const calmMode = useOfficeStore((s) => s.officeCalm.mode)
   const calmEnabled = useOfficeStore((s) => s.experienceFlags.calmEnabled)
   const reducedMotion = useOfficeStore((s) => s.reducedMotion)
@@ -215,7 +215,7 @@ export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
     [dailyBlockedCounts]
   )
   // AVO-130: collapse statusSource + integrationHealth into a single highest-severity dot state.
-  const dotState = healthDotState({ statusSource, integrationHealth, externalCount: Object.keys(externalStatus).length })
+  const dotState = healthDotState({ statusSource, integrationHealth: { state: healthState }, externalCount: Object.keys(externalStatus).length })
 
   const [showTest, setShowTest] = useState(false)
   // #39 consolidation: a ⚙ settings popover holds the cosmetic toggles + notify + dev test, so the
