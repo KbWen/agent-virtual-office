@@ -1,10 +1,18 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { publicStatus, publicStatusJson, redactPaths } from '../src/server/publicStatus.mjs'
 import { findSharedFilePair } from '../src/systems/pairHuddle.js'
 import { normalizeStatusMessage } from '../src/inference/inferStatus.js'
 import { useOfficeStore } from '../src/systems/store.js'
 
+// A fixed account: run as root, "/root cause" would start with the real home folder.
+vi.hoisted(() => { process.env.HOME = '/home/someone'; process.env.USERPROFILE = 'C:\\Users\\someone' })
+
 describe('publicStatus allowlist (AVO-255)', () => {
+  it('keeps the character a helper belongs to', () => {
+    expect(publicStatus({ helpers: [{ id: 'h', parentRole: 'dev', parentId: 'feat-x~dev', label: 'x', cwd: '/home/a' }] }).helpers)
+      .toEqual([{ id: 'h', parentRole: 'dev', parentId: 'feat-x~dev', label: 'x' }])
+  })
+
   it('drops unknown and private fields at every depth, including objects in scalar slots', () => {
     const out = publicStatus({
       type: 'office-status', _cwd: '/home/a', secret: 1, workflow: { path: '/home/a' },

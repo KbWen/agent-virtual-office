@@ -93,7 +93,7 @@ function legacyFile(project, agents, extra = {}) {
     _geminiOrder: 'SECRET', _sourceEventKey: 'SECRET', transcript_path: '/home/alice/SECRET.jsonl',
     observedActivity: { state: 'all-idle', expiresAt: 1, path: '/home/alice' },
     tokens: { ctx: 1, out: 2, model: 'm', _raw: 'SECRET', cwd: '/home/alice' },
-    helpers: [{ id: 'h1', parentRole: 'dev', parentId: 'feat-x~dev', label: 'Read /Users/alice/notes/todo.md', cwd: '/Users/alice', _x: 'SECRET' }],
+    helpers: [{ id: 'h1', parentRole: 'dev', label: 'Read /Users/alice/notes/todo.md', cwd: '/Users/alice', _x: 'SECRET' }],
     effort: 'high', mood: 'smooth', moodDuration: 1000,
     ...extra,
   }
@@ -150,7 +150,7 @@ describe.each([['server.mjs', bootProd], ['vite dev server', bootDev]])('public 
     expect(body.agents[0].label).toBe('Edit index.js')
     expect(body.workflow).toBe('Sprint 12/24 and/or plan.md')
     expect(body).toMatchObject({ source: 'claude-cli', effort: 'high', mood: 'smooth', moodDuration: 1000, tokens: { ctx: 1, out: 2, model: 'm' } })
-    expect(body.helpers).toEqual([{ id: 'h1', parentRole: 'dev', parentId: 'feat-x~dev', label: 'Read todo.md' }])
+    expect(body.helpers).toEqual([{ id: 'h1', parentRole: 'dev', label: 'Read todo.md' }])
     expect(await (await fetch(`${s.base}/api/status`)).text()).toBe(text)
     const cached = await fetch(`${s.base}/api/status`, { headers: { 'If-None-Match': res.headers.get('etag') } })
     expect(cached.status).toBe(304)
