@@ -595,12 +595,13 @@ function serveStatic(req, res) {
     if (req.headers['if-none-match'] === etag) { res.statusCode = 304; return res.end() }
     res.setHeader('Content-Type', mime)
     res.setHeader('ETag', etag)
-    // Immutable cache for hashed assets, no-cache for HTML
+    // Only Vite's own output carries a content hash in its name. Everything copied from public/
+    // (sprites, hooks, bridge) keeps its name across releases, so the browser must ask again.
+    const hashed = /^\/assets\/[^/]+-[A-Za-z0-9_-]{8}\.[a-z0-9]+$/.test(urlPath)
+    res.setHeader('Cache-Control', hashed ? 'public, max-age=31536000, immutable' : 'no-cache')
     if (mime.startsWith('text/html')) {
-      res.setHeader('Cache-Control', 'no-cache')
       res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'")
     }
-    else if (/[._-][A-Za-z0-9_-]{8,}\./.test(path.basename(target))) res.setHeader('Cache-Control', 'public, max-age=31536000, immutable')
     res.statusCode = 200
     return req.method === 'HEAD' ? res.end() : res.end(content)
   } catch { res.statusCode = 500; return res.end('Internal Error') }
