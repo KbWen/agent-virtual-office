@@ -269,7 +269,7 @@ Codex session; this adapter does not report child agents as separate roles or wo
 
 #### Explicit normalized status helper
 
-Codex CLI can use the same file-backed runtime path as Claude by writing a normalized `office-status` payload with the helper script:
+Codex CLI can use the same file-backed runtime path as Claude by writing a normalized `office-status` payload with the helper script. It writes to `~/.claude`, or to `OFFICE_STATUS_DIR` when that is set (use the same value as the server), and accepts up to 1 MiB on stdin:
 
 ```bash
 node public/hooks/office-status-codex.js '{"dev":"working","workflow":"Build Feature"}'
@@ -305,6 +305,13 @@ If Codex App can run or embed browser JavaScript, use the built-in bridge:
 ```
 
 You can also open [bridge.html](http://localhost:5174/bridge.html) and send `codex-app` updates through the UI.
+A query such as `bridge.html?dev=working&workflow=Sprint` only fills the form; press **Send** to
+broadcast it. The page's buttons are disabled when another site puts it in a frame.
+
+Browser messages (`bridge.js`, `postMessage`, `BroadcastChannel`, `window.__office_status__`, URL
+parameters) cannot use a local producer's source name (`claude-cli`, `codex-cli`, `gemini-cli`,
+`antigravity`, `multi-session`, `file-watcher`); the office replaces it. `bridge.js` posts to a
+parent frame only when the parent has the same origin, and never uses `'*'`.
 
 The native project-local Codex hook setup above observes supported CLI lifecycle events when
 the project is trusted and the session reloads. It does not bypass trust, and its availability
@@ -341,7 +348,9 @@ Or use the generic LLM bridge for file-watching mode:
 node node_modules/agent-virtual-office/public/hooks/generic-llm-bridge.js --port=5174
 ```
 
-This watches for file changes and automatically updates the office.
+This watches for file changes and automatically updates the office. It reports only edits made while it runs, and stays quiet while a Claude Code session is writing status for the same project.
+
+If the server was started with `OFFICE_API_TOKEN`, start the bridge with the same variable; it sends it as `X-Office-Token`. The bridge connects only to `localhost`.
 
 ---
 

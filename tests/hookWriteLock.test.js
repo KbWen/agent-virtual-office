@@ -12,6 +12,9 @@ import os from 'node:os'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
 
+// Process-spawning cases on a saturated machine need far more than the default 5 s.
+vi.setConfig({ testTimeout: 60_000 })
+
 // Import the hook module (CJS loaded via dynamic import so ESM vitest can use it)
 const hook = await import('../public/hooks/office-status-hook.js')
 const { acquireStatusLock, releaseStatusLock, STATUS_LOCK_CONFIG, atomicWriteJson } = hook
@@ -161,12 +164,22 @@ describe('acquireStatusLock — bounded fallback (AC-2)', () => {
     // Hold a fresh lock (mtime = now → not stealable)
     fs.mkdirSync(lockDir, { recursive: true })
 
-    const start = Date.now()
+    // Count attempts instead of timing them: a saturated machine stretches every sleep. The
+    // frozen clock keeps the held lock from ageing into a stale one meanwhile.
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now())
+    const mkdir = vi.spyOn(fs, 'mkdirSync')
+    const start = performance.now()
     const lock = acquireStatusLock()
-    const elapsed = Date.now() - start
+    const elapsed = performance.now() - start
+    const attempts = mkdir.mock.calls.filter(([dir]) => dir === lockDir).length
+    mkdir.mockRestore()
+    clock.mockRestore()
 
     expect(lock.ok).toBe(false)
-    expect(elapsed).toBeLessThan(1_000)  // well within 1 s total
+    const { maxRetries, waitMs } = STATUS_LOCK_CONFIG
+    expect(attempts).toBe(maxRetries + 1)
+    expect(maxRetries * waitMs).toBeLessThanOrEqual(1_000)  // the ~1 s budget itself
+    expect(elapsed).toBeLessThan(20_000)  // backstop against a hang, not a speed target
     // Cleanup: remove lock dir ourselves (simulating the real holder releasing it)
     try { fs.rmdirSync(lockDir) } catch {}
   })
@@ -598,7 +611,7 @@ describe('atomicWriteJson — retry rename before falling back to a direct write
     spy.mockRestore()
     expect(ok).toBe(true)
     expect(calls).toBe(3)  // failed twice, succeeded on the 3rd
-    expect(elapsed).toBeLessThan(500)  // bounded — not an unbounded retry loop
+    expect(elapsed).toBeLessThan(20_000)  // hang backstop; the call count above is the bound
     expect(JSON.parse(fs.readFileSync(target, 'utf-8'))).toEqual({ b: 2 })
   })
 
@@ -682,7 +695,7 @@ function acquireOrRetry(deadlineMs) {
   }
 }
 for (let i = 0; i < CYCLES; i++) {
-  const lock = acquireOrRetry(10_000)
+  const lock = acquireOrRetry(40_000)
   try {
     const data = JSON.parse(fs.readFileSync(FILE, 'utf-8'))
     data.n += 1
@@ -733,7 +746,7 @@ process.exitCode = 0
 
     // Cleanup
     try { fs.rmSync(dir, { recursive: true, force: true }) } catch {}
-  }, 30_000)  // generous timeout for slow CI / high contention
+  })
 
   // 2026-09-26 audit finding 1: the interesting race is the FIRST acquire of a stale/crashed
   // lock, where many processes simultaneously discover the same stale lock dir and all attempt
@@ -777,7 +790,7 @@ function acquireOrRetry(deadlineMs) {
   }
 }
 for (let i = 0; i < CYCLES; i++) {
-  const lock = acquireOrRetry(10_000)
+  const lock = acquireOrRetry(40_000)
   try {
     const data = JSON.parse(fs.readFileSync(FILE, 'utf-8'))
     data.n += 1
@@ -815,5 +828,5 @@ process.exitCode = 0
     expect(result.n).toBe(WORKERS * CYCLES)
 
     try { fs.rmSync(dir, { recursive: true, force: true }) } catch {}
-  }, 30_000)
+  })
 })

@@ -157,6 +157,10 @@ those belong to sibling remediation branches).
   Regression test: `tests/viteDevServerParity.test.js` "R-1 hook-file guard does not silence the
   fallback for a foreign project" — a 30s-old foreign-`_cwd` hook file must not suppress this
   project's own fallback write.
+  (changed 2026-12-23: a watcher write could outlive an expired permission wait.) The 10s guard
+  now applies only to hook files that name no project. A current session of this project blocks the
+  write for the whole stale window, and another project's session does not block it
+  (`signal-lifecycle-compatibility.md` AC-9).
 - **F-3 (watcher missed add/unlink)**: `officeStatusPlugin`'s SSE-push watcher only bound `'change'`;
   a brand-new or deleted session file waited for the next poll instead of an immediate push.
   Production's `fs.watch` fires on rename too. Fixed: also bind `'add'` and `'unlink'` to the same

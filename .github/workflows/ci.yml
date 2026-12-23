@@ -2,13 +2,22 @@ name: CI
 
 on:
   push:
-    branches: [main, feat/*]
+    branches: [main, feat/*, fix/*, hotfix/*, chore/*]
   pull_request:
     branches: [main]
+
+permissions:
+  contents: read
+
+# A newer push to a PR supersedes its run. Pushes group by commit, so none is ever cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       matrix:
         # engines requires >=22 and Node 20 is EOL — the matrix tests what we support.
@@ -30,8 +39,51 @@ jobs:
       - run: node scripts/bundle-budget.mjs
       - run: npm test
 
+  # AVO-211: the hook, CLI and file-lock paths behave differently on Windows (rename over an open
+  # file, path case, shells). Only those suites; the full suite stays on ubuntu.
+  # INFORMATIONAL: this list has never been run on Windows by its author, and one concurrency case
+  # in geminiHook.test.js has failed intermittently. Follow-up: once it has passed repeatedly on
+  # main, remove continue-on-error.
+  windows-hooks:
+    name: Windows hook/CLI tests (informational)
+    runs-on: windows-latest
+    continue-on-error: true
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: >-
+          npx vitest run
+          tests/cliArgs.test.js
+          tests/cliDevLanWarning.test.js
+          tests/cliSetupUninstall.test.js
+          tests/cliSignalSetup.test.js
+          tests/cliUninstall.test.js
+          tests/codexHookContractParity.test.js
+          tests/codexHookIsolation.test.js
+          tests/codexNativeHook.test.js
+          tests/desktopLaunchIdentity.test.js
+          tests/geminiHook.test.js
+          tests/geminiSetup.test.js
+          tests/hookEventRegistrationParity.test.js
+          tests/hookGhostCleanup.test.js
+          tests/hookRuntimeContract.test.js
+          tests/hookShellSeq.test.js
+          tests/hookWriteLock.test.js
+          tests/officeStatusCodex.test.js
+          tests/officeStatusHook.test.js
+          tests/officeStatusHookStaleWaiting.test.js
+          tests/officeStatusHookVersion.test.js
+          tests/sweepStatusDir.test.js
+
   render-smoke:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

@@ -101,6 +101,36 @@ describe('pollFileStatusOnce', () => {
     expect(callback.mock.calls[0][0]).toBeNull()
   })
 
+  for (const [name, etag] of [['with ETags', '"a"'], ['without ETags', null]]) {
+    it(`delivers an identical body again after a confirmed null scan, ${name}`, async () => {
+      const body = JSON.stringify({ type: 'office-status', _seq: '1000', agents: [{ role: 'dev', status: 'working' }] })
+      const state = createFilePollingState()
+      const fetchImpl = vi.fn()
+        .mockResolvedValueOnce(makeResponse({ etag, rawBody: body }))
+        .mockResolvedValueOnce(makeResponse({ rawBody: 'null' }))
+        .mockResolvedValueOnce(makeResponse({ etag, rawBody: body }))
+      const callback = vi.fn()
+
+      for (let i = 0; i < 3; i++) await pollFileStatusOnce(fetchImpl, state, callback)
+
+      expect(callback.mock.calls.map(([msg]) => Boolean(msg))).toEqual([true, false, true])
+      expect(fetchImpl.mock.calls[2][1].headers['If-None-Match']).toBeUndefined()
+    })
+  }
+
+  it('restores the previous cache when the callback rejects a body', async () => {
+    const state = createFilePollingState()
+    Object.assign(state, { lastEtag: '"prev"', lastSeq: '1', lastBody: 'prev-body' })
+    const fetchImpl = vi.fn().mockResolvedValueOnce(makeResponse({
+      etag: '"next"', jsonData: { type: 'office-status', _seq: '2', agents: [{ role: 'dev', status: 'working' }] },
+    }))
+
+    const result = await pollFileStatusOnce(fetchImpl, state, () => false)
+
+    expect(result).toMatchObject({ ok: true, rejected: true })
+    expect(state).toMatchObject({ lastEtag: '"prev"', lastSeq: '1', lastBody: 'prev-body' })
+  })
+
   it('resets backoff and skipTick after a 304 Not Modified response', async () => {
     // skipTick drives the 1-in-3 recovery cadence; set it to 2 so the next call (→3) runs
     const state = createFilePollingState()

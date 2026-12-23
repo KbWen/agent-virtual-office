@@ -230,6 +230,11 @@ docker compose up -d --build             # rebuild image and recreate container
 | **systemd** | systemd journal (`journalctl -u office`) | Auto-rotated; cap size via `SystemMaxUse=200M` in `/etc/systemd/journald.conf` |
 | **Docker** | JSON files managed by Docker daemon | Set in `docker-compose.yml` (`max-size: "10m"`, `max-file: "3"`) — already configured |
 
+## Embedding in another page
+
+`server.mjs` and the Nginx sample send `frame-ancestors 'none'`: the production office cannot be
+put in an `<iframe>`, not even by a page on the same origin. There is no setting for this.
+
 ## Environment variables
 
 | Variable | Required | Description |

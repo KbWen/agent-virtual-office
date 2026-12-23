@@ -187,6 +187,10 @@ http://localhost:5174?mode=panel     # IDE 側邊欄用的精簡面板
 http://localhost:5174?lang=zh-TW     # 強制繁體中文
 ```
 
+用 `<iframe>` 嵌入辦公室只適用於開發伺服器（預設的 `npx` 指令或 `npm run dev`）。
+正式版伺服器（`serve`）與 [Nginx 範例](docs/deployment/nginx.conf) 會送出 `frame-ancestors 'none'`，
+瀏覽器會拒絕嵌入；這種情況請改用獨立分頁或視窗開啟。
+
 預設英文；繁體中文可透過 `?lang=zh-TW`、應用內 **EN/中** 切換、`--lang` 旗標，或瀏覽器自動偵測（`zh-TW` / `zh-Hant`）啟用。
 
 ## 命名與換色角色
