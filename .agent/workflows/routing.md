@@ -16,6 +16,8 @@ It does NOT contain governance rules — those remain in `AGENTS.md`.
 
 ## 1. Workflow Trigger Map
 
+These tables hold inside a workflow, or when the user asks for the full flow. In a request without a command, do what the phrase says as `AGENTS.md §Agentic OS Runtime v1`, item 1, describes; of the tables only `/spec-intake` (several features at once), `/adr` and `/app-init` count then.
+
 > **Auto-suggest when** column: Present only in sections where phase-lifecycle or classification context can trigger the workflow without an explicit user phrase. Core Phase Workflows, Spec & Intake, Emergency & Fix, Testing Helpers, and Utility sections do not have this column — they are routed explicitly or through governance gates.
 
 ### Core Phase Workflows
@@ -23,7 +25,7 @@ It does NOT contain governance rules — those remain in `AGENTS.md`.
 | Phrases | Route |
 |---|---|
 | "help me design", "幫我規劃" | `/plan` |
-| "ship this", "上線吧" | `/ship`; work without a Work Log: `AGENTS.md §Core Directives` |
+| "ship this", "上線吧" | `/ship`; work without a Work Log: the commit rule in `AGENTS.md §Core Directives` (an `AGENTS.md` without that rule: `/ship`) |
 | "implement this", "開始寫", "動手做" | `/implement` |
 | "review this", "幫我看看", "code review" | `/review` |
 | "run tests", "跑測試", "verify" | `/test` |
@@ -195,7 +197,7 @@ All commands are dispatched per `AGENTS.md §Agentic OS Runtime v1` and execute 
 | `/app-init` | `.agent/workflows/app-init.md` | architecture/setup |
 | `/adr` | `.agent/workflows/adr.md` | architecture decisions |
 | `/hotfix` | `.agent/workflows/hotfix.md` | emergency fix |
-| `/handoff` | `.agent/workflows/handoff.md` | feature, architecture-change |
+| `/handoff` | `.agent/workflows/handoff.md` | handing unfinished work to another session or person |
 | `/research` | `.agent/workflows/research.md` | investigation |
 | `/brainstorm` | `.agent/workflows/brainstorm.md` | exploration |
 | `/audit` | `.agent/workflows/audit.md` | repo assessment |

@@ -8,7 +8,7 @@ Date: 2026-04-17
 > **Two version axes — do not conflate.** "Runtime v5" throughout this file is this
 > anti-drift *engine spec's* own generation number; the canonical Antigravity runtime
 > **contract** version is **Runtime v1** (see `AGENTS.md §Agentic OS Runtime v1`). The
-> framework release version (v1.9.1) is tracked separately in `CHANGELOG.md`.
+> framework release version (v1.10.0) is tracked separately in `CHANGELOG.md`.
 Scope: **Antigravity environments** (token-generation agents where shell exit codes don’t halt execution)
 
 ### Why v5 exists
@@ -18,7 +18,7 @@ Agentic OS already enforces strong process gates via workflows:
 * `/bootstrap` reads SSoT + Work Log, locks classification, and only allows upward changes via rollback + re-entry
 * `/plan` is “NO CODING YET” and requires spec for feature/architecture-change
 * `/implement` has a hard gate `state >= IMPLEMENTABLE` and scope escalation checks
-* `/ship` requires state TESTED and handoff for non-tiny-fix, then updates SSoT via guarded writes. `/retro` is the only non-ship SSoT write exception, and only for structured Global Lessons.
+* `/ship` does a missing review or test first, requires state TESTED and named references, then updates SSoT via guarded writes. `/retro` is the only non-ship SSoT write exception, and only for structured Global Lessons.
 * AGENTS.md is injected every turn and already defines write isolation + evidence requirements
 * Handoff timing follows the cross-platform SSoT `AGENTS.md §Context Pruning` (context occupancy + phase boundary, NOT turn-count); per-platform caching/compaction detail in `.agentcortex/docs/guides/token-governance.md §6.1`. Antigravity/Gemini's large window (1M–2M) + implicit caching means fewer handoffs — reason in occupancy %, not absolute turns.
 
@@ -187,7 +187,7 @@ checks:
   worklog_exists: yes|no
   spec_exists: yes|no|na
   state_ok: yes|no
-  handoff_ok: yes|no|na
+  references_ok: yes|no|na
 verdict: pass|fail
 missing: []
 ```
@@ -200,7 +200,7 @@ missing: []
 * **State**:
   * `/implement` hard gate requires `state >= IMPLEMENTABLE`
   * `/ship` requires state `TESTED`
-* **Handoff**: for non-tiny-fix, `/ship` requires `/handoff` completed.
+* **References**: for `feature` / `architecture-change`, `/ship` names doc, code and Work Log. `/handoff` is not needed for it.
 
 ### 2.2 Fail behavior (Instructional Rejection)
 

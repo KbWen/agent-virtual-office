@@ -6,6 +6,8 @@ Entries rotated out of `.agentcortex/context/current_state.md` when the
 Relative links that pointed out of `.agentcortex/context/` were flattened to
 plain paths so they do not resolve one level too shallow from this depth.
 
+Rotated 1 additional entry on 2026-12-23 (SSoT Update Sequence 176 -> 177).
+
 Rotated 1 additional entry on 2026-12-23 (SSoT Update Sequence 174 -> 175).
 
 Rotated 64 entries on 2026-07-10 (SSoT Update Sequence 105 -> 106).
@@ -83,6 +85,10 @@ Rotated 1 additional entry on 2026-11-14 (SSoT Update Sequence 162 -> 163).
 Rotated 1 additional entry on 2026-11-14 (SSoT Update Sequence 163 -> 164).
 
 Rotated 1 additional entry on 2026-11-15 (SSoT Update Sequence 164 -> 165).
+
+### Ship-chore-release-v1.7.1-2026-11-22
+- Release cut: v1.7.1 packages #274 (every Pixel role walks), #276 (AVO-208/209/210/212/213 settings, storage, list-view and inspector focus fixes) plus housekeeping #271/#272/#275. Three version fields agree; CHANGELOG under-sells (housekeeping separated).
+- Verification: build + bundle budget, pack smoke, vitest and validate before cut; annotated tag + GitHub Release made after the squash merge. No npm publication.
 
 ### Ship-chore-upgrade-agentic-os-v1.8.39-2026-11-15
 - Hotfix shipped: governance brain Agentic OS v1.8.25 (f250db1) -> v1.8.39 (21b2a9a, main tip = tag). Deploy 203 updated / 2 skipped / 5 new; git: 75 modified + 5 new, framework paths only; 192 manifest files byte-equal to upstream. Kept team-owned current_state.md, .claude/settings.json and .codex/INSTALL.md (deploy force-overwrite reverted: it removed the AVO native Codex hooks section); product EOL rules re-appended below the new framework-scoped .gitattributes block. Owner request 2026-11-15.
