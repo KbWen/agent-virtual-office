@@ -406,9 +406,9 @@ export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
               <span className="sr-only">{t('ui.todayMetricsA11y', '{0} completed, {1} blocked today').replace('{0}', String(totalDoneToday)).replace('{1}', String(totalBlockedToday))}</span>
             </div>
             {tokens && (
-              <div title={t('ui.tokensTooltip', 'Context: {0} tokens · last output {1}{2}').replace('{0}', tokens.ctx.toLocaleString()).replace('{1}', tokens.out.toLocaleString()).replace('{2}', tokens.model ? ' · ' + tokens.model : '')}>
-                <span aria-hidden="true">🪙 {formatTokens(tokens.ctx)}</span>
-                <span className="sr-only">{t('ui.tokensA11y', '{0} context tokens, {1} output tokens').replace('{0}', String(tokens.ctx)).replace('{1}', String(tokens.out))}</span>
+              <div title={t('ui.tokensTooltip', 'Context size of the latest request: {0} tokens (output of that reply: {1}){2}').replace('{0}', tokens.ctx.toLocaleString()).replace('{1}', tokens.out.toLocaleString()).replace('{2}', tokens.model ? ' · ' + tokens.model : '')}>
+                <span aria-hidden="true">🪙 {t('ui.tokensContextShort', 'Latest session context {0} tokens').replace('{0}', formatTokens(tokens.ctx))}</span>
+                <span className="sr-only">{t('ui.tokensA11y', 'Context size {0} tokens, output of that reply {1} tokens').replace('{0}', String(tokens.ctx)).replace('{1}', String(tokens.out))}</span>
               </div>
             )}
             {/* AVO-130: platform label demoted from the persistent bar to here. */}

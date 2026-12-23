@@ -127,3 +127,29 @@ export function placeInspector({ anchor, W, H, scale, bounds = FULL_SCENE, pad =
   const py = Math.max(top, Math.min(anchor.y - Hs - 56 * s, bottom - Hs))
   return { px, py, s }
 }
+
+// VIS-3: the dashed line from the card to its agent. `anchor` is the agent's feet; the box is what
+// it covers in scene units. The line leaves the card side that has the whole agent beyond it, so it
+// can never cross the card; a card that covers any part of the agent gets no line.
+const AGENT_HALF_W = 14
+const AGENT_HEIGHT = 40
+const CORNER_INSET = 8
+
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(v, hi))
+
+export function inspectorConnector({ anchor, card }) {
+  const agent = { left: anchor.x - AGENT_HALF_W, right: anchor.x + AGENT_HALF_W, top: anchor.y - AGENT_HEIGHT, bottom: anchor.y }
+  const right = card.x + card.w, bottom = card.y + card.h
+  const [gap, side] = [
+    [agent.top - bottom, 'bottom'], [card.y - agent.bottom, 'top'],
+    [card.x - agent.right, 'left'], [agent.left - right, 'right'],
+  ].reduce((best, next) => (next[0] > best[0] ? next : best))
+  if (gap < 0) return null
+  const insetX = Math.min(CORNER_INSET, card.w / 2), insetY = Math.min(CORNER_INSET, card.h / 2)
+  const vertical = side === 'top' || side === 'bottom'
+  const x1 = vertical ? clamp(anchor.x, card.x + insetX, right - insetX) : side === 'left' ? card.x : right
+  const y1 = vertical
+    ? (side === 'top' ? card.y : bottom)
+    : clamp(anchor.y - AGENT_HEIGHT / 2, card.y + insetY, bottom - insetY)
+  return { x1, y1, x2: clamp(x1, agent.left, agent.right), y2: clamp(y1, agent.top, agent.bottom) }
+}

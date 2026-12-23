@@ -57,6 +57,8 @@ Who needs you
 - **AC-4 (AVO-223)** One helper returns `Name (branch)` for a worktree agent and the plain name
   otherwise; a custom name wins and gets no suffix; a branch over 16 characters is cut to 15 plus
   `…`. It is used at every site listed in design §1.
+  *(changed 2026-12-23: two branches differing at the end read the same)* The scene branch badge and
+  the list-view branch chip cut a long branch the same way.
 - **AC-5 (AVO-238)** Bar rows are ordered blocked, awaiting-approval, then the rest, stable within
   each group. Label colour and the awaiting-approval words follow design §2.
 - **AC-6 (AVO-239)** Each name in the "Waiting on you" strip is a button that selects that agent
