@@ -1,3 +1,5 @@
+import { classifyTask } from '../systems/classify.js'
+
 function stripActivityPrefix(message) {
   return String(message ?? '').replace(/^✏️\s*/u, '').trim()
 }
@@ -37,6 +39,12 @@ export function activityFeedMessage(entry, options = {}) {
   }
 
   const raw = String(entry.message ?? '')
+  if (entry.status === 'awaiting-approval') {
+    const tool = raw ? classifyTask(raw).visualLabel : null
+    return tool
+      ? { text: t('activityFeed.askedApprovalFor', 'Asked for your approval: {0}').replace('{0}', () => tool), title: raw }
+      : { text: t('activityFeed.askedApproval', 'Asked for your approval'), title: null }
+  }
   const base = basename(raw)
   if (isAgentStatusLog(base)) {
     return { text: t('activityFeed.agentStatusUpdated', 'Agent status updated'), title: raw }

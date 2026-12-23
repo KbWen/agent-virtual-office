@@ -1019,7 +1019,7 @@ export default function PixelOffice({ animationQuality = 'full', mode = 'full' }
   const weekday = useOfficeStore((s) => s.weekday)
   const calmMode = useOfficeStore((s) => s.officeCalm?.mode)
   const offHoursEnabled = useOfficeStore((s) => s.experienceFlags?.offHoursEnabled === true)
-  const freshWork = useOfficeStore((s) => offHoursEnabled && hasFreshExplicitWork(s.externalStatus))
+  const freshWork = useOfficeStore((s) => hasFreshExplicitWork(s.externalStatus))
   // High contrast removes the treatment as soon as the preference changes, not at the next render.
   const [contrastMore, setContrastMore] = useState(() => typeof window !== 'undefined'
     && !!window.matchMedia?.('(prefers-contrast: more)')?.matches)
@@ -1034,8 +1034,8 @@ export default function PixelOffice({ animationQuality = 'full', mode = 'full' }
   const { blindFraction, glowScale } = getOffHoursScene({
     hour, weekday, calmMode, lightingEnabled, reducedMotion, contrastMore, offHoursEnabled,
   })
-  // Flag off keeps today's hour-only chip; flag on additionally needs fresh explicit work.
-  const showOvertime = hour >= 22 && (!offHoursEnabled || freshWork)
+  // The hour alone never claims overtime, with the off-hours scene on or off (avo-201 amendment).
+  const showOvertime = hour >= 22 && freshWork
   // AVO-123: theme tint grade. Composes ON TOP of the lighting tint, beneath the agent/status layer.
   // cappedThemeOpacity enforces the per-theme cap + the summed (theme+lighting) budget so the scene
   // is never washed out. Default theme → opacity 0 → no rect.

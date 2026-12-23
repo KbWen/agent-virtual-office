@@ -140,6 +140,7 @@ describe.each([['server.mjs', bootProd], ['vite dev server', bootDev]])('public 
 
   it('one session: allowlisted fields only, base name plus key, same bytes and 304', async () => {
     const file = legacyFile(s.project, [agent('dev', '/home/alice/work/src/index.js', { label: 'Edit /home/alice/work/src/index.js' })])
+    file.sessionSlug = 'forged'
     write(s.statusDir, 'office-status.json', file)
     const res = await fetch(`${s.base}/api/status`)
     const text = await res.text()
@@ -149,6 +150,7 @@ describe.each([['server.mjs', bootProd], ['vite dev server', bootDev]])('public 
     expect(body.agents[0].activeFileKey).toMatch(/^[0-9a-f]{16}$/)
     expect(body.agents[0].label).toBe('Edit index.js')
     expect(body.workflow).toBe('Sprint 12/24 and/or plan.md')
+    expect(body.sessionSlug).toBe('main') // the scan's, not the file's
     expect(body).toMatchObject({ source: 'claude-cli', effort: 'high', mood: 'smooth', moodDuration: 1000, tokens: { ctx: 1, out: 2, model: 'm' } })
     expect(body.helpers).toEqual([{ id: 'h1', parentRole: 'dev', label: 'Read todo.md' }])
     expect(await (await fetch(`${s.base}/api/status`)).text()).toBe(text)

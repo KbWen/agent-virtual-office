@@ -567,6 +567,43 @@ function buildExtEntry(prevExt, u, now, isInferred = false) {
   return { entry, sigChanged }
 }
 
+const sessionPrefix = (id) => id.slice(0, id.lastIndexOf('~') + 1)
+
+// One activity row per approval request. The mark outlives clearExternalStatus (a stale sweep is
+// not an answer), so the same request read again adds nothing; a real non-waiting status ends it.
+// It is kept as slug~role also while one session is shown and its agents have bare names, so a
+// second session cannot take it. A different tool while still waiting is a new request.
+function noteApproval(approvals, u, sessionSlug) {
+  const key = u.agentId.includes('~') || !sessionSlug ? u.agentId : `${sessionSlug}~${u.agentId}`
+  const mark = approvals[key]
+  const waiting = u.status === 'awaiting-approval'
+  if (!waiting && !mark) return { approvals, isNewRequest: false }
+  const next = { ...approvals }
+  if (waiting) next[key] = { task: u.task || mark?.task || null }
+  else delete next[key]
+  return { approvals: next, isNewRequest: waiting && (!mark || Boolean(u.task && mark.task && u.task !== mark.task)) }
+}
+
+// Drop the requests a complete snapshot shows to be over. Of several sessions only the most urgent
+// role is sent (blocked, then waiting by name), so a request it may be hiding stays. `oneRole`: the
+// source has one role at a time, so a new role ends the old one's request.
+function dropEndedApprovals(approvals, updates, meta) {
+  const multi = meta.source === 'multi-session'
+  if (!multi && !meta.sessionSlug) return approvals
+  const shown = new Map(updates.map((u) => [sessionPrefix(u.agentId), u]))
+  const kept = Object.entries(approvals).filter(([key]) => {
+    const prefix = sessionPrefix(key)
+    if (!prefix) return true
+    if (!multi) {
+      return prefix === `${meta.sessionSlug}~` && (!meta.oneRole || updates.some((u) => key === prefix + u.agentId))
+    }
+    const top = shown.get(prefix)
+    return top && (key === top.agentId || top.status === 'blocked' ||
+      (top.status === 'awaiting-approval' && key > top.agentId))
+  })
+  return kept.length === Object.keys(approvals).length ? approvals : Object.fromEntries(kept)
+}
+
 // AVO-184: resolve an agent's visual (behavior + expression) for ONE update. Pure given the update,
 // the active workflow, the prior agent, and the inGroup flag. Byte-identical to the prior inline
 // resolution — extraction only.
@@ -1311,6 +1348,8 @@ export const useOfficeStore = create((set) => ({
       // gate above guarantees atomic rollover.
       let dailyBlockedLedger = dayChanged ? rolledBlockedLedger : s.dailyBlockedLedger
       let blockedLedgerMutated = dayChanged
+      // Approval requests that already have their activity row: agentId → { task }.
+      let approvals = dropEndedApprovals(s.approvalRequests, updates, meta)
       if (dayChanged) {
         for (const id of Object.keys(agents)) {
           if (agents[id]) agents[id] = { ...agents[id], deskItemCount: { coffee: 0, sticky: 0, books: 0 } }
@@ -1466,6 +1505,16 @@ export const useOfficeStore = create((set) => ({
             origin: meta.source === 'idle-gap-infer' ? 'inferred' : 'hook',
           }))
         }
+        if (meta.source !== 'idle-gap-infer') {
+          const noted = noteApproval(approvals, u, meta.sessionSlug)
+          approvals = noted.approvals
+          if (noted.isNewRequest) {
+            // The message is the tool name only; the wording is chosen at render (language switch).
+            activities.push(mkActivity({
+              type: 'status', agentId: u.agentId, status: u.status, message: u.task || '', origin: 'hook',
+            }))
+          }
+        }
         if (u.status === 'done') {
           const eventKey = buildDoneEventKey(u, meta)
           const isFreshDoneTransition = previousStatus !== 'done'
@@ -1606,6 +1655,7 @@ export const useOfficeStore = create((set) => ({
         doorTraffic,
         activityLog: log, eventFeed: feedLog, dailyDoneLedger, dailyBlockedLedger,
         recurringFailureLog: rfLog,
+        approvalRequests: approvals,
         hasEverReceivedStatus: meta.skipHintDismiss ? s.hasEverReceivedStatus : true,
         ...(evictedSelected ? { selectedAgent: null } : {}),
         ...integrationPatch,
@@ -1877,6 +1927,7 @@ export const useOfficeStore = create((set) => ({
     })),
 
   // ─── Activity Log (for Activity Feed) ───
+  approvalRequests: {},  // transient, see noteApproval
   activityLog: [],  // [{ id, timestamp, type, agentId, message, origin }] — ALL events (incl. organic)
   // Separate bounded buffer of FEED-WORTHY events only (hook/event/inferred). The roster feed reads
   // THIS, so the organic theater flooding activityLog can never evict a real event before it shows.

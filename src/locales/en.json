@@ -264,7 +264,9 @@
     "temporaryFileUpdated": "Draft saved quietly",
     "workNoteUpdated": "Work note updated",
     "noteUpdated": "Note updated",
-    "statusSnapshotUpdated": "Status snapshot updated"
+    "statusSnapshotUpdated": "Status snapshot updated",
+    "askedApproval": "Asked for your approval",
+    "askedApprovalFor": "Asked for your approval: {0}"
   },
   "inspector": {
     "doneToday": "Done today",

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { startStatusIntegration } from '../src/inference/inferStatus.js'
+import { normalizeStatusMessage, startStatusIntegration } from '../src/inference/inferStatus.js'
 import { useOfficeStore } from '../src/systems/store.js'
 import { attentionStripState, controlPanelPresenceRows } from '../src/components/controlPanelLabels.js'
 import { startTabTitle, tabTitleFor, TAB_BASE_TITLE } from '../src/systems/tabTitle.js'
@@ -68,7 +68,7 @@ describe('API transport representation changes', () => {
   afterEach(() => {
     stop?.()
     useOfficeStore.getState().clearExternalStatus()
-    useOfficeStore.setState({ eventFeed: [], selectedAgent: null })
+    useOfficeStore.setState({ eventFeed: [], selectedAgent: null, approvalRequests: {} })
     useOfficeStore.setState({ externalStatus: {}, statusSource: 'organic', integrationSource: null, activeWorkflow: null })
     vi.useRealTimers()
     delete globalThis.window
@@ -151,7 +151,7 @@ describe('API transport representation changes', () => {
       expect(waitingIds()).toEqual([...ids].sort())
       expect(doc.title).toBe(tabTitleFor(ids.length, TAB_BASE_TITLE))
     }
-    const gemini = (current) => apiPayload('gemini-cli', [current], ++seq, { workflow: null })
+    const gemini = (current) => apiPayload('gemini-cli', [current], ++seq, { workflow: null, sessionSlug: 'gemini-a1' })
     const feedBefore = useOfficeStore.getState().eventFeed.length
 
     await deliver(es, gemini(agent('dev', 'awaiting-approval', { label: 'Permission required' })))
@@ -175,17 +175,48 @@ describe('API transport representation changes', () => {
     ], ++seq, { sessionCount: 2 }))
     expectWaiting(['beta~qa', 'gemini-a1~res'])
     expect(listedIds()).toEqual(['beta~qa', 'gemini-a1~res'])
-    // Only the one labelled 'working' row is a feed event; retiring a role adds none.
-    expect(useOfficeStore.getState().eventFeed.length - feedBefore).toBe(1)
+    // One labelled 'working' row and one per approval request (dev, res, beta~qa). The same request
+    // re-read under its session name (res → gemini-a1~res) adds none, and retiring a role adds none.
+    const feedRows = () => useOfficeStore.getState().eventFeed.length - feedBefore
+    expect(feedRows()).toBe(4)
 
     // Reverse: the second session is gone, the inspector was on a session agent.
     useOfficeStore.getState().setSelectedAgent('gemini-a1~res')
     await deliver(es, gemini(agent('res', 'awaiting-approval')))
     expectWaiting(['res'])
     expect(listedIds()).toEqual(['res'])
+    expect(feedRows()).toBe(4)
     expect(useOfficeStore.getState().selectedAgent).toBeNull()
     expect(Object.values(useOfficeStore.getState().agents).some(a => a.session)).toBe(false)
+
+    // The old role comes back with a new request: the role change had ended its first one.
+    await deliver(es, gemini(agent('dev', 'awaiting-approval')))
+    expect(feedRows()).toBe(5)
     stopTitle()
+  })
+
+  // Names as the server's scan sends them; the second session may sort before or after the first.
+  it.each(['aaa', 'zzz'])('lists one request per waiting session (second: %s)', async (other) => {
+    const es = FakeEventSource.instances[0]
+    const listed = () => useOfficeStore.getState().eventFeed
+      .filter(e => e.status === 'awaiting-approval').map(e => e.agentId).sort()
+    const both = (status) => apiPayload('multi-session', ['main', other].sort().map(slug => (
+      { role: `${slug}~dev`, session: slug, status: slug === 'main' ? 'awaiting-approval' : status, task: 'Bash' }
+    )), ++seq, { sessionCount: 2 })
+    const main = () => apiPayload('claude-cli', [agent('dev', 'awaiting-approval', { task: 'Bash' })], ++seq, { sessionSlug: 'main' })
+
+    await deliver(es, main())
+    await deliver(es, both('working'))
+    expect(listed()).toEqual(['dev'])
+    await deliver(es, both('awaiting-approval'))
+    await deliver(es, both('awaiting-approval'))
+    await deliver(es, main())
+    expect(listed()).toEqual(['dev', `${other}~dev`].sort())
+  })
+
+  it('takes the session name of a payload from the server only', () => {
+    const raw = { type: 'office-status', source: 'claude-cli', sessionSlug: 'main', agents: [agent('dev', 'awaiting-approval')] }
+    expect(normalizeStatusMessage(raw)).not.toHaveProperty('sessionSlug')
   })
 
   it.each(['gemini-cli', 'antigravity'])('%s replaces its role, and a retired blocked role never notifies', async (source) => {
