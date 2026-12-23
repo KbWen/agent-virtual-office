@@ -252,6 +252,15 @@ export function changedUpdates(prevExt, updates) {
   })
 }
 
+// True when replacing `pending` with `incoming` would skip a finished or blocked agent. The
+// daily ledgers and feed count those transitions, so such a message is applied, not overwritten.
+// (awaiting-approval is counted by neither, so it stays debounced.)
+const TERMINAL_STATUSES = new Set(['done', 'blocked'])
+function losesTerminalStatus(pending, incoming) {
+  return (pending.agents || []).some((a) => TERMINAL_STATUSES.has(a.status)
+    && !(incoming.agents || []).some((b) => b.role === a.role && b.status === a.status))
+}
+
 // A 'multi-session' payload is an AUTHORITATIVE full snapshot produced by scanAndMerge from
 // ALL active worktree sessions. Its `_seq` is the MAX of the contributing sessions' seqs —
 // NOT a monotonic clock. When the session holding the highest seq exits, the merged `_seq`
@@ -441,8 +450,8 @@ export async function pollFileStatusOnce(fetchImpl, state, callback) {
 
   state.inFlight = true
   const transportContext = apiTransportContext(nextTransportGeneration())
-  const clearObservation = () => {
-    try { callback(null, transportContext) } catch {
+  const clearObservation = (failed = true) => {
+    try { callback(null, { ...transportContext, failed }) } catch {
       console.warn('[Office] Status polling callback failed', {
         operation: 'clear-observation',
         code: 'STATUS_OBSERVATION_CLEAR_CALLBACK_FAILED',
@@ -467,6 +476,7 @@ export async function pollFileStatusOnce(fetchImpl, state, callback) {
 
     state.consecutive404 = 0; state.skipTick = 0
     const prevEtag = state.lastEtag
+    const { lastBody: prevBody, lastSeq: prevSeq } = state
     state.lastEtag = resp.headers.get('ETag')
 
     let rawBody, data
@@ -481,7 +491,13 @@ export async function pollFileStatusOnce(fetchImpl, state, callback) {
       clearObservation()
       return { ok: false, parseError: true }
     }
-    if (!data) { clearObservation(); return { ok: true, empty: true } }
+    if (!data) {
+      // A confirmed empty scan: forget the last body so the same one counts as new again.
+      // Agents are left to their own expiry.
+      state.lastEtag = state.lastBody = state.lastSeq = null
+      clearObservation(false)
+      return { ok: true, empty: true }
+    }
     // Dedup: prefer ETag (server-authoritative), then raw body text (mirrors SSE wire-byte
     // dedup — guards against same-ms _seq collision when ETag is intermittently absent).
     const etagChanged = state.lastEtag && state.lastEtag !== prevEtag
@@ -492,8 +508,14 @@ export async function pollFileStatusOnce(fetchImpl, state, callback) {
     const msg = normalizeStatusMessage(data, transportContext)
     // Invoke callback OUTSIDE the main catch so store/rendering exceptions don't
     // masquerade as network failures and trip the consecutive404 backoff counter.
-    if (msg) { try { callback(msg, transportContext) } catch {} }
-    else clearObservation()
+    let accepted
+    if (msg) { try { accepted = callback(msg, transportContext) } catch {} }
+    else clearObservation(false)
+    if (accepted === false) {
+      // Not delivered: a kept ETag would answer the next poll with 304 and lose this state.
+      Object.assign(state, { lastEtag: prevEtag, lastBody: prevBody, lastSeq: prevSeq })
+      return { ok: true, rejected: true }
+    }
     return { ok: true, delivered: Boolean(msg) }
   } catch {
     clearObservation()
@@ -523,7 +545,7 @@ function startFilePolling(callback, baseIntervalMs = 1000, onProbe = null) {
   function schedulePoll() {
     if (stopped) return
     timer = setTimeout(async () => {
-      const result = await pollFileStatusOnce(fetch, pollingState, (m, context) => { if (!stopped) callback(m, context) })
+      const result = await pollFileStatusOnce(fetch, pollingState, (m, context) => (stopped ? undefined : callback(m, context)))
       if (!stopped && onProbe && result) onProbe(result)
       // Adaptive interval: double after 5 consecutive idle polls, reset on activity.
       // Idle = unchanged (304/dup/parse-error), active = delivered a new message.
@@ -670,8 +692,6 @@ function startSSEListening(callback, onProbe = null, onGiveUp = null, onOpen = n
 
     es.onerror = () => {
       clearTimeout(stabilityTimer)
-      const failureContext = apiTransportContext(nextTransportGeneration())
-      callback(null, failureContext)
       // Capture and null-out es before closing — onerror can fire multiple times
       // for the same connection; calling .close() on a nulled variable throws TypeError.
       const dead = es
@@ -792,6 +812,8 @@ export function startStatusIntegration(store) {
   let stalenessTimer = null
   let pendingMsg = null
   let latestTransportGeneration = 0
+  let acceptedGeneration = 0  // newest API body accepted; an older one is rejected whole
+  let sseLive = false
   let lastAppliedSeq = null  // cross-channel stale-drop: tracks highest numeric _seq applied
   let apiOwnedAgentIds = new Set()
   let apiRepresentation = null
@@ -960,6 +982,9 @@ export function startStatusIntegration(store) {
     if (torn) return
     const trustedTransport = transportContext?.[API_TRANSPORT] === true
     if (trustedTransport) {
+      // A failed GET says nothing new while the stream is delivering.
+      if (!msg && transportContext.failed && sseLive) return
+      if (msg && transportContext.generation < acceptedGeneration) return false
       latestTransportGeneration = Math.max(latestTransportGeneration, transportContext.generation)
       if (!msg) {
         if (transportContext.generation >= latestTransportGeneration) {
@@ -978,14 +1003,6 @@ export function startStatusIntegration(store) {
       }
     }
     if (!msg) return
-    const incomingTransportMeta = msg[TRANSPORT_META]
-    const pendingTransportMeta = pendingMsg?.[TRANSPORT_META]
-    // Preserve a newer API observation already waiting in the debounce slot. A poll
-    // can have started before an SSE delivery and finish after it; multi-session
-    // snapshots intentionally permit decreasing _seq, so seq ordering cannot protect
-    // this pending proof from being evicted.
-    if (incomingTransportMeta && pendingTransportMeta &&
-      incomingTransportMeta.generation < pendingTransportMeta.generation) return
     // Drop cross-channel stale deliveries. Compare against both lastAppliedSeq (already
     // committed to the store) AND pendingMsg._seq (queued but not yet applied). Without
     // the pendingMsg check, a burst of 3 messages in the 150ms window lets a stale
@@ -1028,7 +1045,9 @@ export function startStatusIntegration(store) {
     // Passive/non-hook-origin messages must not evict a queued hook-origin message from the
     // debounce slot: a hash-change within the 150ms window would otherwise
     // discard a fresher SSE/file-poll delivery whose seq comparison block was skipped.
-    if (!hookOriginMsg && pendingMsg && isHookOrigin(pendingMsg.source) && isNumericSeq(pendingMsg._seq)) return
+    if (!hookOriginMsg && pendingMsg && isHookOrigin(pendingMsg.source) && isNumericSeq(pendingMsg._seq)) return false
+    if (trustedTransport) acceptedGeneration = transportContext.generation
+    if (pendingMsg && losesTerminalStatus(pendingMsg, msg)) applyMessage(pendingMsg)
     pendingMsg = msg
     if (debounceTimer) clearTimeout(debounceTimer)
     debounceTimer = setTimeout(() => {
@@ -1064,11 +1083,14 @@ export function startStatusIntegration(store) {
   // failed) — offline still fires correctly when both channels are actually down.
   function handleSSEProbe(result) {
     if (torn || result.skipped) return
+    sseLive = Boolean(result.ok)
     if (result.ok) {
       store.getState().markIntegrationProbe({ ok: true })
       return
     }
     if (polling.active && pollProbeOk === true) return
+    // Both channels are failing: drop the proof, including one still in flight.
+    handleIncoming(null, apiTransportContext(nextTransportGeneration()))
     store.getState().markIntegrationProbe({ ok: false })
   }
 
@@ -1211,6 +1233,7 @@ export function startStatusIntegration(store) {
 
   function handleSSEOpen() {
     if (torn) return
+    sseLive = true
     startHeartbeatPolling()
   }
 
