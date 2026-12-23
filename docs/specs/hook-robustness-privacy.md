@@ -3,7 +3,7 @@ status: shipped
 title: "Hook/bridge robustness + privacy remediation (2026-09-26 audit)"
 primary_domain: hook-integration
 created: 2026-09-26
-last_updated: 2026-09-27
+last_updated: 2026-12-23
 signal_tier: none
 ---
 
@@ -282,6 +282,13 @@ decision. Two things were deliberately narrowed rather than fixed in full:
 - **AC-4**: `bridge.js` `send()`/`parseShorthand()` never emit a `source` in `HOOK_ORIGIN` when
   the caller supplied one; `_seq` in the emitted message is always freshly generated, never the
   caller's value.
+  (changed 2026-12-23: any page can open or post to a browser channel) The reserved names are
+  `claude-cli`, `codex-cli`, `gemini-cli`, `antigravity`, `multi-session` and `file-watcher`, and the
+  office's own browser listeners (postMessage, BroadcastChannel, `window.__office_status__`, URL
+  hash, URL params) replace them too. `bridge.js` sends nothing on load: a query on `bridge.html`
+  only fills the form until **Send** is pressed. `bridge.js` `send()` keeps working after `stop()`,
+  posts to a parent frame only with its own origin (never `'*'`), and `bridge.html` controls are
+  disabled inside a frame from another origin.
 - **AC-5**: `generic-llm-bridge.js` `parseArgs(['node','bridge','--port=5175'])` yields
   `{ port: 5175, ... }`; the anchored ignore regex does not match `.github/workflows/ci.yml` or
   `src/distance.js` but does match `node_modules/x`, `.git/HEAD`, `dist/index.js`.
