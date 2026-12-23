@@ -171,7 +171,6 @@ const CARD_ROOM_H = 232     // office-room band height
 const PALETTE = {
   base: '#FDF6EC',
   ink: '#4A4036',
-  inkSoft: '#8A7E6F',
   border: '#E6D8C3',
   sky: {
     clear:        ['#FCE7C4', '#FBD79C'],
@@ -191,6 +190,10 @@ const PALETTE = {
   plantPot: '#C77E54',
   plant: '#7FAE6B',
 }
+
+// Mood word ink per sky: the soft default is under 3:1 on the two darker skies.
+const MOOD_INK = { rain: PALETTE.ink, thunderstorm: PALETTE.base }
+const MOOD_INK_SOFT = 'rgba(74,64,54,0.66)'
 
 // Representative agent colors (cozy, not role-accurate — ambient art).
 const AGENT_COLORS = ['#E8927C', '#7CA7E8', '#8FCB9B', '#E8C97C', '#C79BE0', '#E8B07C']
@@ -324,43 +327,46 @@ function drawOfficeRoom(ctx, x, y, w, h, hero) {
   ctx.restore()
 }
 
+// Break units: a number or Latin word stays whole, CJK breaks between characters, and closing
+// punctuation stays with what precedes it. Whitespace comes out as its own unit.
+const CJK = '\\u2E80-\\u9FFF\\uF900-\\uFAFF\\uFF00-\\uFFEF'
+const CLOSING = '、。，！？：；）」』…—'
+const WRAP_UNIT = new RegExp(`\\s+|(?:[${CJK}]|[^\\s${CJK}]+)[${CLOSING}]*`, 'g')
+
 // Clamp to at most `max` lines, ellipsizing the last — so a long (e.g. zh-TW) caption can never
-// grow a 3rd line that collides with the footer divider.
-function clampLines(lines, max = 2) {
+// grow a 3rd line that collides with the footer divider, and the ellipsis itself still fits.
+function clampLines(ctx, lines, maxWidth, max) {
   if (lines.length <= max) return lines
   const kept = lines.slice(0, max)
-  kept[max - 1] = kept[max - 1].replace(/…?$/, '') + '…'
+  let last = kept[max - 1].replace(/…+$/, '')
+  while (last && ctx.measureText(`${last}…`).width > maxWidth) {
+    const units = last.match(WRAP_UNIT)
+    last = (units.length > 1 ? units.slice(0, -1).join('') : [...last].slice(0, -1).join('')).trimEnd()
+  }
+  kept[max - 1] = `${last}…`
   return kept
 }
 
 function wrapText(ctx, text, maxWidth, maxLines = 2) {
-  const words = String(text).split(/\s+/).filter(Boolean)
+  const fits = (s) => ctx.measureText(s).width <= maxWidth
   const lines = []
   let line = ''
-  for (const word of words) {
-    const test = line ? `${line} ${word}` : word
-    if (ctx.measureText(test).width > maxWidth && line) {
-      lines.push(line)
-      line = word
-    } else {
-      line = test
+  let space = ''
+  for (const unit of String(text).match(WRAP_UNIT) || []) {
+    if (!unit.trim()) { space = line ? ' ' : ''; continue }
+    const test = line + space + unit
+    space = ''
+    if (fits(test)) { line = test; continue }
+    if (line) lines.push(line)
+    line = ''
+    // A unit wider than a whole line (a runaway number or token) is split by character.
+    for (const ch of unit) {
+      if (line && !fits(line + ch)) { lines.push(line); line = ch }
+      else line += ch
     }
   }
   if (line) lines.push(line)
-  // Fallback for scripts without spaces (zh-TW): char-wrap if a single "word" overflows.
-  if (lines.length === 1 && ctx.measureText(lines[0]).width > maxWidth) {
-    const chars = [...String(text)]
-    const out = []
-    let cur = ''
-    for (const ch of chars) {
-      const test = cur + ch
-      if (ctx.measureText(test).width > maxWidth && cur) { out.push(cur); cur = ch }
-      else cur = test
-    }
-    if (cur) out.push(cur)
-    return clampLines(out, maxLines)
-  }
-  return clampLines(lines, maxLines)
+  return clampLines(ctx, lines, maxWidth, maxLines)
 }
 
 // Draw the model to a 2D context. Exported for the live/Playwright check.
@@ -378,7 +384,7 @@ export function drawCard(ctx, model) {
 
   // ZONE 1 — weather hero, with the mood word centered along its lower edge
   drawHeroSky(ctx, model.hero, MARGIN, MARGIN, innerW, CARD_SKY_H)
-  ctx.fillStyle = 'rgba(74,64,54,0.66)'
+  ctx.fillStyle = MOOD_INK[model.hero] || MOOD_INK_SOFT
   ctx.font = '600 30px system-ui, sans-serif'
   ctx.textAlign = 'center'
   ctx.fillText(model.moodWord, W / 2, MARGIN + CARD_SKY_H - 26)
@@ -398,16 +404,18 @@ export function drawCard(ctx, model) {
     ty += 46
   }
   if (model.blockedTail) {
-    ctx.fillStyle = PALETTE.inkSoft
+    ctx.fillStyle = PALETTE.ink
     ctx.font = '400 23px system-ui, sans-serif'
-    ctx.fillText(model.blockedTail, W / 2, ty + 6)
+    const [tail] = wrapText(ctx, model.blockedTail, innerW - 24, 1)
+    // Under a two-line caption the tail moves up to stay above the footer divider.
+    ctx.fillText(tail, W / 2, Math.min(ty + 6, H - MARGIN - 40))
   }
 
   // Footer — a hairline divider + date · source (metadata)
   ctx.strokeStyle = PALETTE.border
   ctx.lineWidth = 2
   ctx.beginPath(); ctx.moveTo(W / 2 - 120, H - MARGIN - 30); ctx.lineTo(W / 2 + 120, H - MARGIN - 30); ctx.stroke()
-  ctx.fillStyle = PALETTE.inkSoft
+  ctx.fillStyle = PALETTE.ink
   ctx.font = '500 20px system-ui, sans-serif'
   ctx.textAlign = 'center'
   ctx.fillText(model.footer, W / 2, H - MARGIN)

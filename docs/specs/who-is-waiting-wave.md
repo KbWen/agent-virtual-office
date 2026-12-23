@@ -80,12 +80,19 @@ First run, update and uninstall
   script; if a registration cannot be removed it keeps the script, says what is left and where, and
   exits non-zero. A settings file with a UTF-8 byte-order mark is accepted by setup and uninstall.
   A successful uninstall removes the capture log and its marker, the launch records, the Codex state
-  and lock files and the legacy `.sh` hook, and lists anything it keeps on purpose.
+  and lock files and the legacy `.sh` hook, and lists anything it keeps on purpose. A hook script
+  path that is a symbolic link is kept and listed, and its target is not touched (changed
+  2026-12-23: setup never creates a link, so it is the user's).
 - **AC-13 (AVO-227)** `HOOK_VERSION` is `1.2.0`; every status file the Claude hook writes carries
   `_hookVersion`. A test pins the hook file's content hash to its version, so a hook change without
   a version change fails.
 - **AC-14 (AVO-227, AVO-243)** `GET /api/health` on both servers adds
-  `watching` (base name of the watched project folder),
+  `watching` (base name of the watched project folder; `null` when that folder is the server's
+  home folder or above it, or by its shape a home folder: `/home`, `/Users`, one folder inside
+  either, or `/root`, with or without a drive letter, also as written by WSL, Git Bash or Fedora Atomic:
+  `/mnt/c/Users`, `/c/Users`, `/var/home`, `\\wsl$\<distro>\home`; a Windows path read by a server in a
+  Linux container shows its last folder only) (changed 2026-12-23: in a container the watched
+  root is a host path, which exposed a whole Windows path or the user name),
   `hook: { packaged, seen, outdated }` and
   `skipped: { otherProject, futureClock }`.
   `hook.outdated` is true only when a fresh status file of this project written by the Claude hook

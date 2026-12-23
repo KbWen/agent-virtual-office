@@ -37,7 +37,7 @@ glance for ANY skin (the poses alone are subtle at ~30px).
 | `wander` | base | mood `normal` (steady, default) | — | amble (vacuum: glide + sweep trail) |
 | `excited` | base | mood `smooth`/`rushing`/`intense` | ⚡ | trot/tail-up + hop (vacuum: + dust puff) |
 | `alert` | transient (~2.5s) | blockedCount **rose** (a NEW blocker) → also RUNS to that desk; settles into `hide` | ❗ | ears up |
-| `celebrate` | transient (~2.5s) | real `eureka`/`deploy-success` event **OR** a blocker just cleared (relief) — only when not hiding | — | hop + ✦ confetti |
+| `celebrate` | transient (~2.5s) | real `eureka`/`deploy-success` event **OR** every blocker confirmed resolved (relief: each agent that was blocked then reported `working`, `planning` or `done`; never on expiry, removal, disconnection or reload) (changed 2026-12-23: expiry was celebrated) — only when not hiding | — | hop + ✦ confetti |
 | _(click-♥)_ | cosmetic overlay | user clicks the pet (calm modes only) — NOT a real signal | ♥ | — |
 
 ### Signal coverage — what maps, and what deliberately does NOT
@@ -102,6 +102,9 @@ gated by the toggle.
 - AC-3 Pet wander never lands on furniture/walls (uses `clampToFloor`/obstacle check);
   Protected Surfaces (HOME_POSITIONS, agent coords, separation) are untouched.
 - AC-4 `reduced-motion` → static mode-pose, no wander, no animation.
+- AC-4b Every skin (cat, dog, rabbit, bird, hamster) draws its own `alert` and `celebrate` silhouette;
+  the vacuum reads them by its light colour, and its alert blink changes brightness only, never position
+  (changed 2026-12-23: rabbit, bird and hamster had no alert/celebrate pose and the vacuum light left the chassis).
 - AC-5 `officePet` toggle (default ON) persists across reload; OFF removes the pet entirely.
 - AC-6 No regression: full vitest suite green; build clean; weather/agent/roster behavior
   unchanged.

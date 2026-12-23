@@ -18,7 +18,7 @@
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { spawn } from 'node:child_process'
-import { mkdtempSync, mkdirSync, existsSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, existsSync, writeFileSync, symlinkSync, unlinkSync, cpSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createServer, connect } from 'node:net'
@@ -619,5 +619,244 @@ describe('F3 round 3 — rejected-Host log cap (lifetime, not rate-limited)', ()
   it('the server stays alive after 60 distinct rejected Hosts', async () => {
     const health = await fetch(`http://127.0.0.1:${capPort}/api/health`)
     expect(health.status).toBe(200)
+  })
+})
+
+// ─── Fault-path helpers ───────────────────────────────────────────────────────
+
+async function startServer({ appDir = ROOT, args = [], env = {}, preload = false } = {}) {
+  const port = await freePort()
+  const statusDir = mkdtempSync(join(tmpdir(), 'avo-fault-status-'))
+  const proc = spawn(process.execPath, [
+    ...(preload ? ['--require', join(ROOT, 'tests', 'fixtures', 'server-fault-preload.cjs')] : []),
+    'server.mjs', `--port=${port}`, '--no-open', ...args,
+  ], {
+    cwd: appDir,
+    stdio: ['ignore', 'pipe', 'pipe', ...(preload ? ['ipc'] : [])],
+    env: { ...process.env, OFFICE_STATUS_DIR: statusDir, OFFICE_API_TOKEN: '', OFFICE_ALLOWED_HOSTS: '', ...env },
+  })
+  const out = { proc, port, statusDir, base: `http://127.0.0.1:${port}`, output: '', messages: [] }
+  proc.stdout.on('data', d => { out.output += d })
+  proc.stderr.on('data', d => { out.output += d })
+  proc.on('message', m => out.messages.push(m))
+  if (!await waitForServer(out.base)) {
+    proc.kill('SIGKILL')
+    throw new Error(`server did not start: ${out.output.slice(-800)}`)
+  }
+  return out
+}
+
+async function until(check, deadlineMs = 8000) {
+  const deadline = Date.now() + deadlineMs
+  while (Date.now() < deadline) {
+    if (check()) return true
+    await new Promise(r => setTimeout(r, 50))
+  }
+  return false
+}
+
+// ─── Static files when dist/ is reached through a link ────────────────────────
+
+describe('static files with a linked dist directory', () => {
+  let srv, appDir, realDist, outside
+  const get = (p) => rawRequest(srv.port, `GET ${p}`, { hostHeader: 'localhost' })
+  const status = (r) => r.split(' ')[1]
+
+  function writeBundle(dir, marker) {
+    mkdirSync(join(dir, 'assets'), { recursive: true })
+    writeFileSync(join(dir, 'index.html'), `<!doctype html>${marker}`)
+    writeFileSync(join(dir, 'assets', 'app-abcdefgh.js'), `// ${marker}`)
+  }
+
+  beforeAll(async () => {
+    appDir = mkdtempSync(join(tmpdir(), 'avo-linked-app-'))
+    cpSync(join(ROOT, 'server.mjs'), join(appDir, 'server.mjs'))
+    cpSync(join(ROOT, 'src'), join(appDir, 'src'), { recursive: true })
+    realDist = mkdtempSync(join(tmpdir(), 'avo-linked-dist-'))
+    writeBundle(realDist, 'first-build')
+    outside = mkdtempSync(join(tmpdir(), 'avo-outside-'))
+    writeFileSync(join(outside, 'secret.txt'), 'outside-secret')
+    symlinkSync(outside, join(realDist, 'escape-dir'), 'junction')
+    if (process.platform !== 'win32') symlinkSync(join(outside, 'secret.txt'), join(realDist, 'escape.txt'))
+    symlinkSync(realDist, join(appDir, 'dist'), 'junction')
+    srv = await startServer({ appDir })
+  }, 30_000)
+
+  afterAll(() => { try { srv?.proc.kill('SIGTERM') } catch {} })
+
+  it('serves index.html, assets and the SPA fallback', async () => {
+    for (const p of ['/', '/index.html', '/assets/app-abcdefgh.js', '/some/route']) {
+      expect(status(await get(p)), p).toBe('200')
+    }
+  })
+
+  it('refuses links that leave the root, and traversal', async () => {
+    const targets = ['/escape-dir/secret.txt', '/../secret.txt', '/%2e%2e/%2e%2e/etc/passwd',
+      '/..%2f..%2fetc%2fpasswd', '/assets/..%5c..%5csecret.txt']
+    if (process.platform !== 'win32') targets.push('/escape.txt')
+    for (const p of targets) {
+      const res = await get(p)
+      expect(res, p).not.toContain('outside-secret')
+      expect(res, p).not.toContain('root:')
+    }
+    expect(status(await get('/escape-dir/secret.txt'))).toBe('403')
+    if (process.platform !== 'win32') expect(status(await get('/escape.txt'))).toBe('403')
+  })
+
+  it('keeps serving after the link is repointed to a new build', async () => {
+    const next = mkdtempSync(join(tmpdir(), 'avo-linked-dist2-'))
+    writeBundle(next, 'second-build')
+    unlinkSync(join(appDir, 'dist'))
+    symlinkSync(next, join(appDir, 'dist'), 'junction')
+    const res = await get('/')
+    expect(status(res)).toBe('200')
+    expect(res).toContain('second-build')
+  })
+})
+
+// ─── Status watcher failure ───────────────────────────────────────────────────
+
+describe('a status watcher error after start', () => {
+  let srv
+  beforeAll(async () => { srv = await startServer({ preload: true }) }, 30_000)
+  afterAll(() => { try { srv?.proc.kill('SIGKILL') } catch {} })
+
+  const armed = () => srv.messages.reduce((n, m) => Math.max(n, m.watchers ?? 0), 0)
+
+  it('logs one line without paths, keeps serving, re-arms, and shuts down cleanly', async () => {
+    expect(await until(() => armed() === 1)).toBe(true)
+    srv.proc.send('break-watcher')
+
+    expect(await until(() => armed() === 2)).toBe(true)
+    expect(srv.proc.exitCode).toBe(null)
+    expect(srv.output.match(/Status watcher/g)).toHaveLength(1)
+    expect(srv.output.split('\n').find(l => l.includes('Status watcher'))).not.toContain(srv.statusDir)
+    expect((await fetch(`${srv.base}/api/status`)).status).toBe(200)
+
+    // The new watcher still pushes hook-written files.
+    const stream = await fetch(`${srv.base}/api/status/stream`)
+    const reader = stream.body.getReader()
+    writeFileSync(join(srv.statusDir, 'office-status.json'), JSON.stringify({
+      _seq: String(Date.now()), type: 'office-status', source: 'api',
+      agents: [{ role: 'dev', status: 'working', label: 'after-rearm' }],
+    }))
+    let seen = ''
+    while (!seen.includes('after-rearm')) {
+      const { value, done } = await reader.read()
+      if (done) break
+      seen += new TextDecoder().decode(value)
+    }
+    expect(seen).toContain('after-rearm')
+    await reader.cancel()
+
+    const exited = new Promise(r => srv.proc.once('exit', r))
+    srv.proc.kill('SIGTERM')
+    expect(await Promise.race([exited, new Promise(r => setTimeout(() => r('hung'), 8000))])).not.toBe('hung')
+  }, 25_000)
+})
+
+describe('a status folder that is removed while watched', () => {
+  it('is watched again after it comes back', async () => {
+    const srv = await startServer()
+    try {
+      rmSync(srv.statusDir, { recursive: true, force: true })
+      const push = (label) => writeFileSync(join(srv.statusDir, 'office-status.json'), JSON.stringify({
+        _seq: String(Date.now()), type: 'office-status', source: 'api',
+        agents: [{ role: 'dev', status: 'working', label }],
+      }))
+      expect(await until(() => existsSync(srv.statusDir))).toBe(true)  // made again with the new watch
+      const stream = await fetch(`${srv.base}/api/status/stream`)
+      const reader = stream.body.getReader()
+      await new Promise(r => setTimeout(r, 300))
+      push('after-return')
+      let seen = ''
+      const late = setTimeout(() => reader.cancel(), 6000)  // well before the 15 s heartbeat
+      while (!seen.includes('after-return')) {
+        const { value, done } = await reader.read()
+        if (done) break
+        seen += new TextDecoder().decode(value)
+      }
+      clearTimeout(late)
+      expect(seen).toContain('after-return')
+    } finally { srv.proc.kill('SIGKILL') }
+  }, 30_000)
+})
+
+describe('shutdown with a connection that never sent a request', () => {
+  it('ends at once and reports success', async () => {
+    const srv = await startServer()
+    const sock = connect(srv.port, '127.0.0.1')
+    sock.on('error', () => {})
+    await new Promise(r => sock.once('connect', r))
+    await fetch(`${srv.base}/api/health`).then(r => r.text())  // the server has seen the silent one by now
+    const exited = new Promise(r => srv.proc.once('exit', r))
+    srv.proc.kill('SIGTERM')
+    expect(await Promise.race([exited, new Promise(r => setTimeout(() => r('hung'), 8000))])).toBe(0)
+    sock.destroy()
+  }, 30_000)
+})
+
+// ─── Unread request bodies ────────────────────────────────────────────────────
+
+describe('a rejected request that keeps sending its body', () => {
+  let srv
+  beforeAll(async () => { srv = await startServer() }, 30_000)
+  afterAll(() => { try { srv?.proc.kill('SIGTERM') } catch {} })
+
+  function endless(path, headers = '') {
+    return new Promise((resolve) => {
+      const sock = connect(srv.port, '127.0.0.1')
+      let data = '', feed
+      const started = Date.now()
+      const giveUp = setTimeout(() => finish(false), 9000)
+      function finish(closed) {
+        clearInterval(feed); clearTimeout(giveUp); sock.destroy()
+        resolve({ closed, ms: Date.now() - started, firstLine: data.split('\r\n')[0] })
+      }
+      sock.on('connect', () => {
+        sock.write(`POST ${path} HTTP/1.1\r\nHost: localhost\r\n${headers}Content-Length: 100000000\r\n\r\n${'x'.repeat(20000)}`)
+        feed = setInterval(() => { if (sock.writable) sock.write('x'.repeat(1000)) }, 100)
+      })
+      sock.on('data', d => { data += d })
+      sock.on('error', () => {})
+      sock.on('close', () => finish(true))
+    })
+  }
+
+  it('gets the 413 and is then disconnected', async () => {
+    for (const path of ['/api/status', '/api/event', '/api/lang']) {
+      const res = await endless(path)
+      expect(res.firstLine, path).toContain('413')
+      expect(res.closed, path).toBe(true)
+    }
+  }, 40_000)
+
+  it('is disconnected after a 403 too', async () => {
+    const res = await endless('/api/status', 'Origin: http://evil.example\r\n')
+    expect(res.firstLine).toContain('403')
+    expect(res.closed).toBe(true)
+  }, 15_000)
+
+  it('a client that finishes a large body still reads the 413', async () => {
+    const res = await fetch(`${srv.base}/api/status`, { method: 'POST', body: 'x'.repeat(5_000_000) })
+    expect(res.status).toBe(413)
+    expect((await res.json()).ok).toBe(false)
+  })
+})
+
+// ─── /api/health failure ──────────────────────────────────────────────────────
+
+describe('a failing health read', () => {
+  let srv
+  beforeAll(async () => { srv = await startServer({ preload: true }) }, 30_000)
+  afterAll(() => { try { srv?.proc.kill('SIGKILL') } catch {} })
+
+  it('answers 500 and the server stays up', async () => {
+    srv.proc.send('break-homedir')
+    expect(await until(() => srv.messages.some(m => m.homedirBroken))).toBe(true)
+    const res = await fetch(`${srv.base}/api/health`)
+    expect(res.status).toBe(500)
+    expect((await res.json()).ok).toBe(false)
+    expect((await fetch(`${srv.base}/api/status`)).status).toBe(200)
   })
 })

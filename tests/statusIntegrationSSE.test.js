@@ -12,6 +12,8 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { startStatusIntegration } from '../src/inference/inferStatus.js'
+import { useOfficeStore } from '../src/systems/store.js'
+import { startTabTitle } from '../src/systems/tabTitle.js'
 
 globalThis.localStorage = {
   _m: {},
@@ -287,5 +289,215 @@ describe('staleness-refresh wiring (AC1 / R3) — continuous 304 keeps external 
     expect(st.statusSource).toBe('organic')
 
     stop()
+  })
+})
+
+// ─── Response ordering across SSE and GET (real store) ──────────────────
+
+const pristine = useOfficeStore.getState()
+const DEV = 'codex-a~dev'
+const QA = 'claude-b~qa'
+
+let seqBase = Date.now()
+function snapshot(devStatus, { seq, workflow, helpers = [], tokens, mood, observed, qa = true, agents } = {}) {
+  return JSON.stringify({
+    type: 'office-status', source: 'multi-session', sessionCount: 2, _seq: String(seq ?? ++seqBase),
+    agents: agents ?? [
+      { role: DEV, session: 'codex-a', status: devStatus },
+      ...(qa ? [{ role: QA, session: 'claude-b', status: 'working' }] : []),
+    ],
+    workflow, helpers, tokens, mood, observedActivity: observed,
+  })
+}
+
+function response(body, etag = null) {
+  return { status: 200, ok: true, headers: { get: () => etag }, text: async () => body }
+}
+
+const notModified = { status: 304, ok: true, headers: { get: () => null } }
+
+function sse(body) {
+  const es = FakeES.all[FakeES.all.length - 1]
+  es.listeners.status.forEach((fn) => fn({ data: body }))
+}
+
+// Every status poll is answered by `next`; `calls` records the request headers.
+function scriptFetch() {
+  const calls = []
+  const queue = []
+  globalThis.fetch = vi.fn((url, opts) => {
+    if (url === '/api/health') return Promise.resolve({ status: 404, ok: false })
+    calls.push(opts?.headers || {})
+    const next = queue.shift() ?? notModified
+    return Promise.resolve(typeof next === 'function' ? next() : next)
+  })
+  return { calls, queue }
+}
+
+function held() {
+  let release
+  const promise = new Promise((resolve) => { release = resolve })
+  return { next: () => promise, release }
+}
+
+describe('response ordering (real store)', () => {
+  let stop
+  let stopTitle
+  let titles
+  const state = () => useOfficeStore.getState()
+  const waiting = () => Number(/⚠ (\d+)/.exec(titles.at(-1))?.[1] ?? 0)
+
+  beforeEach(() => {
+    useOfficeStore.setState(pristine, true)
+    titles = []
+    const doc = { set title(v) { titles.push(v) } }
+    stopTitle = startTabTitle(useOfficeStore, doc)
+  })
+
+  afterEach(() => {
+    stop?.()
+    stopTitle()
+    useOfficeStore.setState(pristine, true)
+  })
+
+  const oldExtras = { workflow: 'Old run', helpers: [{ id: 'h-old', parentRole: 'dev', label: 'old' }], tokens: { ctx: 10, out: 1 }, mood: 'intense' }
+  const newExtras = { workflow: 'New run', helpers: [], tokens: { ctx: 20, out: 2 } }
+
+  function view() {
+    const s = state()
+    return {
+      dev: s.externalStatus[DEV]?.status,
+      qa: s.externalStatus[QA]?.status,
+      workflow: s.activeWorkflow,
+      helpers: s.helpers,
+      tokens: s.tokens,
+      mood: s.mood,
+      done: s.dailyDoneLedger.counts,
+      blocked: s.dailyBlockedLedger.count ?? s.dailyBlockedLedger.counts,
+    }
+  }
+
+  for (const [when, gap] of [['before the debounce fires', 50], ['after the debounce fired', 400]]) {
+    it(`a held GET released ${when} never brings the alert back`, async () => {
+      const { queue, calls } = scriptFetch()
+      const poll = held()
+      queue.push(poll.next)
+      stop = startStatusIntegration(useOfficeStore)
+
+      const oldSeq = ++seqBase
+      sse(snapshot('blocked', { seq: oldSeq, ...oldExtras }))
+      await vi.advanceTimersByTimeAsync(1000) // applied, and the GET is now in flight
+      expect(waiting()).toBe(1)
+
+      sse(snapshot('working', newExtras))
+      await vi.advanceTimersByTimeAsync(gap)
+      const before = view()
+      poll.release(response(snapshot('blocked', { seq: oldSeq, ...oldExtras }), '"old"'))
+      await vi.advanceTimersByTimeAsync(400)
+
+      // Every title change: none, one alert, cleared, and never back.
+      expect(titles.map((t) => Number(/⚠ (\d+)/.exec(t)?.[1] ?? 0))).toEqual([0, 1, 0])
+      if (gap > 150) expect(view()).toEqual(before)
+      expect(view()).toMatchObject({ dev: 'working', qa: 'working', workflow: 'New run', helpers: [] })
+      expect(state().tokens.ctx).toBe(20)
+      // The rejected body is not cached as delivered: no conditional request for it.
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(calls.at(-1)['If-None-Match']).toBeUndefined()
+    })
+  }
+
+  it('a rejected body is delivered again by the next poll, even when byte-identical', async () => {
+    const { queue } = scriptFetch()
+    const poll = held()
+    queue.push(poll.next)
+    stop = startStatusIntegration(useOfficeStore)
+    await vi.advanceTimersByTimeAsync(1000)
+    const later = snapshot('blocked', { seq: seqBase + 50 })
+    sse(snapshot('working'))
+    poll.release(response(later))
+    await vi.advanceTimersByTimeAsync(10)
+    queue.push(response(later))
+    await vi.advanceTimersByTimeAsync(1200)
+    expect(view().dev).toBe('blocked')
+  })
+
+  it('a departing session with a lower merged _seq still applies', async () => {
+    const { queue } = scriptFetch()
+    queue.push(response(snapshot('blocked', { seq: 900 }), '"two"'))
+    stop = startStatusIntegration(useOfficeStore)
+    await vi.advanceTimersByTimeAsync(1200)
+    queue.push(response(snapshot('blocked', { seq: 800, agents: [{ role: QA, session: 'claude-b', status: 'working' }] }), '"one"'))
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(view()).toMatchObject({ dev: undefined, qa: 'working' })
+    expect(waiting()).toBe(0)
+  })
+
+  it('a failed probe neither rejects a slower body nor erases healthy state', async () => {
+    const { queue } = scriptFetch()
+    const poll = held()
+    queue.push(poll.next)
+    stop = startStatusIntegration(useOfficeStore)
+    await vi.advanceTimersByTimeAsync(1000)
+    FakeES.all[0].fail() // newer than the GET in flight, but carries no data
+    poll.release(response(snapshot('blocked')))
+    await vi.advanceTimersByTimeAsync(200)
+    expect(view()).toMatchObject({ dev: 'blocked', qa: 'working' })
+    queue.push({ status: 500, ok: false, headers: { get: () => null } })
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(view()).toMatchObject({ dev: 'blocked', qa: 'working' })
+  })
+
+  for (const status of ['done', 'blocked']) {
+    it(`a ${status} transition overwritten inside the debounce still reaches the ledger`, async () => {
+      scriptFetch()
+      stop = startStatusIntegration(useOfficeStore)
+      sse(snapshot('working'))
+      await vi.advanceTimersByTimeAsync(200)
+      const before = JSON.stringify(view()[status])
+      sse(snapshot(status))
+      await vi.advanceTimersByTimeAsync(50)
+      sse(snapshot('working'))
+      await vi.advanceTimersByTimeAsync(200)
+      expect(view().dev).toBe('working')
+      expect(JSON.stringify(view()[status])).not.toBe(before)
+      expect(state().activityLog.some((a) => a.agentId === DEV && a.status === status)).toBe(true)
+    })
+  }
+
+  const proof = () => ({ state: 'all-idle', expiresAt: Date.now() + 80_000 })
+
+  it('keeps observed activity when SSE fails while polling is healthy', async () => {
+    scriptFetch()
+    stop = startStatusIntegration(useOfficeStore)
+    const observed = proof()
+    sse(snapshot('working', { observed }))
+    await vi.advanceTimersByTimeAsync(2500) // applied; a 304 poll has confirmed health
+    FakeES.all.at(-1).fail()
+    expect(state().observedActivity).toEqual(observed)
+  })
+
+  it('clears observed activity when SSE fails and polling is failing too', async () => {
+    const { queue } = scriptFetch()
+    stop = startStatusIntegration(useOfficeStore)
+    sse(snapshot('working', { observed: proof() }))
+    await vi.advanceTimersByTimeAsync(200)
+    queue.push({ status: 500, ok: false, headers: { get: () => null } })
+    await vi.advanceTimersByTimeAsync(1000)
+    FakeES.all.at(-1).fail()
+    expect(state().observedActivity).toBeNull()
+  })
+
+  it('keeps observed activity when a GET fails while SSE is live, and clears it on a confirmed empty scan', async () => {
+    const { queue } = scriptFetch()
+    stop = startStatusIntegration(useOfficeStore)
+    FakeES.all[0].open()
+    const observed = proof()
+    sse(snapshot('working', { observed }))
+    queue.push({ status: 500, ok: false, headers: { get: () => null } })
+    await vi.advanceTimersByTimeAsync(10_100)
+    expect(state().observedActivity).toEqual(observed)
+    queue.push(response('null'))
+    await vi.advanceTimersByTimeAsync(10_100)
+    expect(state().observedActivity).toBeNull()
   })
 })

@@ -25,7 +25,11 @@ describe('Settings popover stacking', () => {
     open = false
     expect(barClass().split(' ')).toContain('z-50')
     open = true
-    expect(renderToStaticMarkup(<ControlPanel />)).toContain('role="menu"')
+    // A dialog, not a menu: it holds switches and radio groups.
+    const html = renderToStaticMarkup(<ControlPanel />)
+    expect(html).not.toContain('role="menu"')
+    expect(html).toMatch(/role="dialog" aria-label="Settings"/)
+    expect(html).toContain('aria-haspopup="dialog"')
     expect(barClass().split(' ')).toContain('z-[60]')
   })
 })

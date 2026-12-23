@@ -10,6 +10,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
+import { execFileSync } from 'node:child_process'
 import { scanAndMerge, getSessionStats, readPackagedHookVersion } from '../src/server/scanSessions.mjs'
 import { normalizePost } from '../src/utils/normalizePost.js'
 import { OBSERVED_ACTIVITY_TTL_MS } from '../src/utils/statusContract.mjs'
@@ -625,6 +626,88 @@ describe('helpers data path (multi-session)', () => {
   })
 })
 
+// ─── helper lead per session (worktree spec AC-7) ──────────────────────────────
+
+describe('helper lead in the multi-session merge', () => {
+  let dir
+  beforeEach(() => { dir = tmpDir() })
+  afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }) })
+
+  const agent = (role, status = 'working') => ({ role, status, task: null, label: null })
+  const helper = (parentRole, n, extra = {}) => ({ id: `${parentRole}#${n}`, parentRole, ...extra })
+  function write(slug, agents, helpers) {
+    writeSession(dir, `office-status-${slug}.json`, {
+      type: 'office-status', _seq: freshSeq(), _cwd: dir, agents, helpers,
+    })
+  }
+  const leads = (result) => result.helpers.map((h) => [h.id, h.parentRole, h.parentId])
+
+  it('names each QA session\'s own representative and keeps the base parentRole', () => {
+    write('alpha', [agent('qa')], [helper('qa', 'a')])
+    write('beta', [agent('qa')], [helper('qa', 'b')])
+    const result = scanAndMerge(dir, dir)
+    expect(leads(result)).toEqual([['qa#a', 'qa', 'alpha~qa'], ['qa#b', 'qa', 'beta~qa']])
+    expect(result.agents.map((a) => a.role)).toEqual(['alpha~qa', 'beta~qa'])
+  })
+
+  it.each([['alpha', 'beta'], ['beta', 'alpha']])('after %s is removed, %s keeps only its own bare helper', (gone, left) => {
+    write('alpha', [agent('qa')], [helper('qa', 'alpha')])
+    write('beta', [agent('qa')], [helper('qa', 'beta')])
+    scanAndMerge(dir, dir)
+    fs.rmSync(path.join(dir, `office-status-${gone}.json`))
+    const result = scanAndMerge(dir, dir)
+    // one session left: bare roles again, so its helper belongs to the bare lead
+    expect(result.agents.map((a) => a.role)).toEqual(['qa'])
+    expect(result.helpers).toEqual([helper('qa', left)])
+  })
+
+  it('a session without a representative never borrows another session\'s lead', () => {
+    write('alpha', [agent('qa', 'idle')], [helper('qa', 'a')])
+    write('beta', [agent('qa')], [])
+    const result = scanAndMerge(dir, dir)
+    expect(result.agents.map((a) => a.role)).toEqual(['beta~qa'])
+    expect(leads(result)).toEqual([['qa#a', 'qa', 'alpha~qa']])
+  })
+
+  it('cleared helpers stay an explicit empty list', () => {
+    write('alpha', [agent('qa')], [])
+    write('beta', [agent('qa')], [])
+    expect(scanAndMerge(dir, dir).helpers).toEqual([])
+  })
+
+  it('a session led by a custom role keeps its helper off every other lead', () => {
+    write('alpha', [agent('security-bot'), agent('dev')], [helper('qa', 'a')])
+    write('beta', [agent('qa')], [])
+    const result = scanAndMerge(dir, dir)
+    expect(result.agents.map((a) => a.role)).toEqual(['alpha~dev', 'beta~qa'])
+    expect(leads(result)).toEqual([['qa#a', 'qa', 'alpha~qa']])
+  })
+
+  it('shows the role that leads helpers when two roles are equally urgent', () => {
+    write('alpha', [agent('dev')], [])
+    write('beta', [agent('pm'), agent('qa')], [helper('qa', 'b')])
+    expect(scanAndMerge(dir, dir).agents.map((a) => a.role)).toEqual(['alpha~dev', 'beta~qa'])
+  })
+
+  it('a more urgent role still represents the session over a helper lead', () => {
+    write('alpha', [agent('dev')], [])
+    write('beta', [agent('pm', 'blocked'), agent('qa')], [helper('qa', 'b')])
+    expect(scanAndMerge(dir, dir).agents.map((a) => a.role)).toEqual(['alpha~dev', 'beta~pm'])
+  })
+
+  it('ignores a parentId written into a session file', () => {
+    write('alpha', [agent('qa')], [helper('qa', 'a', { parentId: 'beta~qa' })])
+    write('beta', [agent('qa')], [])
+    expect(leads(scanAndMerge(dir, dir))).toEqual([['qa#a', 'qa', 'alpha~qa']])
+  })
+
+  it('strips a file-supplied parentId in the single-session pass-through', () => {
+    write('alpha', [agent('qa')], [helper('qa', 'a', { parentId: 'beta~qa', label: 'x' })])
+    const result = scanAndMerge(dir, dir)
+    expect(result.helpers).toEqual([helper('qa', 'a', { label: 'x' })])
+  })
+})
+
 // ─── getSessionStats ───────────────────────────────────────────────────────────
 
 describe('getSessionStats', () => {
@@ -942,7 +1025,7 @@ describe('a file not modified within the stale window', () => {
       writeSession(dir, 'office-status-old-mtime.json', { type: 'office-status', _seq: freshSeq(), agents: [] })
       const old = new Date(Date.now() - 3_600_000)
       fs.utimesSync(full, old, old)
-      const read = vi.spyOn(fs, 'readFileSync')
+      const read = vi.spyOn(fs, 'openSync')
       expect(scanAndMerge(dir, dir)).toBeNull()
       expect(getSessionStats(dir, dir).hookSessionCount).toBe(0)
       expect(read.mock.calls.filter(([p]) => p === full)).toEqual([])
@@ -993,6 +1076,21 @@ describe('getSessionStats health fields', () => {
     }
   })
 
+  it.each([
+    '/mnt/c/Users/alice', '/mnt/c/Users/alice/', '/c/Users/alice', '/cygdrive/c/Users/alice',
+    '/var/home/alice', '/var/roothome', '/export/home/alice', '/mnt/c/Users', '/var/home',
+    '\\\\wsl$\\Ubuntu\\home\\alice',
+  ])('watching is null for the home folder %s', (root) => {
+    expect(getSessionStats(dir, root).watching).toBeNull()
+  })
+
+  it.each([
+    '/mnt/c/Users/alice/proj', '/c/Users/alice/proj', '/var/home/alice/proj', '/srv/users/proj',
+    '/mnt/c/work/proj', '\\\\wsl$\\Ubuntu\\home\\alice\\proj',
+  ])('watching names the project folder in %s', (root) => {
+    expect(getSessionStats(dir, root).watching).toBe('proj')
+  })
+
   it('no Claude session: other writers never count', () => {
     for (const source of ['file-watcher', 'codex-cli', 'gemini-cli']) session(source, { source })
     session('foreign', { _cwd: os.homedir() })
@@ -1025,5 +1123,153 @@ describe('getSessionStats health fields', () => {
   it('reads the packaged hook version from the hook source', () => {
     expect(readPackagedHookVersion()).toMatch(/^\d+\.\d+\.\d+$/)
     expect(readPackagedHookVersion(path.join(dir, 'missing.js'))).toBeNull()
+  })
+})
+
+// ─── a watcher file must not outlive the hook session that hid it (AVO-250) ───
+
+describe('file-watcher fallback after a hook session expires', () => {
+  let dir
+  let project
+  const T0 = Date.UTC(2026, 0, 1)
+  beforeEach(() => {
+    dir = tmpDir()
+    project = path.join(dir, 'project')
+    fs.mkdirSync(project)
+    vi.useFakeTimers({ toFake: ['Date'] })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+
+  // Both the _seq and the mtime carry the event time, as on a real disk.
+  function writeAt(file, seconds, data) {
+    const at = T0 + seconds * 1000
+    writeSession(dir, file, { type: 'office-status', _seq: String(at), ...data })
+    fs.utimesSync(path.join(dir, file), at / 1000, at / 1000)
+  }
+  const wait = (cwd) => ({ source: 'claude-cli', _cwd: cwd, agents: [{ role: 'dev', status: 'awaiting-approval' }] })
+  const edit = () => ({ source: 'file-watcher', agents: [{ role: 'dev', status: 'working', task: 'Edit' }] })
+  function readAt(seconds) {
+    vi.setSystemTime(T0 + seconds * 1000)
+    const result = scanAndMerge(dir, project)
+    return result && `${result.source}:${result.agents.map(a => a.status).join(',')}`
+  }
+  const table = () => [299, 301, 310, 321].map(readAt)
+  const expired = ['claude-cli:awaiting-approval', null, null, null]
+
+  it('does not show a watched edit made while the wait was current', () => {
+    writeAt('office-status-main.json', 0, wait(project))
+    writeAt('office-status.json', 20, edit())
+    expect(table()).toEqual(expired)
+  })
+
+  it('shows the same table without a watched edit', () => {
+    writeAt('office-status-main.json', 0, wait(project))
+    expect(table()).toEqual(expired)
+  })
+
+  it('does not show an edit written just before the session expired', () => {
+    writeAt('office-status-main.json', 0, wait(project))
+    writeAt('office-status.json', 300, edit())
+    expect([readAt(301), readAt(321)]).toEqual([null, null])
+  })
+
+  it('shows an edit made after the session expired', () => {
+    writeAt('office-status-main.json', 0, wait(project))
+    writeAt('office-status.json', 305, edit())
+    expect([readAt(310), readAt(321)]).toEqual(['file-watcher:working', 'file-watcher:working'])
+    expect(scanAndMerge(dir, project)._hint).toBe('no-hooks')
+  })
+
+  it('is not affected by another project, fresh or expired', () => {
+    const other = path.join(dir, 'other')
+    fs.mkdirSync(other)
+    writeAt('office-status-other.json', 10, wait(other))
+    writeAt('office-status.json', 20, edit())
+    // The other project's session is current at 100 s and expired at 315 s.
+    expect([readAt(100), readAt(315)]).toEqual(['file-watcher:working', 'file-watcher:working'])
+    writeAt('office-status-main.json', 0, wait(project))
+    writeAt('office-status-other.json', 310, wait(other))
+    expect(readAt(315)).toBeNull()
+  })
+
+  it('ignores a session file with no project, as the live pass does', () => {
+    writeAt('office-status-old.json', 30, { source: 'claude-cli', agents: [{ role: 'qa', status: 'working' }] })
+    writeAt('office-status.json', 20, edit())
+    expect(readAt(315)).toBe('file-watcher:working')
+  })
+})
+
+// ─── only bounded regular files are read (SEC-3) ──────────────────────────────
+
+describe('status files that are not bounded regular files', () => {
+  let dir
+  beforeEach(() => { dir = tmpDir() })
+  afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }) })
+
+  const session = (extra = {}) => ({
+    _seq: freshSeq(), _cwd: dir, type: 'office-status', source: 'claude-cli',
+    agents: [{ role: 'dev', status: 'working' }], ...extra,
+  })
+
+  // A child process: a blocking read would hang the test worker itself.
+  function scanInChild() {
+    const url = new URL('../src/server/scanSessions.mjs', import.meta.url).href
+    const script = `const { scanAndMerge, getSessionStats } = await import(${JSON.stringify(url)})
+      const dir = process.argv[1]
+      console.log(JSON.stringify({ merged: scanAndMerge(dir, dir), stats: getSessionStats(dir, dir) }))`
+    return JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', script, dir],
+      { encoding: 'utf8', timeout: 8000, stdio: ['ignore', 'pipe', 'pipe'] }))
+  }
+
+  it.skipIf(process.platform === 'win32')('skips a FIFO, also behind a link, and keeps the valid sibling', () => {
+    writeSession(dir, 'office-status-good.json', session())
+    execFileSync('mkfifo', [path.join(dir, 'office-status-pipe.json')])
+    execFileSync('mkfifo', [path.join(dir, 'other-pipe')])
+    fs.symlinkSync(path.join(dir, 'other-pipe'), path.join(dir, 'office-status-linkpipe.json'))
+    const { merged, stats } = scanInChild()
+    expect(merged.agents[0].role).toBe('dev')
+    expect(stats.hookSessionCount).toBe(1)
+  }, 15_000)
+
+  it('skips an oversized file and keeps the valid sibling', () => {
+    writeSession(dir, 'office-status-good.json', session())
+    writeSession(dir, 'office-status-huge.json', session({ workflow: 'x'.repeat(1024 * 1024) }))
+    const merged = scanAndMerge(dir, dir)
+    expect(merged.sessionCount).toBeUndefined()
+    expect(merged.workflow).toBeUndefined()
+    expect(getSessionStats(dir, dir).hookSessionCount).toBe(1)
+  })
+
+  it('still reads the largest file a producer can write', () => {
+    const text = '\u0001'.repeat(200)  // worst JSON escaping: 6 bytes per character
+    const roles = ['pm', 'arch', 'dev', 'qa', 'ops', 'res', 'gate', 'designer']
+    const data = session({
+      workflow: text,
+      agents: roles.map(role => ({
+        role, status: 'working', task: text, label: text, hint: text, activeFile: text, skill: text,
+      })),
+      helpers: Array.from({ length: 64 }, (_, i) => ({ id: `designer#${i}`, parentRole: 'designer', label: text })),
+    })
+    fs.writeFileSync(path.join(dir, 'office-status-max.json'), JSON.stringify(data, null, 2))
+    const merged = scanAndMerge(dir, dir)
+    expect(merged.agents).toHaveLength(8)
+    expect(merged.helpers).toHaveLength(64)
+  })
+
+  it.skipIf(process.platform === 'win32')('still follows a linked status file and a linked status directory', () => {
+    const elsewhere = tmpDir()
+    try {
+      writeSession(elsewhere, 'target.json', session())
+      fs.symlinkSync(path.join(elsewhere, 'target.json'), path.join(dir, 'office-status-linked.json'))
+      expect(scanAndMerge(dir, dir).agents[0].role).toBe('dev')
+      const linkedDir = path.join(elsewhere, 'status-link')
+      fs.symlinkSync(dir, linkedDir, 'junction')
+      expect(scanAndMerge(linkedDir, dir).agents[0].role).toBe('dev')
+    } finally {
+      fs.rmSync(elsewhere, { recursive: true, force: true })
+    }
   })
 })

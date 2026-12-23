@@ -43,11 +43,17 @@ export function extractContext(label) {
 /**
  * Resolve a template key from i18n contextBubbles, fill in {ctx}
  */
-function fromTemplate(key, ctx) {
+function fromTemplate(key, ctx, recent = []) {
   const pool = t(`contextBubbles.${key}`)
   if (!Array.isArray(pool) || pool.length === 0) return null
-  const template = pick(pool)
-  if (!template) return null
+  const lines = pool.map((template) => fillTemplate(template, ctx))
+  // Anti-repeat (AC-S1b): skip the caller's last picks, but always leave one line to choose.
+  const avoid = recent.slice(Math.max(0, recent.length - (lines.length - 1)))
+  const fresh = lines.filter((line) => !avoid.includes(line))
+  return pick(fresh.length > 0 ? fresh : lines)
+}
+
+function fillTemplate(template, ctx) {
   // Use a function replacer (not a string) so `$`-sequences in ctx — which can be
   // a real filename or task string like `$&`, `$1`, `` $` `` — are inserted
   // literally rather than interpreted as String.prototype.replace substitution
@@ -108,9 +114,10 @@ export function toolToAction(task) {
  * @param {string} agentId - role id (dev, qa, ops, etc.)
  * @param {object} update - { status, task, label, hint }
  * @param {object} allExternalStatus - current externalStatus from store
+ * @param {string[]} recent - caller-owned last picks, avoided for tool and role lines
  * @returns {string|null} bubble text
  */
-export function generateContextBubble(agentId, update, allExternalStatus) {
+export function generateContextBubble(agentId, update, allExternalStatus, recent = []) {
   if (!update || typeof agentId !== 'string') return null
 
   // Strip worktree session prefix so 'feat-x~dev' resolves to 'dev' templates
@@ -150,19 +157,21 @@ export function generateContextBubble(agentId, update, allExternalStatus) {
   // working-phase announcement only, never a 2nd channel over a real state). Announce the skill once
   // ("🧐 Reviewing"); it then competes at `working` priority in the bubble cap and expires on the
   // existing clearBubble timer — no persistence, no new over-head element (AVO-131 line held).
-  if (skill && status !== 'blocked' && status !== 'done') {
+  // An idle agent is not working: it skips the skill, tool and role lines below (AC-S1c).
+  const idle = status === 'idle'
+  if (skill && !idle && status !== 'blocked' && status !== 'done') {
     const skillBubble = skillBubbleText(skill)
     if (skillBubble) return skillBubble
   }
 
   // 3. Role × action specific (e.g., dev-edit, qa-search, ops-bash)
-  if (action) {
-    const specific = fromTemplate(`${baseRole}-${action}`, ctx)
+  if (action && !idle) {
+    const specific = fromTemplate(`${baseRole}-${action}`, ctx, recent)
     if (specific) return specific
   }
 
   // 4. Role generic working
-  const working = fromTemplate(`${baseRole}-working`, ctx)
+  const working = idle ? null : fromTemplate(`${baseRole}-working`, ctx, recent)
   if (working) return working
 
   // 5. Cross-agent awareness — react to other agents (AC-H4: gated on recentSignal)

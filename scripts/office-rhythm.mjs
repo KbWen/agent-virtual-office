@@ -33,12 +33,12 @@
  */
 import { createRequire } from 'node:module'
 import { spawn } from 'node:child_process'
-import { existsSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs'
-import os from 'node:os'
+import { existsSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { analyzeRhythm, formatRhythm } from './officeRhythm.mjs'
 import { formatTargetIdentityError, inspectAvoViteTarget } from './soakTarget.mjs'
+import { createIsolatedServerEnv, resolvePort } from './isolatedServerEnv.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(__dirname, '..')
@@ -46,7 +46,7 @@ const require = createRequire(path.join(ROOT, 'package.json'))
 const argIdx = process.argv.indexOf('--minutes')
 const MINUTES = argIdx > -1 ? Number(process.argv[argIdx + 1]) : 8
 const SAMPLE_INTERVAL_MS = 250
-const PORT = Number(process.env.RHYTHM_PORT || 5197)
+const PORT = await resolvePort(process.env.RHYTHM_PORT, 'RHYTHM_PORT')
 
 if (!Number.isFinite(MINUTES) || MINUTES <= 0) {
   console.error('office-rhythm ERROR: --minutes must be a positive number')
@@ -59,7 +59,7 @@ if (!existsSync(viteBin)) {
   process.exit(1)
 }
 
-let statusDir = null
+let isolated = null
 let serverProc = null
 let browser = null
 let cleanupPromise = null
@@ -79,8 +79,7 @@ async function cleanup() {
         try { process.kill(-serverProc.pid, 'SIGTERM') } catch {}
       }
     }
-    // Only ever the mkdtemp directory this process created, never an operator-supplied path.
-    if (statusDir) { try { rmSync(statusDir, { recursive: true, force: true }) } catch {} }
+    isolated?.cleanup()
   })()
   return cleanupPromise
 }
@@ -93,7 +92,7 @@ const urlUp = async (url) => {
 
 let exitCode = 0
 try {
-  statusDir = mkdtempSync(path.join(os.tmpdir(), 'avo-rhythm-status-'))
+  isolated = createIsolatedServerEnv()
   serverProc = spawn(
     process.execPath,
     [viteBin, '--host', '127.0.0.1', '--port', String(PORT), '--strictPort'],
@@ -101,11 +100,7 @@ try {
       cwd: ROOT,
       stdio: ['ignore', 'pipe', 'pipe'],
       detached: process.platform !== 'win32',
-      // BOTH are required. OFFICE_STATUS_DIR alone leaves the dev server's file-watcher
-      // fallback manufacturing agent status from edits to the project itself -- which aborted the
-      // first real run of this tool with `external agent status arrived (dev, res)` while tests
-      // and docs were being edited alongside it.
-      env: { ...process.env, OFFICE_STATUS_DIR: statusDir, OFFICE_DISABLE_FILE_WATCHER: '1' },
+      env: isolated.env,
     },
   )
   serverProc.stdout.on('error', () => {})

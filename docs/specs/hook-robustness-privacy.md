@@ -3,7 +3,7 @@ status: shipped
 title: "Hook/bridge robustness + privacy remediation (2026-09-26 audit)"
 primary_domain: hook-integration
 created: 2026-09-26
-last_updated: 2026-09-27
+last_updated: 2026-12-23
 signal_tier: none
 ---
 
@@ -161,11 +161,18 @@ and what was deliberately left out.
      new label strings needed.
    - `extractContext()` `Agent` case drops the `input.prompt.slice(0, 40)` fallback; only
      `input.description` is used (`null` when absent, same generic-fallback path as above).
+   - No bubble carries raw free text or a path (changed 2026-12-23: the earlier rule still let
+     free text through). `WebFetch` shows the host name only. `Grep` and `AskUserQuestion` give
+     no context, so their labels are generic. An `Agent` description loses a leading `<path>:`
+     (POSIX, Windows, UNC or `~`); when a path would still show, there is no context. A description
+     that starts with a path and has no `<path>: ` label gives context only after a slash command
+     such as `/review`, and only if no slash is left: the words may belong to a folder name with
+     spaces (changed 2026-12-23: parts of folder names leaked).
    - Capture file (`~/.claude/office-hook-capture.jsonl`) rotates to a single `.1` generation once
      it exceeds 10 MB (checked before each append) — bounds total on-disk size to ~2× the cap
      without adding a dependency or a background timer.
-   - `activeFile`/`_cwd` exposure over `GET /api/status`: **assessed, not changed** (see
-     Decisions). `server.mjs` is outside this branch's target files (owned by the sibling
+   - `activeFile`/`_cwd` exposure over `GET /api/status`: **assessed, not changed** then; closed
+     later (see Decisions, changed 2026-12-23). `server.mjs` is outside this branch's target files (owned by the sibling
      `rem-codex-hook-isolation` work / not listed as an in-scope module for this task), and both
      fields are load-bearing for shipped features (AVO-106 pair-programming overlay, project
      scoping) — removing them needs an explicit owner decision, not a drive-by branch.
@@ -177,9 +184,17 @@ and what was deliberately left out.
    and `parseShorthand()` — a caller-supplied `_seq` (including one arriving via URL params) is
    never forwarded.
 5. **Generic bridge** (`public/hooks/generic-llm-bridge.js`):
-   - `onFileChange()` now takes `watchDir` as a parameter (threaded through from the two
-     `startWatcher()` call sites, which already close over it); `getGitChangedFiles(watchDir)`
-     replaces `getGitChangedFiles(process.cwd())`.
+   - Only watched file events count as activity; the bridge runs no `git diff`
+     (changed 2026-12-23: uncommitted history showed as new work, and the synchronous call could
+     block for 3 s).
+   - With `OFFICE_API_TOKEN` set, every POST carries it as `X-Office-Token`; the bridge connects
+     only to `localhost`, so the token stays on the machine and is never logged
+     (changed 2026-12-23: a token-protected server rejected every update).
+   - A Claude hook write suppresses the bridge only when its `_cwd` is the watched directory, or
+     one lies inside the other; a file without `_cwd` still suppresses
+     (changed 2026-12-23: any project's Claude session silenced the bridge).
+   - A new edit cancels a pending delayed "done", and a finished burst is forgotten
+     (changed 2026-12-23: the delayed clear wiped newer edits).
    - `IGNORE_RE` split into a path-segment-anchored directory check
      (`/(^|[\\/])(node_modules|\.git|dist|\.next|\.nuxt|\.turbo)([\\/]|$)/` — matches `.git/` and
      `dist/` as whole path segments, not substrings) plus a basename-only check for
@@ -212,13 +227,42 @@ and what was deliberately left out.
    - `uninstall`'s `settings.json` rewrite is now atomic (tmp + rename, same symlink-aware target
      resolution as `setup`) instead of a bare `fs.writeFileSync`.
 
+### Added 2026-12-23 (PR #289 review)
+
+- **Codex native hook**: rename, lock open and lock removal retry `EBUSY`/`EPERM`/`EACCES` a
+  bounded number of times (3 × 15 ms; the hook timeout is 2 s). A failed owner-token write closes
+  and removes its lock. Displaced `.lock.stale.*` files older than the 10 s stale window are removed
+  on the next prompt. A transcript is read only from an absolute, non-UNC path whose opened handle
+  is a regular file.
+- **Manual Codex helper**: writes under `OFFICE_STATUS_DIR` (default `~/.claude`), names the file
+  from its `cwd` argument, and rejects stdin over 1 MiB without writing.
+- **Legacy shell hook**: one temp file per run, removed on exit; a status file holding two
+  documents or nothing is rebuilt. Concurrent runs can still lose each other's merge (no lock).
+
+## Input and file boundaries (added 2026-12-23)
+
+- The Claude hook buffers stdin up to 8 MiB. A larger event is read with every string clipped to
+  64 KiB and then handled as usual, so it still updates the office; a clipped command gets the
+  reason `blocked-unknown`. If the clipped text is still over 8 MiB, nothing is written, the hook
+  prints a fixed message and exits 0.
+- Owner-only on POSIX: the capture log (and its `.1`), session-launch records (0600, directory
+  0700) and skill-context files. An older open capture log or launch directory is tightened.
+  Status files keep the default mode, because a container or another local reader may run under
+  a different user id (`docs/deployment/DEPLOYMENT.md`, Docker).
+- `transcript_path` is read only when it is an absolute local path (no `//` or `\\` prefix, no
+  NUL) and the opened file is a regular file.
+- A launch-record directory this user cannot enter (made by another user, e.g. under `sudo`)
+  counts as no record: the event is published under `process.cwd()` (added 2026-12-23).
+- A session-launch record left broken by a crash, or naming a deleted checkout, is replaced
+  instead of hiding the session (rules: `desktop-worktree-launch-identity.md`).
+
 ## What was dropped
 
 Nothing from the six findings was dropped outright — all six have a code fix or a recorded
 decision. Two things were deliberately narrowed rather than fixed in full:
 
-- The `activeFile`/`_cwd` GET-exposure question (finding 3's third clause) is a **decision, not a
-  fix** — see Decisions below. Flagging it as a follow-up task rather than doing nothing and
+- The `activeFile`/`_cwd` GET-exposure question (finding 3's third clause) was a **decision, not a
+  fix** at the time; AVO-255 fixed it later — see Decisions below. (changed 2026-12-23) Flagging it as a follow-up task rather than doing nothing and
   rather than editing `server.mjs` in this branch.
 - `saveSkillContext()` (a fifth, smaller non-atomic-write call site the audit did not name, at
   `office-status-hook.js` ~L664) was **left untouched**: it writes a small, single-agent, rarely
@@ -228,10 +272,19 @@ decision. Two things were deliberately narrowed rather than fixed in full:
 
 ## Domain Decisions
 
-- [DECISION] `GET /api/status` stays unauthenticated and keeps serving `activeFile`/`_cwd`
-  verbatim — the default bind is loopback-only, so exposure only reaches another machine once
-  the operator has already opted into `--host` (the same trust boundary the existing write-side
-  warning covers); fixing the read side touches `server.mjs`, outside this branch's target files.
+- [DECISION] `GET /api/status` stays unauthenticated. What it and the SSE stream may show is an
+  allowlist (`src/server/publicStatus.mjs`, both servers): `_seq`, `type`, `source`, `sessionCount`,
+  `activeCount`, `workflow`, `mood`, `moodDuration`, `effort`, `_hint`, `tokens` (`ctx`, `out`, `model`),
+  `helpers` (`id`, `parentRole`, `parentId`, `label`), `observedActivity` (`state`, `expiresAt`) and per agent `role`,
+  `status`, `session`, `task`, `label`, `hint`, `reasonCode`, `skill`, `activeFile` (base name only) and
+  `activeFileKey`. `_cwd` and every other field stay on disk. In the text fields, absolute paths are
+  cut to their last name: well-known local roots (home folders, `/tmp`, `/var`, `/opt`, `/workspace`, drive
+  and UNC paths, `~/`), also behind an editor link (`vscode://file/...`), and any other text that starts like
+  `/a/b/`. A path that ends at an account folder (also `/var/home`, `/mnt/c/Users`, `/c/Users`) shows `~`.
+  Relative paths, web addresses and routes under `/api/` or after an HTTP method stay as written.
+  Still shown as written: a path of an unknown root with fewer than three parts or a space in the first two,
+  and a path glued to a word. This is not a secrets filter: other free text passes as written.
+  (changed 2026-12-23: AVO-255, the launcher that binds to the LAN sent usernames and project layout)
 - [TRADEOFF] Identity-verified lock steal (owner token + mtime, re-checked after the rename) adds
   ~93-320ms measured worst-case latency under active contention in exchange for closing the
   double-steal TOCTOU; accepted since steals are already the rare, already-contended path and the
@@ -282,12 +335,25 @@ decision. Two things were deliberately narrowed rather than fixed in full:
 - **AC-4**: `bridge.js` `send()`/`parseShorthand()` never emit a `source` in `HOOK_ORIGIN` when
   the caller supplied one; `_seq` in the emitted message is always freshly generated, never the
   caller's value.
+  (changed 2026-12-23: any page can open or post to a browser channel) The reserved names are
+  `claude-cli`, `codex-cli`, `gemini-cli`, `antigravity`, `multi-session` and `file-watcher`, and the
+  office's own browser listeners (postMessage, BroadcastChannel, `window.__office_status__`, URL
+  hash, URL params) replace them too. `bridge.js` sends nothing on load: a query on `bridge.html`
+  only fills the form until **Send** is pressed. `bridge.js` `send()` keeps working after `stop()`,
+  posts to a parent frame only with its own origin (never `'*'`), and `bridge.html` controls are
+  disabled inside a frame from another origin.
 - **AC-5**: `generic-llm-bridge.js` `parseArgs(['node','bridge','--port=5175'])` yields
   `{ port: 5175, ... }`; the anchored ignore regex does not match `.github/workflows/ci.yml` or
   `src/distance.js` but does match `node_modules/x`, `.git/HEAD`, `dist/index.js`.
 - **AC-6**: `bin/cli.js` `setup`/`uninstall` unit-level behavior: symlinked settings path resolves
   to its target before write; malformed hook entry (`null` in `hooks[event]`) does not throw
   during uninstall; one unlinkable file does not stop cleanup of the rest.
+- **AC-7** (added 2026-12-23: a home path with shell characters was expanded by the hook's shell):
+  the command `setup` registers names the installed hook file literally. An ordinary path keeps
+  `node "<path>"`. On POSIX a path containing `"`, `$`, a backtick or a backslash is single-quoted;
+  on Windows a path containing `$` or a backtick (and no apostrophe) is single-quoted. `setup`
+  replaces an earlier `node "<path>"` entry in place, repeated runs keep one entry per event, and
+  `uninstall` removes both forms. Other entries are not touched.
 
 ## Non-Goals
 

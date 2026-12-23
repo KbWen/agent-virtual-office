@@ -326,7 +326,10 @@
   "errors": {
     "title": "Something went wrong",
     "unknown": "Unknown error",
-    "retry": "Retry"
+    "inspectorFailed": "The agent inspector could not be shown",
+    "feedFailed": "The activity feed could not be shown",
+    "retry": "Retry",
+    "reload": "Reload page"
   },
   "status": {
     "observedIdle": "Observed sessions idle",
@@ -337,6 +340,7 @@
     "hookOutdated": "Hook outdated: run setup again"
   },
   "aria": {
+    "office": "Virtual office",
     "health": "Connection status",
     "gateWaiting": "{0} waiting on you — click for details",
     "pause": "Pause",
@@ -356,6 +360,7 @@
     "close": "Close inspector"
   },
   "settings": {
+    "langNotSaved": "Only this browser changed language. Hook messages keep theirs.",
     "weather": "Weather animations",
     "lighting": "Time-of-day lighting",
     "soundscape": "Ambient soundscape",

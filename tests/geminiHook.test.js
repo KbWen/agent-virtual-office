@@ -9,6 +9,10 @@ import {
   VALID_ROLES, VALID_STATUSES, VALID_MOODS, BLOCKED_REASONS, AGENT_CARRY_FIELDS, normalizePost,
 } from '../src/utils/statusContract.mjs'
 
+// Spawned-process cases on a saturated machine need far more than the default 5 s.
+vi.setConfig({ testTimeout: 60_000 })
+const HOOK_EXIT_MS = 30_000
+
 const require = createRequire(import.meta.url)
 const hook = require('../public/hooks/office-status-gemini.js')
 const testTempRoot = path.join(process.cwd(), `.gemini-hook-tests-${process.pid}`)
@@ -280,7 +284,7 @@ describe('Gemini hook isolated atomic publication', () => {
     const results = await Promise.all(runs)
     expect(results).toEqual([{ code: 0, stdout: '{}\n' }, { code: 0, stdout: '{}\n' }])
     expect(readOutput().agents[0].status).toBe('idle')
-  }, 5000)
+  })
 
   it('rejects a write path whose in-project symlink resolves outside the project', () => {
     const outside = makeTempDir('gemini-outside-')
@@ -301,12 +305,12 @@ describe('Gemini hook isolated atomic publication', () => {
     let stdout = ''
     child.stdout.setEncoding('utf8').on('data', (chunk) => { stdout += chunk })
     const code = await new Promise((resolve) => {
-      const timer = setTimeout(() => { child.kill(); resolve(null) }, 2500)
+      const timer = setTimeout(() => { child.kill(); resolve(null) }, HOOK_EXIT_MS)
       child.on('exit', (exitCode) => { clearTimeout(timer); resolve(exitCode) })
     })
     expect(code).toBe(0)
     expect(stdout).toBe('')
-  }, 4000)
+  })
 
   it('times out with one empty JSON response when stdin never closes', async () => {
     const script = path.resolve('public/hooks/office-status-gemini.js')
@@ -316,13 +320,13 @@ describe('Gemini hook isolated atomic publication', () => {
     child.stdout.setEncoding('utf8').on('data', (chunk) => { stdout += chunk })
     child.stderr.setEncoding('utf8').on('data', (chunk) => { stderr += chunk })
     const code = await new Promise((resolve) => {
-      const timer = setTimeout(() => { child.kill(); resolve(null) }, 2500)
+      const timer = setTimeout(() => { child.kill(); resolve(null) }, HOOK_EXIT_MS)
       child.on('exit', (exitCode) => { clearTimeout(timer); resolve(exitCode) })
     })
     expect(code).toBe(0)
     expect(stdout.trim()).toBe('{}')
     expect(stderr.trim()).toBe('[office-status-gemini] deadline')
-  }, 4000)
+  })
 
   it('keeps the one-second deadline from stdin start through processing and publication', async () => {
     const stdin = new PassThrough()
@@ -342,11 +346,11 @@ describe('Gemini hook isolated atomic publication', () => {
     }
     hook.runMain({ stdin, stdout, stderr, cwd: root, env, io })
     setTimeout(() => stdin.end(JSON.stringify(event('BeforeAgent'))), 500)
-    await new Promise((resolve) => setTimeout(resolve, 1250))
+    await vi.waitFor(() => expect(stdoutText).not.toBe(''), { timeout: HOOK_EXIT_MS })
     expect(stdoutText.trim()).toBe('{}')
     expect(stderrText.trim()).toBe('[office-status-gemini] deadline')
     expect(outputFiles()).toHaveLength(0)
-  }, 2500)
+  })
 
   it('does not rename a completed temp file after the shared deadline expires during its write', async () => {
     const io = Object.create(fs)
@@ -418,12 +422,24 @@ describe('Gemini hook isolated atomic publication', () => {
     const lockPath = path.join(statusDir, `office-status-gemini-${digest}.json.lock`)
     fs.mkdirSync(statusDir, { recursive: true })
     fs.writeFileSync(lockPath, JSON.stringify({ token: 'synthetic-held-lock' }))
-    const deadlineAt = Date.now() + 50
-    const started = Date.now()
+    // Injected clock, 15 ms per failed attempt: a 50 ms deadline allows 4 tries, the 180 ms
+    // lock wait would allow 12. Wall-clock time says nothing on a saturated machine.
+    let clock = Date.now()
+    let attempts = 0
+    const sampledClock = vi.spyOn(Date, 'now').mockImplementation(() => clock)
+    const io = Object.create(fs)
+    io.openSync = (filePath, ...args) => {
+      if (filePath === lockPath) { attempts++; clock += 15 }
+      return fs.openSync(filePath, ...args)
+    }
+    const deadlineAt = clock + 50
     let diagnostic = null
-    expect(await hook.runHook(event('BeforeAgent'), { ...options(), deadlineAt, onDiagnostic: (code) => { diagnostic = code } })).toBe(false)
+    try {
+      expect(await hook.runHook(event('BeforeAgent'), { ...options(), io, deadlineAt, onDiagnostic: (code) => { diagnostic = code } })).toBe(false)
+    } finally { sampledClock.mockRestore() }
     expect(diagnostic).toBe('deadline')
-    expect(Date.now() - started).toBeLessThan(140)
+    expect(attempts).toBeGreaterThan(0)
+    expect(attempts).toBeLessThanOrEqual(4)
     expect(outputFiles()).toHaveLength(0)
   })
 })

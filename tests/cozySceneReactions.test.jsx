@@ -6,11 +6,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 // exercise the component's actual handlers with a small, DOM-free hook runner.
 const env = vi.hoisted(() => ({ enabled: false, reducedMotion: false, externalStatus: {}, slots: [], index: 0, effects: [], cleanups: [] }))
 vi.mock('../src/components/useCozyInteractions.js', () => ({ useCozyInteractions: () => env.enabled }))
-vi.mock('../src/systems/store.js', () => ({ useOfficeStore: (select) => select({
-  reducedMotion: env.reducedMotion,
-  officePet: true, mood: 'normal', externalStatus: env.externalStatus,
-  agents: {}, activeEvent: null, sceneScale: 1, petType: 'cat',
-}) }))
+vi.mock('../src/systems/store.js', () => {
+  const state = () => ({
+    reducedMotion: env.reducedMotion,
+    officePet: true, mood: 'normal', externalStatus: env.externalStatus,
+    agents: {}, activeEvent: null, sceneScale: 1, petType: 'cat',
+  })
+  return { useOfficeStore: Object.assign((select) => select(state()), { getState: state }) }
+})
 vi.mock('react', async (original) => {
   const real = await original()
   return { ...real,

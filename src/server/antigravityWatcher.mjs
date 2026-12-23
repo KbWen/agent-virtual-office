@@ -3,6 +3,7 @@ import path from 'node:path'
 import { homedir } from 'node:os'
 import { createHash, randomUUID } from 'node:crypto'
 import { nextSeq } from '../utils/statusContract.mjs'
+import { lockOwner, markReleased, recoverOrphanLock } from './writerLock.mjs'
 
 const DISCOVERY_MS = 10_000
 const TICK_MS = 1_000
@@ -46,7 +47,7 @@ function isActiveStatus(status) {
   return status === 'working' || status === 'blocked' || status === 'planning' || status === 'awaiting-approval'
 }
 
-function safeRoleForFile(filePath) {
+export function safeRoleForFile(filePath) {
   if (!filePath) return null
   const f = filePath.replace(/\\/g, '/').toLowerCase()
   const base = path.posix.basename(f)
@@ -125,20 +126,25 @@ async function writeAtomic(destination, contents, deps, stopped) {
 
 async function withOutputLock(lockPath, deps, stopped, callback) {
   const token = randomUUID()
+  const record = JSON.stringify({ token, owner: lockOwner() })
   let handle
+  let written = false
   try {
     for (let attempt = 0; attempt < 4; attempt += 1) {
       if (stopped()) return
       try {
         handle = await deps.fs.open(lockPath, 'wx', 0o600)
-        await handle.writeFile(token)
+        await handle.writeFile(record)
+        written = true
         break
       } catch (error) {
-        if (error?.code !== 'EEXIST') {
+        // Windows reports a lock that is still being deleted as EPERM.
+        if (!['EEXIST', 'EPERM', 'EBUSY'].includes(error?.code) || handle) {
           diagnostic('lock-failed')
           return
         }
         if (attempt === 3) return
+        if (attempt === 0 && error.code === 'EEXIST' && recoverOrphanLock(lockPath)) continue
         await new Promise((resolve) => deps.setTimeout(resolve, 10 * (attempt + 1)))
       }
     }
@@ -151,8 +157,11 @@ async function withOutputLock(lockPath, deps, stopped, callback) {
       try { await handle.close() } catch { diagnostic('lock-cleanup-failed') }
       try {
         const content = await deps.fs.readFile(lockPath, 'utf8')
-        if (content === token) await deps.fs.unlink(lockPath)
-      } catch (error) { diagnostic(error?.code === 'ENOENT' ? 'lock-already-gone' : 'lock-cleanup-failed') }
+        if (content === record || !written) await deps.fs.unlink(lockPath)
+      } catch (error) {
+        if (error?.code !== 'ENOENT') markReleased(token)
+        diagnostic(error?.code === 'ENOENT' ? 'lock-already-gone' : 'lock-cleanup-failed')
+      }
     }
   }
 }
@@ -181,6 +190,8 @@ export function startAntigravityWatcher({ projectRoot, statusDir, dataRoot, ...t
   let activeCursor = 0
   let attachmentOrder = 0
   const entries = new Map()
+  // What the last tail probe of each conversation found, so eviction does not mean re-reading it.
+  const probed = new Map()
   const fileSystem = deps.fs
 
   function stoppedNow() { return stopped }
@@ -399,6 +410,7 @@ export function startAntigravityWatcher({ projectRoot, statusDir, dataRoot, ...t
           if (foreign) entry.bound = false
           else if (runCwdExact) entry.bound = true
         }
+        return true
       } finally { await handle.close() }
     } catch (error) { if (!stopped && error?.code !== 'ENOENT') diagnostic('transcript-read-failed') }
   }
@@ -427,7 +439,14 @@ export function startAntigravityWatcher({ projectRoot, statusDir, dataRoot, ...t
       lastAccepted: null, lastPublishAt: 0, lastSeen: deps.now(), neutralized: false,
       pending: null, lastAcceptedAt: 0,
     }
-    await probeBinding(entry, realPath, stat.size)
+    const version = `${identity}:${stat.size}:${stat.mtimeMs}`
+    const known = probed.get(relativePath)
+    if (known?.version === version) {
+      entry.bound = known.bound
+      entry.highWaterStep = known.highWaterStep
+    } else if (await probeBinding(entry, realPath, stat.size)) {
+      probed.set(relativePath, { version, bound: entry.bound, highWaterStep: entry.highWaterStep })
+    }
     entries.set(relativePath, entry)
     if (entries.size > MAX_ACTIVE) {
       const oldest = [...entries.entries()].sort((a, b) => a[1].lastAcceptedAt - b[1].lastAcceptedAt || a[1].attachmentOrder - b[1].attachmentOrder || a[0].localeCompare(b[0]))[0]
@@ -445,6 +464,8 @@ export function startAntigravityWatcher({ projectRoot, statusDir, dataRoot, ...t
       relative: path.join('brain', name, '.system_generated', 'logs', 'transcript.jsonl'),
       absolute: path.join(canonicalDataRoot, 'brain', name, '.system_generated', 'logs', 'transcript.jsonl'),
     }))
+    const present = new Set(candidates.map((candidate) => candidate.relative))
+    for (const key of probed.keys()) if (!present.has(key)) probed.delete(key)
     if (!candidates.length) return
     const start = discoveryCursor % candidates.length
     const selected = Array.from({ length: Math.min(MAX_STATS_PER_DISCOVERY, candidates.length) }, (_, index) => candidates[(start + index) % candidates.length])

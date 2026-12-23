@@ -3,7 +3,7 @@ status: shipped
 title: Signal lifecycle compatibility for Claude Code and Codex
 source: internal
 created: 2026-10-29
-updated: 2026-10-30
+updated: 2026-12-23
 primary_domain: hook-integration
 secondary_domains: []
 ---
@@ -19,9 +19,10 @@ Restore honest observation of real agent work, failure and waiting states after 
 - AC-3: Claude PermissionRequest produces awaiting-approval for the attributable tool role without returning any decision. PermissionDenied remains auto-mode-only evidence. Permission notifications without reliable role attribution do not invent a responsible actor. Pending work clears/resumes on subsequent genuine lifecycle events.
 - AC-4: Claude SessionEnd neutralizes that source's session state and helpers without counting completion; unknown events, compaction, informational notifications and malformed payloads do not fabricate working/done/approval. Document remaining unobservable interrupt paths rather than guessing.
 - AC-5: Native Codex prompt/tool/permission/Stop/Interrupt/SessionEnd events use a separate adapter feeding the current office-status schema and session scanner. Per-session files do not collide with Claude or other Codex sessions. Unattributable child events must not finish a parent session. Unknown tools use fixed generic labels; arguments, patch bodies, prompts, output and transcript contents are not persisted. Tool completion alone is not claimed as business-task success; undocumented error shapes remain unknown.
-- AC-6: Project-local Codex setup/uninstall merges only identifiable owned hooks/scripts, is idempotent, preserves all unrelated JSON/TOML settings and the existing notify command, rejects ambiguous/malformed/unsafe paths without partial settings writes, and explains native trust/reload requirements without bypassing them.
+- AC-6: Project-local Codex setup/uninstall merges only identifiable owned hooks/scripts, is idempotent, preserves all unrelated JSON/TOML settings and the existing notify command, rejects ambiguous/malformed/unsafe paths without partial settings writes, and explains native trust/reload requirements without bypassing them. An empty regular hook script or ownership file is treated as an interrupted install: setup replaces it, and uninstall removes an empty hook script that no registration names (changed 2026-12-23: without hard links a power cut can leave one).
 - AC-7: Claude installation refreshes the owned installed script/event list and resolves the proven old/global plus repository/local duplicate while preserving unrelated hook handlers/settings. Modified foreign content is retained; upgrade/rollback has verifiable backups/ownership evidence. Hook identity/version evidence distinguishes stale copies.
 - AC-8: Tests exercise actual current event shapes, error paths, boundaries, source isolation, concurrent/late callbacks, installer repeat/uninstall preservation and privacy. Existing full tests/build/pack checks pass. Server/SSE/rendered-state acceptance covers owner-triggered Claude failure and normal completion, plus actual Codex delivery once its native hook trust is satisfied. Unavailable live paths remain explicitly unproven.
+- AC-9 (added 2026-12-23: a watcher file outlived the five-minute expiry and showed "working" over an unanswered permission wait): The dev server's zero-config file watcher is a last resort, never a successor to a hook session of the same project (linked worktrees included). It writes nothing while such a session is inside the five-minute stale window, and a watcher status written before that window ends never surfaces afterwards. An edit made after it ends does surface; until then, hand edits after a closed or quiet session are not shown. Other projects' sessions neither block nor suppress it.
 
 ## Constraints
 - ADR-003: one normalized transport and existing UI; retain explicit office-status-codex.js input format.
@@ -39,6 +40,7 @@ Restore honest observation of real agent work, failure and waiting states after 
 - [CONSTRAINT] The native Codex adapter persists only bounded, fixed status metadata; it does not persist prompts, arguments, patches, output, transcript contents, or raw session IDs.
 - [DECISION] Claude's supported lifecycle evidence includes tool/subagent work, attributable approval waits, reported failures, turn end, and session end; unsupported paths remain gaps.
 - [DECISION] For a Claude branch/working-directory lane, the latest verified session owns its visible state; handoff drops the previous owner's helpers and stale roles, and stale callbacks must not revive them.
+- [DECISION] The Claude status file's `activeCount` counts `working`, `blocked`, `planning` and `awaiting-approval`, as the server merge and the client do; while any of these is present, a later event no longer carries Stop's idle flag forward (changed 2026-12-23: planning and approval waits were left out).
 - [DECISION] Codex native status represents one root thread per session. Child events do not create office roles or finish the parent; separate producers remain isolated and merge as session representatives.
 - [CONSTRAINT] Approval requires attributable lifecycle evidence; PermissionDenied is auto-mode-only, and idle/notification signals do not imply approval.
 - [CONSTRAINT] Tool callback completion and Stop are not business-task success. Thinking remains an elapsed-time inference, not direct upstream evidence.
@@ -55,6 +57,7 @@ Restore honest observation of real agent work, failure and waiting states after 
 - Codex: standalone public/hooks/office-status-codex-hook.js reads one bounded stdin native JSON event. Reuse public/hooks/office-status-codex.js normalization without altering its explicit input API; installation copies both scripts together. Native files use source codex-cli, a one-way hash of cwd plus session_id, and a separate office-status-codex-hook-* namespace. Each root thread has one representative agent, fixed tool/role labels, numeric fresh sequence and exact cwd scoping. No raw session id in the filename, no raw payload content in emitted metadata.
 - CLI: existing bare setup/uninstall remains Claude; explicit --platform codex selects project-local native Codex setup/uninstall. Gemini routes are preserved.
 - No new HTTP endpoint, status enum, role enum, browser injection or rendering path.
+- (changed 2026-12-23: PR #289 review) The explicit helper writes under `OFFICE_STATUS_DIR` when set, else `~/.claude`, and bounds stdin at 1 MiB. File-contention and transcript-path rules: docs/specs/hook-robustness-privacy.md.
 
 ## Evidence and Validation
 - Baseline report: docs/reviews/2026-10-29-signal-compatibility-research.md.
