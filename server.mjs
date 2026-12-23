@@ -26,6 +26,7 @@ import { scanAndMerge, getSessionStats, resolveProjectRoot, readPackagedHookVers
 import { sweepStatusDir, SWEEP_INTERVAL_MS } from './src/server/sweepStatusDir.mjs'
 import { startAntigravityWatcher } from './src/server/antigravityWatcher.mjs'
 import { publicStatusJson } from './src/server/publicStatus.mjs'
+import { SSE_HEARTBEAT_MS, maxSseClients, closeUnreadRequest } from './src/server/transport.mjs'
 // AVO-146: replaced inline normalizePost copy with the canonical src module.
 // This also fixes the #52 divergence: the old inline copy dropped agents with
 // invalid status; the canonical src module coerces them to 'idle' instead.
@@ -148,14 +149,8 @@ const sseClients = new Set()
 
 // LOW-4 (review round 2, 2026-09-26): with the per-socket idle timeout now disabled on SSE
 // connections (F2 above), a client (or a `--host` LAN peer) can hold sockets open
-// indefinitely. Cap concurrent SSE clients so that can never grow unbounded; configurable
-// since the right ceiling depends on deployment (a single-operator localhost office vs. a
-// shared --host instance watched by a small team). Default is generous — this is a
-// resource-exhaustion backstop, not a normal-use limit.
-const MAX_SSE_CLIENTS = (() => {
-  const raw = parseInt(process.env.OFFICE_MAX_SSE_CLIENTS, 10)
-  return Number.isFinite(raw) && raw > 0 ? raw : 500
-})()
+// indefinitely, so concurrent clients are capped.
+const MAX_SSE_CLIENTS = maxSseClients()
 
 function broadcastSSE(merged) {
   if (sseClients.size === 0) return
@@ -177,7 +172,7 @@ const _sseHeartbeat = setInterval(() => {
   for (const client of [...sseClients]) {
     try { client.write(':heartbeat\n\n') } catch { sseClients.delete(client) }
   }
-}, 15_000)
+}, SSE_HEARTBEAT_MS)
 _sseHeartbeat.unref()
 
 // ─── CORS + auth ─────────────────────────────────────────────────────────────
@@ -563,6 +558,10 @@ function serveStatic(req, res) {
   const urlPath = parsedUrl.pathname
   // Reject NUL bytes which can cause filesystem misbehavior on some platforms.
   if (urlPath.includes('\0')) { res.statusCode = 400; return res.end('Bad Request') }
+  // The root must be resolved like the targets below, or a linked dist/ refuses every file.
+  // Per request, so a rebuilt or repointed dist/ keeps working.
+  let root
+  try { root = fs.realpathSync(dist) } catch { res.statusCode = 404; return res.end('Not Found') }  // mid-rebuild
   let target = path.join(dist, urlPath)
 
   // Path traversal guard — use sep to prevent dist-single/dist-evil siblings matching
@@ -580,22 +579,23 @@ function serveStatic(req, res) {
   // continuing with the unresolved path which may bypass the containment check.
   let realTarget
   try { realTarget = fs.realpathSync(target) } catch { res.statusCode = 403; return res.end('Forbidden') }
-  if (realTarget !== dist && !realTarget.startsWith(dist + path.sep)) { res.statusCode = 403; return res.end('Forbidden') }
+  if (realTarget !== root && !realTarget.startsWith(root + path.sep)) { res.statusCode = 403; return res.end('Forbidden') }
 
   const ext = path.extname(target).toLowerCase()
   const mime = MIME[ext] || 'application/octet-stream'
   try {
-    const content = fs.readFileSync(target)
+    const content = fs.readFileSync(realTarget)
     const etag = '"' + createHash('md5').update(content).digest('hex').slice(0, 12) + '"'
     if (req.headers['if-none-match'] === etag) { res.statusCode = 304; return res.end() }
     res.setHeader('Content-Type', mime)
     res.setHeader('ETag', etag)
-    // Immutable cache for hashed assets, no-cache for HTML
+    // Only Vite's own output carries a content hash in its name. Everything copied from public/
+    // (sprites, hooks, bridge) keeps its name across releases, so the browser must ask again.
+    const hashed = /^\/assets\/[^/]+-[A-Za-z0-9_-]{8}\.[a-z0-9]+$/.test(urlPath)
+    res.setHeader('Cache-Control', hashed ? 'public, max-age=31536000, immutable' : 'no-cache')
     if (mime.startsWith('text/html')) {
-      res.setHeader('Cache-Control', 'no-cache')
       res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'")
     }
-    else if (/[._-][A-Za-z0-9_-]{8,}\./.test(path.basename(target))) res.setHeader('Cache-Control', 'public, max-age=31536000, immutable')
     res.statusCode = 200
     return req.method === 'HEAD' ? res.end() : res.end(content)
   } catch { res.statusCode = 500; return res.end('Internal Error') }
@@ -604,11 +604,17 @@ function serveStatic(req, res) {
 // ─── HTTP server ──────────────────────────────────────────────────────────────
 const SERVER_START = Date.now()
 
+// Connections that never sent a request, such as a browser's preconnect. closeIdleConnections()
+// leaves them open, which held every shutdown for the full 10 s.
+const silentSockets = new Set()
+
 const server = http.createServer((req, res) => {
+  silentSockets.delete(req.socket)
   // Swallow client-abort / ECONNRESET so they don't crash the process.
   req.on('error', () => {})
   res.on('error', () => {})
   res.setHeader('X-Content-Type-Options', 'nosniff')
+  closeUnreadRequest(req, res)
 
   // F3: reject requests whose Host header doesn't resolve to an allowed host BEFORE any
   // routing — closes the DNS-rebinding read across every route (API, SSE, and static assets
@@ -670,10 +676,22 @@ const server = http.createServer((req, res) => {
     setCors(res, req.headers.origin, 'GET, OPTIONS')
     if (req.method === 'OPTIONS') return handlePreflight(req, res)
     if (req.method !== 'GET' && req.method !== 'HEAD') { res.setHeader('Allow', 'GET, HEAD, OPTIONS'); res.statusCode = 405; return res.end() }
-    const stats = getSessionStats(path.dirname(STATUS_PATH), PROJECT_ROOT, PACKAGED_HOOK_VERSION)
+    let stats
+    try {
+      stats = getSessionStats(path.dirname(STATUS_PATH), PROJECT_ROOT, PACKAGED_HOOK_VERSION)
+    } catch (err) {
+      console.warn(`  Health read failed (${err.code || err.name}).`)
+      res.statusCode = 500
+      return res.end(JSON.stringify({ ok: false, error: 'Health unavailable' }))
+    }
     return res.end(JSON.stringify({ ok: true, uptime: Math.floor(process.uptime()), ...stats }))
   }
   return serveStatic(req, res)
+})
+
+server.on('connection', (socket) => {
+  silentSockets.add(socket)
+  socket.once('close', () => silentSockets.delete(socket))
 })
 
 // Timeout hardening: headersTimeout defends against slowloris; requestTimeout
@@ -737,29 +755,55 @@ server.on('error', (err) => {
 // Watch ~/.claude/ for hook-written status file changes and broadcast via SSE.
 // Hooks write directly to disk (not through POST), so fs.watch is the only way
 // to push those updates to connected SSE clients without polling.
-// M2: hoisted so gracefulShutdown can close the watcher and clear the debounce timer.
+// M2: hoisted so gracefulShutdown can close the watcher and clear its timers.
 let _watcherHandle = null
 let _watchDebounce = null
-{
-  const watchDir = path.dirname(STATUS_PATH)
+let _watchRearm = null
+let _watchRearms = 0
+let _watchStartedAt = Date.now()
+const MAX_WATCH_REARMS = 5  // 1, 2, 4, 8, 16 s; after that clients rely on polling
+const watchDir = path.dirname(STATUS_PATH)
+
+function scheduleStatusPush() {
+  if (sseClients.size === 0) return
+  clearTimeout(_watchDebounce)
+  _watchDebounce = setTimeout(() => {
+    // try/catch: this runs in a timer callback with NO outer guard, so an uncaught throw
+    // (e.g. a malformed session file reaching scanAndMerge) would crash the whole server
+    // process. Mirrors the POST-broadcast caller's guard above.
+    try {
+      const merged = scanAndMerge(watchDir, PROJECT_ROOT)
+      if (merged) broadcastSSE(merged)
+    } catch {}
+  }, 80)  // debounce: atomic rename fires two events on some platforms
+}
+
+function startStatusWatcher() {
   try {
     if (!fs.existsSync(watchDir)) fs.mkdirSync(watchDir, { recursive: true })
     _watcherHandle = fs.watch(watchDir, { persistent: false }, (event, filename) => {
-      if (!filename || !filename.match(/^office-status(-[^.]+)?\.json$/)) return
-      if (sseClients.size === 0) return
-      clearTimeout(_watchDebounce)
-      _watchDebounce = setTimeout(() => {
-        // try/catch: this runs in a timer callback with NO outer guard, so an uncaught throw
-        // (e.g. a malformed session file reaching scanAndMerge) would crash the whole server
-        // process. Mirrors the POST-broadcast caller's guard above.
-        try {
-          const merged = scanAndMerge(watchDir, PROJECT_ROOT)
-          if (merged) broadcastSSE(merged)
-        } catch {}
-      }, 80)  // debounce: atomic rename fires two events on some platforms
+      if (filename && filename.match(/^office-status(-[^.]+)?\.json$/)) scheduleStatusPush()
+      // Linux reports the removal of the dir itself as a rename, and then nothing more.
+      else if (event === 'rename' && filename === path.basename(watchDir)) onWatchError({ code: 'ENOENT' })
     })
-  } catch {}
+    // Without a listener, an 'error' (EPERM on Windows) ends the process.
+    _watcherHandle.on('error', onWatchError)
+    _watchStartedAt = Date.now()
+    if (_watchRearms) scheduleStatusPush()  // changes made while unwatched
+  } catch (err) { onWatchError(err) }
 }
+
+function onWatchError(err) {
+  try { _watcherHandle?.close() } catch {}  // already unusable
+  _watcherHandle = null
+  if (Date.now() - _watchStartedAt > 60_000) _watchRearms = 0  // it had been working
+  if (_watchRearms === 0) console.warn(`  Status watcher failed (${err.code || err.name}); retrying, and clients keep polling.`)
+  clearTimeout(_watchRearm)
+  if (_watchRearms < MAX_WATCH_REARMS) _watchRearm = setTimeout(startStatusWatcher, 1000 * 2 ** _watchRearms++).unref()
+  else console.warn('  Status watcher not restarted; clients keep polling.')
+}
+
+startStatusWatcher()
 
 // ─── Stale session cleanup (at startup and every 10 min, not in the GET hot path) ──────
 sweepStatusDir(STATUS_DIR)
@@ -790,6 +834,7 @@ function gracefulShutdown(signal) {
   // M1: stop SSE heartbeat; M2: stop file watcher and pending debounce
   clearInterval(_sseHeartbeat)
   clearTimeout(_watchDebounce)
+  clearTimeout(_watchRearm)
   if (_watcherHandle) { try { _watcherHandle.close() } catch {} }
 
   // B7a: end all open SSE streams so server.close() doesn't wait for them
@@ -805,6 +850,7 @@ function gracefulShutdown(signal) {
 
   // Drop idle keep-alive sockets so server.close() can actually complete.
   server.closeIdleConnections?.()
+  for (const socket of silentSockets) socket.destroy()
 
   // Hard cap: if requests don't finish in 10s, force exit so the orchestrator's
   // own SIGKILL timeout (systemd TimeoutStopSec=15, PM2 kill_timeout:15000)

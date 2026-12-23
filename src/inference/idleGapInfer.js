@@ -100,60 +100,40 @@ function tick(store, opts, now = Date.now) {
 }
 
 /**
- * Internal: stamp lastUpdatedAt whenever an agent's status or task changes.
- * Subscribing to the FULL agents object would fire on every position tick
- * (movementSystem mutates position 60 times per second). We track only the
- * (status, task) signature.
+ * Internal: stamp lastUpdatedAt whenever an agent's status or task changes — not on
+ * position/behavior, which movement rewrites many times a second. Values are compared per
+ * agent, never joined into one string: a task may contain any character.
  */
-function computeSig(state) {
-  const agents = state?.agents
-  if (!agents) return ''
-  // AVO-173: `task` lives on externalStatus in production — the agents slice never carries it
-  // (store.js applyExternalStatus writes only status/behavior/expression). Read task from there so a
-  // tool change (Read→Grep with status staying 'working') resets the clock and we don't falsely infer
-  // 'thinking' on an actively tool-using agent. Fall back to agents[id].task for robustness/older tests.
-  const externalStatus = state?.externalStatus || {}
-  let sig = ''
-  for (const id of Object.keys(agents)) {
-    const a = agents[id]
-    const task = externalStatus[id]?.task ?? a?.task ?? ''
-    sig += `${id}:${a?.status ?? ''}:${task};`
-  }
-  return sig
-}
-
 function subscribeAgentUpdates(store, now = Date.now) {
-  // Initialize prevSig to the current state so the FIRST listener call
-  // only sees real diffs — without this, every agent in the initial roster
-  // would be treated as "newly added" and get stamped on the first store
-  // mutation, defeating the gap-detection logic.
-  let prevSig = computeSig(store.getState())
-  return store.subscribe((state) => {
-    const nextSig = computeSig(state)
-    if (nextSig === prevSig) return
-    // At least one agent's status/task changed. Diff which one and stamp.
-    // For simplicity we re-stamp all agents whose signature differs from
-    // before; the cost is O(n) per change which is fine for n ≤ ~20.
-    const prevMap = parseSig(prevSig)
-    const nextMap = parseSig(nextSig)
-    const t = now()
-    for (const [id, sig] of nextMap.entries()) {
-      if (prevMap.get(id) !== sig) lastUpdatedAt.set(id, t)
+  const seen = new Map()  // agentId → { status, task } last observed
+  let prevAgents
+  let prevExternal
+  const scan = (state, stamp) => {
+    const agents = state?.agents ?? {}
+    // AVO-173: in production `task` lives on externalStatus, not on the agents slice, so a tool
+    // change with status staying 'working' must reset the clock too.
+    const externalStatus = state?.externalStatus
+    if (agents === prevAgents && externalStatus === prevExternal) return
+    prevAgents = agents
+    prevExternal = externalStatus
+    for (const id in agents) {
+      const status = agents[id]?.status
+      const task = externalStatus?.[id]?.task ?? agents[id]?.task ?? ''
+      const last = seen.get(id)
+      if (last && last.status === status && last.task === task) continue
+      seen.set(id, { status, task })
+      if (stamp) lastUpdatedAt.set(id, now())
     }
-    prevSig = nextSig
-  })
-}
-
-function parseSig(sig) {
-  const m = new Map()
-  if (!sig) return m
-  for (const part of sig.split(';')) {
-    if (!part) continue
-    const colonIdx = part.indexOf(':')
-    if (colonIdx <= 0) continue
-    m.set(part.slice(0, colonIdx), part.slice(colonIdx + 1))
+    // An evicted id may be reused by a later session: forget its clock now.
+    for (const id of seen.keys()) {
+      if (id in agents) continue
+      seen.delete(id)
+      lastUpdatedAt.delete(id)
+    }
   }
-  return m
+  // The first scan only records, so the initial roster is not treated as newly changed.
+  scan(store.getState(), false)
+  return store.subscribe((state) => scan(state, true))
 }
 
 /**

@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { useOfficeStore } from '../systems/store.js'
 import { clampToFloor, isOnFloor, isOnObstacle } from '../systems/movementSystem.js'
-import { derivePetState, petIsMobile, resolvePetMode, petReadabilityScale, petMotionGrammar, runTarget, modeEmote, pickWanderTarget, countAttentionBlockers, firstAttentionBlockerId, PET_MODES } from '../systems/petState.js'
+import { derivePetState, petIsMobile, resolvePetMode, petReadabilityScale, petMotionGrammar, runTarget, modeEmote, pickWanderTarget, countAttentionBlockers, firstAttentionBlockerId, stepBlockedEpisode, NO_BLOCKED_EPISODE, PET_MODES } from '../systems/petState.js'
 import PetSprite from './petSprites.jsx'
 import { useTransientFlag } from './useTransientFlag.js'
 import { useCozyInteractions } from './useCozyInteractions.js'
@@ -57,6 +57,8 @@ export default function OfficePet() {
   // "needs-you" blocker) so the hide-on-blocker honesty guarantee can't be bypassed by the 90s
   // blocked→awaiting-approval idle-gap reclassification.
   const blockedCount = useOfficeStore((s) => countAttentionBlockers(s.externalStatus))
+  // Who is blocked, as a primitive: changes even when one blocker replaces another.
+  const blockedIds = useOfficeStore((s) => stepBlockedEpisode(NO_BLOCKED_EPISODE, s.externalStatus).ids.join('\n'))
   // #39: the position of a currently-blocked agent (so the pet can trot over and "point at" it). A
   // PRIMITIVE "x,y" string → stable re-render; reads the store's already-published agent.position
   // (read-only — never HOME_POSITIONS / movement internals).
@@ -75,23 +77,27 @@ export default function OfficePet() {
   // ── Transient event-edge beats over the honest base mode. All three use useTransientFlag, whose
   //    auto-clear timer is owned by the flag itself — structurally immune to the "stuck transient"
   //    bug class these beats hit (and patched locally) three times before. ──
-  // celebrate: a real positive event — a deploy/eureka, OR a blocker just CLEARED (the "relieved"
-  // beat the pet was missing after a run-to-desk). Both are honest positive signals.
+  // celebrate: a real positive event — a deploy/eureka, OR every blocker confirmed resolved (the
+  // "relieved" beat the pet was missing after a run-to-desk). Both are honest positive signals.
   const [celebrate, fireCelebrate] = useTransientFlag(2500)
   useEffect(() => {
     if (activeEventId === 'eureka' || activeEventId === 'deploy-success') fireCelebrate()
   }, [activeEventId, fireCelebrate])
 
   // alert: a NEW blocker appeared (blockedCount rose) — ears-up "noticing" beat that settles back into
-  // hide. A blocker CLEARING (count fell to 0) fires the relief celebrate above.
+  // hide. A blocker merely disappearing (expiry, eviction, disconnect) fires nothing.
   const [alert, fireAlert] = useTransientFlag(2500)
   const prevBlockedRef = useRef(blockedCount)
   useEffect(() => {
     const prev = prevBlockedRef.current
     prevBlockedRef.current = blockedCount
     if (blockedCount > prev) fireAlert()
-    else if (blockedCount === 0 && prev > 0) fireCelebrate() // a real blocker cleared → relief
-  }, [blockedCount, fireAlert, fireCelebrate])
+  }, [blockedCount, fireAlert])
+  const episodeRef = useRef(NO_BLOCKED_EPISODE)
+  useEffect(() => {
+    episodeRef.current = stepBlockedEpisode(episodeRef.current, useOfficeStore.getState().externalStatus)
+    if (episodeRef.current.relief) fireCelebrate()
+  }, [blockedIds, fireCelebrate])
   // keep the latest blocked-agent position handy for the run-to-desk effect (below, after pos exists)
   const blockedPosRef = useRef(blockedAgentPos)
   useEffect(() => { blockedPosRef.current = blockedAgentPos }, [blockedAgentPos])

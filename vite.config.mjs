@@ -6,7 +6,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { normalizePost, nextSeq, VALID_ROLES, VALID_STATUSES } from './src/utils/statusContract.mjs'
-import { scanAndMerge, getSessionStats, resolveProjectRoot, readPackagedHookVersion, STALE_MS, projectMatcher, latestHookSeq } from './src/server/scanSessions.mjs'
+import { scanAndMerge, getSessionStats, resolveProjectRoot, readPackagedHookVersion, readRegularFile, STALE_MS, projectMatcher, latestHookSeq } from './src/server/scanSessions.mjs'
+import { SSE_HEARTBEAT_MS, maxSseClients, closeUnreadRequest } from './src/server/transport.mjs'
 import { startStatusSweep } from './src/server/sweepStatusDir.mjs'
 import { startAntigravityWatcher } from './src/server/antigravityWatcher.mjs'
 import { publicStatusJson } from './src/server/publicStatus.mjs'
@@ -186,6 +187,7 @@ function officeStatusPlugin() {
 
   // SSE clients — receives pushes from both POST updates and file-watcher events
   const sseClients = new Set()
+  const MAX_SSE_CLIENTS = maxSseClients()
 
   function broadcastSSE(merged) {
     if (sseClients.size === 0) return
@@ -227,13 +229,16 @@ function officeStatusPlugin() {
       })
       process.once('SIGTERM', stopAntigravity)
       process.once('exit', stopAntigravity)
-      server.middlewares.use('/api/status', (req, res, next) => {
-        // Pass sub-paths (e.g. /stream) to their own handlers registered below.
-        // Gate on pathname only — connect strips the mount prefix so /api/status?t=1
-        // arrives as req.url === '/?t=1'. Comparing req.url directly to '/' would fail
-        // for any query string. Split on '?' and compare path segment only.
-        const statusPathname = req.url ? req.url.split('?')[0] : '/'
-        if (statusPathname !== '/') { next(); return }
+      // Exact paths, as in server.mjs: Connect's own mount matching is a case-blind prefix match.
+      const route = (pathname, handler) => server.middlewares.use((req, res, next) => {
+        let requested = null
+        try { requested = new URL(req.url, 'http://x').pathname } catch { /* not an API path: Vite answers */ }
+        if (requested !== pathname) return next()
+        closeUnreadRequest(req, res)
+        handler(req, res)
+      })
+
+      route('/api/status', (req, res) => {
         res.setHeader('Content-Type', 'application/json')
         res.setHeader('Cache-Control', 'no-cache')
         res.setHeader('X-Content-Type-Options', 'nosniff')
@@ -351,7 +356,7 @@ function officeStatusPlugin() {
       // SSE push: GET /api/status/stream
       // Clients receive an immediate snapshot then pushed updates on every hook write
       // or API POST — no polling needed when connected.
-      server.middlewares.use('/api/status/stream', (req, res) => {
+      route('/api/status/stream', (req, res) => {
         res.setHeader('X-Content-Type-Options', 'nosniff')
         const allowedSse = getAllowedOriginHeader(req.headers.origin, apiConfig)
         if (allowedSse) res.setHeader('Access-Control-Allow-Origin', allowedSse)
@@ -367,6 +372,11 @@ function officeStatusPlugin() {
           res.statusCode = 204; res.end(); return
         }
         if (req.method !== 'GET') { res.setHeader('Allow', 'GET'); res.statusCode = 405; res.end(); return }
+        if (sseClients.size >= MAX_SSE_CLIENTS) {
+          res.statusCode = 503
+          res.end('Too many concurrent SSE clients. Set OFFICE_MAX_SSE_CLIENTS to raise the limit.')
+          return
+        }
         res.setHeader('Content-Type', 'text/event-stream')
         res.setHeader('Cache-Control', 'no-cache')
         res.setHeader('X-Accel-Buffering', 'no')  // disable Nginx response buffering
@@ -442,7 +452,7 @@ function officeStatusPlugin() {
         for (const client of [...sseClients]) {
           try { client.write(':heartbeat\n\n') } catch { sseClients.delete(client) }
         }
-      }, 30_000)
+      }, SSE_HEARTBEAT_MS)
       if (sseHeartbeat.unref) sseHeartbeat.unref()
       if (server.httpServer) {
         server.httpServer.on('close', () => clearInterval(sseHeartbeat))
@@ -476,7 +486,7 @@ function officeStatusPlugin() {
         'incident-resolved': [{ role: 'ops', status: 'done',    label: '✅ Incident resolved' }],
       }
 
-      server.middlewares.use('/api/lang', (req, res) => {
+      route('/api/lang', (req, res) => {
         res.setHeader('Content-Type', 'application/json')
         res.setHeader('Cache-Control', 'no-store')
         res.setHeader('X-Content-Type-Options', 'nosniff')
@@ -572,7 +582,7 @@ function officeStatusPlugin() {
       //
       // Custom: { "event": "custom", "role": "qa", "status": "blocked", "label": "❌ flaky test" }
 
-      server.middlewares.use('/api/event', (req, res) => {
+      route('/api/event', (req, res) => {
         res.setHeader('Content-Type', 'application/json')
         res.setHeader('Cache-Control', 'no-store')
         res.setHeader('X-Content-Type-Options', 'nosniff')
@@ -687,7 +697,7 @@ function officeStatusPlugin() {
         })
       })
 
-      server.middlewares.use('/api/health', (req, res) => {
+      route('/api/health', (req, res) => {
         res.setHeader('Content-Type', 'application/json')
         res.setHeader('Cache-Control', 'no-store')
         res.setHeader('X-Content-Type-Options', 'nosniff')
@@ -769,7 +779,7 @@ function fileWatcherFallbackPlugin() {
       for (const f of hookFiles) {
         if (!/^office-status-.+\.json$/.test(f)) continue
         try {
-          const d = JSON.parse(fs.readFileSync(path.join(hookDir, f), 'utf-8'))
+          const d = JSON.parse(readRegularFile(path.join(hookDir, f)))
           if (!d._cwd && d.source !== 'file-watcher' && d._seq && now - parseInt(d._seq, 10) < HOOK_ACTIVE_MS) return
         } catch {}  // file may have been deleted/truncated between readdir and read
       }
@@ -780,7 +790,7 @@ function fileWatcherFallbackPlugin() {
     // it actually went stale, since prod (server.mjs) has no fallback at all and simply leaves
     // such a status in place until the real stale window elapses.
     try {
-      const existing = JSON.parse(fs.readFileSync(statusPath, 'utf-8'))
+      const existing = JSON.parse(readRegularFile(statusPath))
       if (existing.source && existing.source !== 'file-watcher' && existing._seq
           && now - parseInt(existing._seq, 10) < FALLBACK_PROTECT_MS) return
     } catch {}

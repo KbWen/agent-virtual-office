@@ -18,7 +18,7 @@ This spec is the §4.4 DSoT. Design decided by a 4-lens office/management-sim ga
 
 ## Honest reframe (why this is NOT a "review queue")
 
-The only per-agent "waiting" signal AVO owns is `status === 'awaiting-approval'`, which `idleGapInfer.js` **infers** from `blocked` + no update for 90s (a heuristic "probably sitting at a human/permission prompt", NOT a confirmed "submitted for review" hook event). Therefore (panel-unanimous honesty guards):
+The only per-agent "waiting" signal AVO owns is `status === 'awaiting-approval'`, which a tool's permission or question event reports; it is NOT a confirmed "submitted for review" event, and elapsed time no longer infers it (changed 2026-12-23: signal-lifecycle-compatibility). Therefore (panel-unanimous honesty guards):
 
 - **No "queue / tickets / N jobs" framing** — that over-claims a review-submission semantic the signal doesn't prove.
 - Copy = the EXISTING **"waiting on you"** string (`chat.teamBlocked`, en + zh-TW) — never "blocked", "in review", or "overdue".

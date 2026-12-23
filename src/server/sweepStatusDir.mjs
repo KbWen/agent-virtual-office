@@ -1,12 +1,14 @@
 /**
  * Stale-file sweep over the status dir, shared by server.mjs and vite.config.mjs.
  *
- * Only the tool's own file names, directly inside the dir, are ever removed, and age is
- * decided by mtime alone so no file is read. `office-status.json` is never removed.
+ * Only the tool's own file names, directly inside the dir, are ever removed. Age is decided by
+ * mtime alone, except for the Google adapters' writer locks, which are read to find out whether
+ * their writer is gone. `office-status.json` is never removed.
  */
 
 import fs from 'node:fs'
 import path from 'node:path'
+import { forgetAbsentLocks, inspectLock, recoverOrphanLock } from './writerLock.mjs'
 
 const PRUNE_AGE_MS = 3_600_000
 const TMP_AGE_MS = 600_000
@@ -21,7 +23,12 @@ const RULES = [
   // quiet for hours (open approval, long tool) and the hook drops its later events without
   // the state file, so only week-old orphans are removed.
   [/^\.office-status-codex-hook-[0-9a-f]{24}\.(?:state|lock)$/, CODEX_ORPHAN_AGE_MS],
+  // Temp files of a Gemini or Antigravity writer that was killed between write and rename.
+  [/^office-status-gemini-[0-9a-f]{24}\.json\.\d+\.[0-9a-f]{16}\.tmp$/, TMP_AGE_MS],
+  [/^office-status-antigravity-[0-9a-f]{24}\.json\.tmp-[0-9a-f-]{36}$/, TMP_AGE_MS],
 ]
+const WRITER_LOCK = /^office-status-(?:gemini-[0-9a-f]{24}\.json\.lock|antigravity-[0-9a-f]{24}\.json\.antigravity-lock)$/
+const LOCK_CLAIM = /^(office-status-(?:gemini|antigravity)-[0-9a-f]{24}\.json\.(?:antigravity-)?lock)\.reclaim-([0-9a-f]{16})-\d+$/
 
 const logged = new Set()
 function warnOnce(action, err) {
@@ -40,9 +47,21 @@ export function sweepStatusDir(dir, now = Date.now()) {
     if (err.code !== 'ENOENT') warnOnce('list the status dir', err)
     return 0
   }
+  forgetAbsentLocks(dir, files)
   let removed = 0
   for (const file of files) {
-    const rule = RULES.find(([pattern]) => pattern.test(file))
+    if (WRITER_LOCK.test(file)) {
+      const lock = path.join(dir, file)
+      if (inspectLock(lock) && recoverOrphanLock(lock)) removed++
+      continue
+    }
+    const claim = LOCK_CLAIM.exec(file)
+    if (claim) {
+      // Garbage once the lock instance it names is gone; until then recoverOrphanLock owns it.
+      const lock = inspectLock(path.join(dir, claim[1]))
+      if (lock === false || lock?.generation === claim[2]) continue
+    }
+    const rule = claim ? [LOCK_CLAIM, -Infinity] : RULES.find(([pattern]) => pattern.test(file))
     if (!rule) continue
     const full = path.join(dir, file)
     try {

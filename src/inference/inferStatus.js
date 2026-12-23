@@ -117,7 +117,9 @@ export function sanitizeTokens(t) {
 // Each entry must have string id + string parentRole (must be one of the 8 VALID_ROLES) +
 // optional string label. Caps at 64 entries. Returns the validated array (may be empty),
 // or undefined when the field is absent (not an array at all).
-export function sanitizeHelpers(raw) {
+// parentId (which session's lead) is kept only for `trusted` API/SSE payloads, where the server
+// derived it; a browser message cannot claim one.
+export function sanitizeHelpers(raw, trusted = false) {
   if (raw === undefined) return undefined
   if (!Array.isArray(raw)) return undefined
   return raw
@@ -125,11 +127,15 @@ export function sanitizeHelpers(raw) {
       && typeof h.id === 'string' && h.id.length > 0
       && typeof h.parentRole === 'string' && VALID_ROLES.includes(h.parentRole))
     .slice(0, 64)
-    .map(h => ({
-      id: h.id.slice(0, CAP),
-      parentRole: h.parentRole,
-      label: typeof h.label === 'string' ? h.label.slice(0, CAP) : undefined,
-    }))
+    .map(h => {
+      const parentId = trusted ? sanitizeRoleId(h.parentId) : null
+      return {
+        id: h.id.slice(0, CAP),
+        parentRole: h.parentRole,
+        ...(parentId?.endsWith(`~${h.parentRole}`) ? { parentId } : {}),
+        label: typeof h.label === 'string' ? h.label.slice(0, CAP) : undefined,
+      }
+    })
 }
 
 /**
@@ -179,7 +185,7 @@ export function normalizeStatusMessage(raw, transportContext = null) {
       // Subagent helper-huddle: validate helpers array — each entry must have string id,
       // string parentRole (one of the 8 base roles), and optional string label.
       // Capped at 64 entries; malformed array or wrong parentRole → omit the field entirely.
-      helpers: sanitizeHelpers(raw.helpers),
+      helpers: sanitizeHelpers(raw.helpers, transportContext?.[API_TRANSPORT] === true),
     }
     if (validated.source === undefined) delete validated.source
     if (validated.mood === undefined) delete validated.mood

@@ -94,7 +94,7 @@ A fresh independent `/review` returned NOT READY. F1/F2/F4 were PROVEN; F3 was P
 - **LOW-1 (accuracy)**: reworded "mirrors Vite" → "modeled on (not identical to) Vite" everywhere it appeared (`server.mjs`, this spec, `DEPLOYMENT.md`), since AVO's allowlist genuinely differs: it supports a leading-dot suffix entry (`.example.com` matches the bare suffix AND any subdomain) and strips a trailing `:port` from env entries (both tested in the "F3 round 2" block). Also made an explicit, documented decision on a missing `Host` header: **allowed through** — an HTTP/1.1 request without `Host` never reaches our code at all (Node's own parser 400s it first per RFC 7230), and an HTTP/1.0 request without `Host` does reach `isAllowedHost`, where it is allowed because a DNS-rebinding attack requires the *browser* to send an attacker-chosen `Host`; an absent one can't be part of that attack. Both paths are tested.
 - **LOW-2 (doc drift)**: corrected this file's stated test/file counts (2525/134 → 2529/135) and added the missing `tests/sseSocketTimeoutGuard.test.js` to Target Files above.
 - **LOW-3 (test isolation)**: `tests/serverCrashHardening.test.js`'s spawned child now sets `OFFICE_STATUS_DIR` to the temp dir explicitly (an inherited value previously could have pointed it at the developer's real status dir) and clears `OFFICE_ALLOWED_HOSTS` (an inherited value could have silently widened the F3 403 assertions).
-- **LOW-4 (advisory — SSE client cap)**: with the per-socket idle timeout disabled for SSE (F2), concurrent SSE connections had no ceiling. Added `OFFICE_MAX_SSE_CLIENTS` (default 500) — beyond it, new `/api/status/stream` connections get `503` instead of being accepted. Tested in `tests/sseClientCap.test.js` (spawns with a cap of 3 to keep the test fast; red→green and mutation-checked).
+- **LOW-4 (advisory — SSE client cap)**: with the per-socket idle timeout disabled for SSE (F2), concurrent SSE connections had no ceiling. Added `OFFICE_MAX_SSE_CLIENTS` (default 500) — beyond it, new `/api/status/stream` connections get `503` instead of being accepted, on `server.mjs` and on the Vite dev server (changed 2026-12-23: the dev server, which is the default LAN launcher, had no cap). Tested in `tests/sseClientCap.test.js` (spawns with a cap of 3 to keep the test fast; red→green and mutation-checked).
 
 ### Review Remediation (round 3, same day)
 
@@ -243,3 +243,16 @@ Official patch: https://github.com/vitejs/vite/releases/tag/v8.2.4; advisories a
 - The sample `nginx.conf` serves `/api/status/stream` from an exact location: HTTP/1.1, no
   buffering, 1 h read timeout, the same rate limit, and no `add_header` of its own.
 - `DEPLOYMENT.md` lists every `OFFICE_*` variable the code reads, with its default.
+
+## Server boundaries and transport parity — 2026-12-23
+
+Applies to `server.mjs` and the Vite dev server unless one is named.
+
+1. `server.mjs` serves `dist/` when it is reached through a symlink or junction: the root and the target are resolved the same way, on each request, so a rebuilt or repointed `dist/` keeps working. A target that resolves outside the root is refused.
+2. A status-directory watcher `error` does not end `server.mjs`: it logs one warning without paths and re-arms at most 5 times (1, 2, 4, 8, 16 s), counted anew once it has worked for a minute. A removed status directory is created and watched again the same way. Clients keep polling.
+3. A status file is read only when it is a regular file of at most 1 MiB (the largest a producer can write is about 150 KB), checked on the opened handle; anything else is skipped and the other sessions stay visible. Symlinked status files and a symlinked status directory are followed. The same reader covers the `.git`/`commondir` pointers (8 KiB) and the dev file-watcher fallback.
+4. A response sent while the request body is still arriving (413, 403, 401, 429) is followed by a 2 s drain, then the connection is closed.
+5. The SSE heartbeat is 15 s (changed 2026-12-23: the dev server sent it every 30 s, the sample proxy's read timeout).
+6. API routes match the exact, case-sensitive path (changed 2026-12-23: the dev server also answered `/api/health/foo`, `/API/health` and a trailing slash).
+7. A failed `/api/health` read answers `500`; the server keeps running.
+8. `server.mjs` closes connections that never sent a request (a browser's preconnect) when it is told to stop, so it does not wait out the 10 s limit and exit with code 1.
