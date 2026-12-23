@@ -626,3 +626,37 @@ describe('AC-14 /api/health parity between the dev server and server.mjs', () =>
     }
   }, 45_000)
 })
+
+// ─── Writer side of AVO-250: no fallback write while this project has a current session ───
+
+describe('fallback writer and current hook sessions', () => {
+  async function editWithHookSession({ sameProject, ageMs }) {
+    const project = mkdtempTracked('avo-dev-parity-project-')
+    const { tempStatus, tempRoot } = await bootDevServer({ OFFICE_PROJECT_ROOT: project })
+    writeFileSync(join(tempStatus, 'office-status-session.json'), JSON.stringify({
+      _seq: String(Date.now() - ageMs),
+      _cwd: sameProject ? project : mkdtempTracked('avo-dev-parity-other-'),
+      type: 'office-status',
+      source: 'claude-cli',
+      agents: [{ role: 'dev', status: 'awaiting-approval' }],
+    }))
+    const scratchFile = join(tempRoot, 'edited.jsx')
+    writeFileSync(scratchFile, '// scratch\n')
+    await new Promise((r) => setTimeout(r, 300))
+    appendFileSync(scratchFile, '// edit\n')
+    await new Promise((r) => setTimeout(r, 2000))
+    return existsSync(join(tempStatus, 'office-status.json'))
+  }
+
+  it('writes nothing while a session of this project is inside the stale window', async () => {
+    expect(await editWithHookSession({ sameProject: true, ageMs: 30_000 })).toBe(false)
+  }, 25_000)
+
+  it('writes again once that session has expired', async () => {
+    expect(await editWithHookSession({ sameProject: true, ageMs: 301_000 })).toBe(true)
+  }, 25_000)
+
+  it('is not blocked by another project\'s session that is active right now', async () => {
+    expect(await editWithHookSession({ sameProject: false, ageMs: 1_000 })).toBe(true)
+  }, 25_000)
+})
