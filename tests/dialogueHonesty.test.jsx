@@ -173,16 +173,15 @@ describe('HON-1: real status owns pose and bubble', () => {
     expect(src).toContain('realStatusStamp(store, id) === pending.stamp')
     expect(src).toContain('isUntrackedIdle(s, targetId) && realStatusStamp(s, targetId) === targetStamp')
     expect(src).toContain('const targetId = socialPick?.targetId')
-    expect(src).not.toMatch(/scheduleDeferred\(\(\) => [^\n]*clearBubble\(/)
+    expect(src).not.toMatch(/clearBubble\([^,)\n]*\)/)  // a clear must name the bubble it belongs to
   })
 
-  it('a delayed bubble clear leaves a newer bubble alone', async () => {
-    const { clearBubbleIfStill } = await import('../src/components/AgentCharacter.jsx')
+  it('a delayed bubble clear leaves a newer bubble alone', () => {
     apply([{ agentId: 'dev', status: 'blocked', task: 'Bash' }])
-    const real = dev().bubble
-    clearBubbleIfStill('dev', 'an older ambient line')
-    expect(dev().bubble).toBe(real)
-    clearBubbleIfStill('dev', real)
+    const real = dev()
+    store().clearBubble('dev', real.bubbleId - 1)
+    expect(dev().bubble).toBe(real.bubble)
+    store().clearBubble('dev', real.bubbleId)
     expect(dev().bubble).toBeNull()
   })
 })

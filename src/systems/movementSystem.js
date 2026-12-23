@@ -727,6 +727,7 @@ export function needsLocationChange(behaviorId) {
 // (the separation contract is the visual ellipse below, not a circular MIN_AGENT_DIST — that
 // constant was removed in AVO-184 as it had no remaining consumers.)
 import { OBSTACLE_PUSH_PX, CORRIDOR_JITTER, DOOR_JITTER } from './constants.js'
+import { queuedDestinations } from './doorClaims.js'
 
 // Get all other agents' claimed standing spots. Resolution order matters (forensic
 // capture 2026-06-10, RC-3 "leg-target blindness"): `targetPosition` is only the CURRENT
@@ -734,7 +735,7 @@ import { OBSTACLE_PUSH_PX, CORRIDOR_JITTER, DOOR_JITTER } from './constants.js'
 // picker that read targetPosition saw A "at the corridor" and happily claimed A's actual
 // landing spot. `journeyTarget` (published by AgentCharacter at walk start, cleared on
 // arrival/abort) is the walk's END — the spot A will actually occupy.
-function getOccupiedPositions(agentId, allAgents) {
+function getOccupiedPositions(agentId, allAgents, doorTraffic) {
   const positions = []
   if (!allAgents) return positions
   // Iterate keys directly — Object.entries() allocates an array of [id,agent]
@@ -745,6 +746,7 @@ function getOccupiedPositions(agentId, allAgents) {
     const pos = agent.journeyTarget || agent.targetPosition || agent.position
     if (pos) positions.push(pos)
   }
+  positions.push(...queuedDestinations(doorTraffic, new Set([agentId])))
   return positions
 }
 
@@ -806,10 +808,10 @@ export function avoidOverlap(pos, occupied, maxAttempts = 8) {
   return clampToFloor({ x, y })  // degraded fallback (matches the old code's last-resort behavior)
 }
 
-export function resolveClaimAwareHomePosition(agentId, allAgents) {
+export function resolveClaimAwareHomePosition(agentId, allAgents, doorTraffic) {
   const home = HOME_POSITIONS[agentId] || null
   if (!home) return null
-  const occupied = getOccupiedPositions(agentId, allAgents)
+  const occupied = getOccupiedPositions(agentId, allAgents, doorTraffic)
   if (!occupied.some(o => visuallyOverlapping(home, o))) return home
   return avoidOverlap(home, occupied)
 }
@@ -836,7 +838,7 @@ export function pickSocialTarget(agentId, allAgents) {
   return { targetId, position }
 }
 
-export function getTargetForBehavior(agentId, behaviorId, allAgents, socialTargetOverride = null) {
+export function getTargetForBehavior(agentId, behaviorId, allAgents, socialTargetOverride = null, doorTraffic = null) {
   // Lazily resolve the occupied-positions list — getOccupiedPositions scans every
   // agent and allocates an array. The MOST common case is a desk/work behavior
   // (the `work` category carries 65% of the weight in behaviorEngine, and all of
@@ -846,7 +848,7 @@ export function getTargetForBehavior(agentId, behaviorId, allAgents, socialTarge
   // was discarded for the majority path. Compute it only when a branch needs it.
   let _occupied = null
   const occupiedPositions = () => {
-    if (_occupied === null) _occupied = getOccupiedPositions(agentId, allAgents)
+    if (_occupied === null) _occupied = getOccupiedPositions(agentId, allAgents, doorTraffic)
     return _occupied
   }
 
@@ -895,7 +897,7 @@ export function getTargetForBehavior(agentId, behaviorId, allAgents, socialTarge
   // agent currently claims it. Soak caught owners walking back into occupied
   // desks and visibly stacking beside the stander for several seconds.
   const waypointKey = BEHAVIOR_LOCATIONS[behaviorId]
-  if (waypointKey === undefined) return resolveClaimAwareHomePosition(agentId, allAgents)
+  if (waypointKey === undefined) return resolveClaimAwareHomePosition(agentId, allAgents, doorTraffic)
 
   const base = WAYPOINTS[waypointKey] || HOME_POSITIONS[agentId]
   if (!base) return null

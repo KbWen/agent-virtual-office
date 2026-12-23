@@ -748,8 +748,9 @@ function fireInteractionReaction(store, eventId) {
   const line = eventBubble(INTERACTION_BUBBLE_KEY[eventId])
   if (!line) return
   s.setAgentBehavior(reactorId, agent.behavior, agent.expression, line)
+  const painted = store.getState().agents[reactorId].bubbleId
   let t
-  t = setTimeout(() => { store.getState().clearBubble(reactorId); interactiveDeregTimers.delete(t) }, 2600)
+  t = setTimeout(() => { store.getState().clearBubble(reactorId, painted); interactiveDeregTimers.delete(t) }, 2600)
   interactiveDeregTimers.add(t)
 }
 
@@ -1048,7 +1049,7 @@ export function startOfficeLife(store) {
           // Only revert agents this handler made drowsy that are still drowsy and
           // not now in a group event — never clobber a group event or an organic 'tired'.
           if (a && !a.inGroupEvent && a.expression === 'tired') {
-            s.setAgentBehavior(id, a.behavior, 'normal', null)
+            s.setAgentBehavior(id, a.behavior, 'normal', null, { keepBubble: true })
           }
         })
       }, 30000)

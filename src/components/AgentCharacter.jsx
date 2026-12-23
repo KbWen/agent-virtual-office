@@ -7,6 +7,7 @@ import { fitText, textMeasure } from '../utils/measureText'
 import { BlockedReasonBadge } from './blockedReasonBadge'
 import { recurringInfo } from '../systems/recurringFailure'
 import { selectVisibleBubbles, BUBBLE_VISIBLE_CAP } from '../systems/bubbleVisibility.js'
+import { queuedDestinations } from '../systems/doorClaims.js'
 import { stepWalkFrame } from '../systems/walkFrame.js'
 import { WALK_SPEED, WALK_FRAME_INTERVAL, BEHAVIOR_STUCK_RETRIES, BEHAVIOR_STUCK_RETRY_MS, WATCHDOG_INTERVAL, WATCHDOG_TIMEOUT, shouldSkipBehaviorWatchdog, keepsOwnBehavior, realStatusStamp, isUntrackedIdle, BLOCKED_FAMILY } from '../systems/constants.js'
 import BehaviorBubble, { shouldFlipBubbleBelow, isSpeakerOnScreen } from './BehaviorBubble'
@@ -90,12 +91,6 @@ export function scheduleRemovedWalkAbort(isUnmountedRef, position, abort) {
   })
 }
 
-// A delayed clear removes only the line it was queued for, never a newer (real) one.
-export function clearBubbleIfStill(agentId, bubble) {
-  const s = useOfficeStore.getState()
-  if (s.agents[agentId]?.bubble === bubble) s.clearBubble(agentId)
-}
-
 // Keyboard on a focused agent: Enter = click (inspector + poke), Space = poke only. A held key
 // acts once per press; its auto-repeats are swallowed so they neither re-poke nor scroll the page.
 export function agentKeyAction(e) {
@@ -104,9 +99,9 @@ export function agentKeyAction(e) {
   return e.key === 'Enter' ? 'click' : 'poke'
 }
 
-export function collectArrivalNudgeClaims(agents, id) {
+export function collectArrivalNudgeClaims(agents, id, doorTraffic) {
   const blockers = []
-  const claims = []
+  const claims = queuedDestinations(doorTraffic, new Set([id]))
   for (const oid of Object.keys(agents || {})) {
     if (oid === id) continue
     const other = agents[oid]
@@ -961,6 +956,8 @@ function AgentCharacter({ agent }) {
     const pending = pendingDoorJourneyRef.current
     if (pending && canceledJourneyIds.includes(pending.journeyId)) {
       pendingDoorJourneyRef.current = null
+      pendingBehaviorRef.current = null  // its walk will not happen, so neither does the label
+      socialTargetRef.current = null
       if (agentState?.inGroupEvent) lastGroupTargetRef.current = null
     }
     useOfficeStore.getState().acknowledgeAgentDoorCancellations(id, canceledJourneyIds)
@@ -1170,7 +1167,7 @@ function AgentCharacter({ agent }) {
     if (journey.doorIds.length > 0) {
       if (!journeyId && prior?.requestKey === requestKey) journeyId = prior.journeyId
       if (!journeyId) journeyId = createDoorJourneyId(id)
-      const status = store.requestAgentDoorClaims(id, journeyId, journey.doorIds)
+      const status = store.requestAgentDoorClaims(id, journeyId, journey.doorIds, Date.now(), destination)
       if (status !== 'granted') {
         const pending = {
           destination,
@@ -1214,6 +1211,11 @@ function AgentCharacter({ agent }) {
     return 'started'
   }, [id, scheduleDeferred, startWalkTo])
 
+  const clearBubbleLater = useCallback((targetId, ms) => {
+    const painted = useOfficeStore.getState().agents[targetId]?.bubbleId
+    scheduleDeferred(() => useOfficeStore.getState().clearBubble(targetId, painted), ms)
+  }, [scheduleDeferred])
+
   // Handle arriving at a waypoint
   const onWaypointReached = useCallback(() => {
     const store = useOfficeStore.getState()
@@ -1256,9 +1258,7 @@ function AgentCharacter({ agent }) {
           if (realStatusStamp(store, id) === pending.stamp) {
             store.setAgentBehavior(id, pending.behaviorId, pending.expression, pending.bubble)
             // Clear bubble after a while
-            if (pending.bubble) {
-              scheduleDeferred(() => clearBubbleIfStill(id, pending.bubble), Math.min(pending.duration * 0.5, 4000))
-            }
+            if (pending.bubble) clearBubbleLater(id, Math.min(pending.duration * 0.5, 4000))
           }
         }
       }
@@ -1301,7 +1301,7 @@ function AgentCharacter({ agent }) {
       const me = s2.agents[id]
       if (me && !me.inGroupEvent && nudgeCountRef.current === 0 && visualPosRef.current) {
         const myPos = visualPosRef.current
-        const { blockers, claims } = collectArrivalNudgeClaims(s2.agents, id)
+        const { blockers, claims } = collectArrivalNudgeClaims(s2.agents, id, s2.doorTraffic)
         if (blockers.some(p => visuallyOverlapping(myPos, p))) {
           const nudged = avoidOverlap({ x: myPos.x, y: myPos.y }, claims)
           const clear = claims.every(p => !visuallyOverlapping(nudged, p))
@@ -1318,7 +1318,7 @@ function AgentCharacter({ agent }) {
         }
       }
     }
-  }, [beginJourney, id, scheduleDeferred, startRaf])
+  }, [beginJourney, clearBubbleLater, id, scheduleDeferred, startRaf])
 
   // Keep ref in sync
   onWaypointReachedRef.current = onWaypointReached
@@ -1328,7 +1328,7 @@ function AgentCharacter({ agent }) {
     const current = visualPosRef.current
     if (!HOME_POSITIONS[id] || !current) return
     const store = useOfficeStore.getState()
-    const home = resolveClaimAwareHomePosition(id, store.agents)
+    const home = resolveClaimAwareHomePosition(id, store.agents, store.doorTraffic)
     if (!home) return
     store.clearReturnHomeIntent(id)
     if (Math.hypot(current.x - home.x, current.y - home.y) < 5) return
@@ -1405,7 +1405,7 @@ function AgentCharacter({ agent }) {
       // would walk to B while facing A).
       const isSocialBehavior = SOCIAL_BEHAVIORS.has(next.behaviorId)
       const socialPick = isSocialBehavior ? pickSocialTarget(id, store.agents) : null
-      const destination = getTargetForBehavior(id, next.behaviorId, store.agents, socialPick)
+      const destination = getTargetForBehavior(id, next.behaviorId, store.agents, socialPick, store.doorTraffic)
       let willWalk = false
       if (destination && visualPosRef.current) {
         const current = visualPosRef.current
@@ -1438,7 +1438,7 @@ function AgentCharacter({ agent }) {
         store.setAgentBehavior(id, next.behaviorId, next.expression, next.bubble)
         // Clear bubble after a while
         if (next.bubble) {
-          scheduleDeferred(() => clearBubbleIfStill(id, next.bubble), Math.min(next.duration * 0.5, 4000))
+          clearBubbleLater(id, Math.min(next.duration * 0.5, 4000))
         }
         // L2 focusAnchor (spec living-office-events.md): a STATIONARY, UNTRACKED agent orients toward
         // the hottest live desk — the room "turns toward where the real work is" (honest; orientation
@@ -1464,9 +1464,8 @@ function AgentCharacter({ agent }) {
             // Nor for one with a real status, or whose status changed since the send.
             if (!keepsOwnBehavior(s.agents[targetId])) {
               if (isUntrackedIdle(s, targetId) && realStatusStamp(s, targetId) === targetStamp) {
-                const line = eventBubble('handoff-received')
-                s.setAgentBehavior(targetId, 'reading-screen', 'normal', line)
-                scheduleDeferred(() => clearBubbleIfStill(targetId, line), 3000)
+                s.setAgentBehavior(targetId, 'reading-screen', 'normal', eventBubble('handoff-received'))
+                clearBubbleLater(targetId, 3000)
               }
             }
           }, 1500)
@@ -1478,7 +1477,7 @@ function AgentCharacter({ agent }) {
 
     // ALWAYS schedule next — even if an error occurred above
     timerRef.current = setTimeout(doSchedule, nextDelay)
-  }, [beginJourney, id, scheduleDeferred])
+  }, [beginJourney, clearBubbleLater, id, scheduleDeferred])
 
   // Watch for group event movement targets
   useEffect(() => {
@@ -1501,22 +1500,29 @@ function AgentCharacter({ agent }) {
     lastGroupTargetRef.current = gt
     const current = visualPosRef.current
     const sameSpot = Math.abs(current.x - gt.x) < 5 && Math.abs(current.y - gt.y) < 5
-    if (!sameSpot) {
-      const journey = calculateJourney(current, gt)
-      if (journey.waypoints.length > 0) {
-        // Group event hijacks the walk — clear any pending social facing (R1: group event owns behavior)
-        socialTargetRef.current = null
-        if (movingRef.current) {
-          const store = useOfficeStore.getState()
-          store.abortAgentMovement(id, current, activeDoorJourneyRef.current)
-          activeDoorJourneyRef.current = null
-          movingRef.current = false
-          pathRef.current = []
-          if (hasRafHandle(rafRef.current)) { cancelAnimationFrame(rafRef.current); rafRef.current = null }
-          setIsWalking(false)
+    const journey = sameSpot ? null : calculateJourney(current, gt)
+    if (sameSpot || journey.waypoints.length > 0) {
+      // Group event hijacks the walk — clear any pending social facing (R1: group event owns behavior)
+      socialTargetRef.current = null
+      // Staying put also ends the old walk: let go of its queued claim and stop one in flight.
+      if (sameSpot) {
+        pendingBehaviorRef.current = null
+        const pending = pendingDoorJourneyRef.current
+        if (pending) {
+          useOfficeStore.getState().releaseAgentDoorClaims(id, pending.journeyId)
+          pendingDoorJourneyRef.current = null
         }
-        beginJourney({ destination: gt, journey, kind: 'group' })
       }
+      if (movingRef.current) {
+        const store = useOfficeStore.getState()
+        store.abortAgentMovement(id, current, activeDoorJourneyRef.current)
+        activeDoorJourneyRef.current = null
+        movingRef.current = false
+        pathRef.current = []
+        if (hasRafHandle(rafRef.current)) { cancelAnimationFrame(rafRef.current); rafRef.current = null }
+        setIsWalking(false)
+      }
+      if (!sameSpot) beginJourney({ destination: gt, journey, kind: 'group' })
     }
   }, [agentState?.groupTarget, beginJourney, id, visualReady])
 
