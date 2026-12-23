@@ -352,14 +352,23 @@ export function inferFromParams() {
 
   if (!command && !phase && !active) return null
 
-  return normalizeStatusMessage({
+  return fromBrowser(normalizeStatusMessage({
     type: 'office-vibe',
     agent: active || null,
     command: command || null,
     phase: phase || null,
     source: params.get('source') || null,
     workflow,
-  })
+  }))
+}
+
+// Source names that belong to local producers. A browser channel cannot prove it is one, and a
+// claimed hook source with a future _seq would get real hook updates dropped as stale.
+const PRODUCER_SOURCES = new Set(['claude-cli', 'codex-cli', 'gemini-cli', 'antigravity', 'multi-session', 'file-watcher'])
+
+function fromBrowser(msg, fallbackSource = 'external') {
+  if (msg && PRODUCER_SOURCES.has(msg.source)) msg.source = fallbackSource
+  return msg
 }
 
 // ─── postMessage listener (artifact/embedded) ──────────────────────────
@@ -372,7 +381,7 @@ function listenForStatusUpdates(callback) {
     const sameOrigin = event.origin === window.location.origin
     const fromParent = event.source === window.parent
     if (!sameOrigin && !fromParent) return
-    const msg = normalizeStatusMessage(event.data)
+    const msg = fromBrowser(normalizeStatusMessage(event.data))
     if (msg) callback(msg)
   }
   window.addEventListener('message', handler)
@@ -385,7 +394,7 @@ function listenBroadcastChannel(callback) {
   if (typeof BroadcastChannel === 'undefined') return () => {}
   const bc = new BroadcastChannel('agent-office')
   bc.onmessage = (e) => {
-    const msg = normalizeStatusMessage(e.data)
+    const msg = fromBrowser(normalizeStatusMessage(e.data))
     if (msg) callback(msg)
   }
   return () => bc.close()
@@ -427,7 +436,7 @@ function startPolling(callback, intervalMs = 2000) {
     const sig = _globalPayloadSig(copy)
     if (sig !== lastSig) {
       lastSig = sig
-      const msg = normalizeStatusMessage(copy)
+      const msg = fromBrowser(normalizeStatusMessage(copy))
       if (msg) callback(msg)
     }
   }, intervalMs)
@@ -788,7 +797,7 @@ export function buildHashStatusMessage(hash) {
 
 function listenHashChanges(callback) {
   function parseHash() {
-    return buildHashStatusMessage(window.location.hash)
+    return fromBrowser(buildHashStatusMessage(window.location.hash), 'hash-bridge')
   }
 
   // Check initial hash

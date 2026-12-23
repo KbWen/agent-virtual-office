@@ -2,7 +2,8 @@
  * Agent Virtual Office — Bridge Script
  *
  * Inject this into any page to send status updates to the Virtual Office.
- * Works cross-tab via BroadcastChannel (same origin) or cross-origin via postMessage.
+ * Works cross-tab via BroadcastChannel (same origin), and posts to a parent frame only when
+ * that parent has the same origin. Loading a URL with a query never sends anything.
  *
  * Usage from CLI:
  *   // Open office, then inject this script in any same-origin tab:
@@ -35,29 +36,36 @@
   const VALID_STATUSES = ['idle', 'working', 'blocked', 'done', 'planning', 'awaiting-approval']
   const DEFAULT_SOURCE = detectDefaultSource()
 
-  // 2026-09-26 audit finding 4 (bridge spoofing): must stay in sync with the identically-named
-  // set in `src/inference/inferStatus.js` (`HOOK_ORIGIN`). This file is a standalone script
+  // 2026-09-26 audit finding 4 (bridge spoofing): must stay in sync with `PRODUCER_SOURCES` in
+  // `src/inference/inferStatus.js`. This file is a standalone script
   // (loaded via a plain <script> tag, no bundler) so it cannot `import` that module — the set
-  // is duplicated here deliberately. `inferStatus.js` treats these sources as sharing one
+  // is duplicated here deliberately. `inferStatus.js` treats hook sources as sharing one
   // monotonic clock and uses their `_seq` as a stale-drop high-water mark; a page (or a crafted
   // `bridge.html?source=claude-cli&_seq=<future>` URL) claiming one of these origins could raise
   // that mark and cause real, later hook updates to be dropped as "stale". Any caller-supplied
   // `source` naming one of these is replaced with the page's own DEFAULT_SOURCE.
-  const HOOK_ORIGIN = new Set(['claude-cli', 'codex-cli', 'multi-session', 'file-watcher'])
+  const PRODUCER_SOURCES = new Set(['claude-cli', 'codex-cli', 'gemini-cli', 'antigravity', 'multi-session', 'file-watcher'])
 
   function sanitizeSource(src) {
-    if (src && HOOK_ORIGIN.has(src)) return DEFAULT_SOURCE
+    if (src && PRODUCER_SOURCES.has(src)) return DEFAULT_SOURCE
     return src || DEFAULT_SOURCE
   }
 
   let bc = null
-  try { bc = new BroadcastChannel(CHANNEL_NAME) } catch (_) {}
+
+  // Opened on demand so that send() keeps working after stop() closed it.
+  function channel() {
+    if (!bc) {
+      try { bc = new BroadcastChannel(CHANNEL_NAME) } catch (_) { /* unsupported: the parent-frame path still works */ }
+    }
+    return bc
+  }
 
   function detectDefaultSource() {
     const ua = navigator.userAgent || ''
     if (window.__codex__ || /Codex/i.test(ua)) return 'codex-app'
     if (window.__claude_artifact__ || /Claude/i.test(ua)) return 'claude-desktop'
-    if (window.__antigravity__ || /Antigravity/i.test(ua)) return 'antigravity'
+    if (window.__antigravity__ || /Antigravity/i.test(ua)) return 'antigravity-app'
     return 'browser'
   }
 
@@ -104,32 +112,24 @@
       : parseShorthand(shorthand)
 
     // BroadcastChannel (same-origin cross-tab)
-    if (bc) {
-      try { bc.postMessage(msg) } catch (_) {}
+    const out = channel()
+    if (out) {
+      try { out.postMessage(msg) } catch (_) { /* a value that cannot be cloned: nothing to send, and payloads are not logged */ }
     }
 
-    // Also try postMessage to parent (for iframe/artifact embedding)
+    // Also try postMessage to parent (for iframe/artifact embedding). Never '*': the message
+    // carries status text. An opaque ("null") origin has no address to send to.
     if (window.parent && window.parent !== window) {
       try {
         const targetOrigin = window.location.origin
-        if (targetOrigin) window.parent.postMessage(msg, targetOrigin)
-      } catch (_) {}
+        if (targetOrigin && targetOrigin !== 'null') window.parent.postMessage(msg, targetOrigin)
+      } catch (_) { /* parent is gone or refuses messages: BroadcastChannel already carried it */ }
     }
   }
 
   function stop() {
     send({ type: 'office-status', agents: [], activeCount: 0, workflow: null })
     if (bc) { bc.close(); bc = null }
-  }
-
-  // Auto-send from URL params: bridge.html?dev=working&qa=testing&workflow=Sprint
-  if (window.location.search) {
-    const params = new URLSearchParams(window.location.search)
-    const auto = {}
-    for (const [k, v] of params.entries()) auto[k] = v
-    if (Object.keys(auto).length > 0) {
-      send(auto)
-    }
   }
 
   window.officeBridge = { send, stop, parseShorthand }
