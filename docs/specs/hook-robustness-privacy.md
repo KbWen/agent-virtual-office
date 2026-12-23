@@ -233,9 +233,13 @@ decision. Two things were deliberately narrowed rather than fixed in full:
   `activeCount`, `workflow`, `mood`, `moodDuration`, `effort`, `_hint`, `tokens` (`ctx`, `out`, `model`),
   `helpers` (`id`, `parentRole`, `parentId`, `label`), `observedActivity` (`state`, `expiresAt`) and per agent `role`,
   `status`, `session`, `task`, `label`, `hint`, `reasonCode`, `skill`, `activeFile` (base name only) and
-  `activeFileKey`. `_cwd` and every other field stay on disk. In the text fields, absolute paths under
-  well-known local roots (home folders, `/tmp`, `/var`, `/opt`, `/workspace`, drive and UNC paths, `~/`)
-  are cut to their last name. This is not a secrets filter: other free text passes as written.
+  `activeFileKey`. `_cwd` and every other field stay on disk. In the text fields, absolute paths are
+  cut to their last name: well-known local roots (home folders, `/tmp`, `/var`, `/opt`, `/workspace`, drive
+  and UNC paths, `~/`), also behind an editor link (`vscode://file/...`), and any other text that starts like
+  `/a/b/`. A path that ends at an account folder (also `/var/home`, `/mnt/c/Users`, `/c/Users`) shows `~`.
+  Relative paths, web addresses and routes under `/api/` or after an HTTP method stay as written.
+  Still shown as written: a path of an unknown root with fewer than three parts or a space in the first two,
+  and a path glued to a word. This is not a secrets filter: other free text passes as written.
   (changed 2026-12-23: AVO-255, the launcher that binds to the LAN sent usernames and project layout)
 - [TRADEOFF] Identity-verified lock steal (owner token + mtime, re-checked after the rename) adds
   ~93-320ms measured worst-case latency under active contention in exchange for closing the

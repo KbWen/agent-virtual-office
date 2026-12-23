@@ -13,40 +13,142 @@ const fileKey = (path) =>
   createHmac('sha256', FILE_KEY_SECRET).update(normalizeFilePath(path)).digest('hex').slice(0, 16)
 
 // ─── Absolute paths inside free text ─────────────────────────────────────────
-// Labels and workflow names are producer text. Only well-known local roots are rewritten, and only
-// at the start of a token, so "src/app.js", "and/or", "12/24" and URLs pass through.
-const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+// Labels and workflow names are producer text. A small walk over it: find where an absolute path
+// can start, read it segment by segment, keep only the last one. Linear on hostile input.
 const OWN_HOME = os.homedir().replace(/[\\/]+$/, '')
-const START = String.raw`(?:(?<![A-Za-z0-9_.~\-\/\\])|(?<=file:\/\/)|(?<=(?:^|\s)-[A-Za-z]))`
-const HOME_ROOT = [
-  String.raw`\/(?:home|Users)\/`,
-  String.raw`[A-Za-z]:[\\\/]+Users[\\\/]+`,
-  ...(OWN_HOME.length > 1 ? [String.raw`${escapeRe(OWN_HOME)}(?=[\\\/]|$|[\s"'),;:])`] : []),
-].join('|')
-const OTHER_ROOT = [
-  String.raw`\/(?:root|tmp|var|opt|etc|usr|mnt|media|srv|private|Volumes|Library|Applications|workspaces?)[\\\/]`,
-  String.raw`[A-Za-z]:(?:\\|\/(?!\/))`,
-  String.raw`\\\\[^\\\/\s"'<>|]+[\\\/]`,
-  String.raw`~[\\\/]`,
-].join('|')
-// A folder name before a separator. Up to four words, for "Program Files" or "Application Support".
-const PLAIN = String.raw`[^\\\/\s"'<>|]+`
-const SPACED = String.raw`[^\\\/\s"'<>|.:]+(?: [^\\\/\s"'<>|.:]+){1,3}`
-const FOLDERS = String.raw`(?:(?:${PLAIN}|${SPACED})[\\\/]+)*`
-// The folder right after /home or /Users is the account name; alone it becomes "~".
-const USER = String.raw`(?:[^\\\/\n"'<>|:]{0,59}[^\s\\\/"'<>|:][\\\/]+|[^\\\/\s"'<>|]+(?: [^\\\/\s"'<>|.]+){0,2}(?=$|["'),;\]])|[^\\\/\s"'<>|]+)`
-const HOME_PATH = new RegExp(`${START}(?:${HOME_ROOT})(?:(?<=[\\\\/])${USER})?[\\\\/]*(${FOLDERS})`, 'g')
-const OTHER_PATH = new RegExp(`${START}(?:${OTHER_ROOT})[\\\\/]*${FOLDERS}`, 'g')
+// "file:///home" is read as "file://" and then "/home".
+const CANDIDATE = /(?<=file:)\/\/(?=\/)|\/+|\\+|[A-Za-z]:(?=[\\/])|~[\w.-]*(?=[\\/])/gi
+
+// What may stand before a path. After a letter or a dot it is "src/app.js", "and/or" or a URL.
+const GLUED = /[A-Za-z0-9_.~\-/\\]/
+// Stricter for roots we do not know by name: "增/刪/改/查" and "<a>/b/c" are not paths.
+const GLUED_UNKNOWN = /[\p{L}\p{N}\p{M}_.~\-/\\)\]}<>*?+$%#@&]/u
+const FLAG = /(?:^|\s)-[A-Za-z]$/                                  // -I/home/...
+const LINK = /(?:file:\/\/(?:localhost)?|[a-z][\w+.-]*:\/\/(?:file|vscode-remote\/[^/\s]+))\/?$/i
+
+const KNOWN_ROOT = /(?:(?:(?:mnt|cygdrive)\/)?[a-z]\/Users|home|Users|root|tmp|var|opt|etc|usr|mnt|media|srv|private|Volumes|Library|Applications|workspaces?)(?=[\\/])/y
+// Any other root needs "/a/b/" with no spaces. API routes stay readable.
+const UNKNOWN_ROOT = /(?!(?:api|v\d+)\/)(?=[^\\/\s"'<>|]*\p{L})[^\\/\s"'<>|*?]+\/[^\\/\s"'<>|*?]+\//uy
+const HTTP_METHOD = /(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) $/
+const UNC_SERVER = /[^\\/\s"'<>|]+[\\/]/y
+
+const WIN_WORD = /(?:[^\\/\s"'<>|，。；！？：]|(?<=\p{L})'(?=\p{L}))*/uy
+const POSIX_WORD = /(?:[^\\/\s"'<>|，。；！？：]|(?<=\p{L})'(?=\p{L})|\\ )*/uy   // "My\ Work"
+// A spaced folder name ends where a sentence or a command goes on.
+const ENDS_PHRASE = /[,;:]$|^[^([]*[)\]]$/
+const FILE_NAME = /\.(?:[cm]?[jt]sx?|json|md|txt|py|go|rs|java|c|h|cpp|cs|rb|php|sh|css|html|ya?ml|toml|log|csv|svg|png|jpe?g|lock)$/i
+const NOT_A_FOLDER_WORD = /^(?:-[-\w]|[&>$~.])|:/
+
+// Which folders may stand before "home" or "Users", as in /var/home or /mnt/c/Users.
+const BEFORE_HOME = /^(?:(?:var|export|data)\/|(?:(?:mnt|cygdrive)\/)?[a-z]\/|Volumes\/[^/]+\/)?$/i
+// A macOS or Windows account may have spaces, also when nothing follows: "John Q. Smith".
+const CAPITAL_NAMES = /(?: \p{Lu}(?:\.|[^\s\\/"'<>|.,;:()]*)){0,4}/uy
+const TRAILING_WORDS = /(?: [\p{L}\p{N}(][^\\/\s"'<>|.]*){0,2}(?=$|["'),;\]\n])/uy
+
+const stickyEnd = (re, text, at) => {
+  re.lastIndex = at
+  return re.test(text) ? re.lastIndex : -1
+}
+const isLink = (tail) => tail.includes('://') && LINK.test(tail)
+const isSeparator = (ch) => ch === '/' || ch === '\\'
+
+// Where the folder names start if a path begins at `at`, or -1.
+function pathBody(text, at, token) {
+  const prev = text[at - 1] ?? ''
+  const tail = text.slice(Math.max(0, at - 160), at)
+  const link = isLink(tail)
+  const free = !GLUED.test(prev) || link || FLAG.test(text.slice(Math.max(0, at - 3), at))
+  if (!free) return -1
+  const after = at + token.length
+  if (OWN_HOME.length > 1 && text.startsWith(OWN_HOME, at) &&
+    /^(?:$|[\\/\s"'),;:])/.test(text.charAt(at + OWN_HOME.length))) {
+    return at + /^(?:[A-Za-z]:)?[\\/]*/.exec(OWN_HOME)[0].length
+  }
+  if (token[0] === '/') {
+    if (token.length > 1 && prev === ':' && !link && !/file:$/i.test(tail)) return -1  // "https://host"
+    if (stickyEnd(KNOWN_ROOT, text, after) >= 0) return after
+    const unknown = (link || !GLUED_UNKNOWN.test(prev)) && !HTTP_METHOD.test(tail)
+    return unknown && stickyEnd(UNKNOWN_ROOT, text, after) >= 0 ? after : -1
+  }
+  if (token[0] === '\\') {
+    if (token.length > 1) return stickyEnd(UNC_SERVER, text, after) >= 0 ? after : -1
+    return text.startsWith('Users\\', after) ? after : -1
+  }
+  let body = after
+  while (isSeparator(text[body])) body++
+  return token[0] !== '~' && text.startsWith('//', after) ? -1 : body
+}
+
+// One folder or file name. It takes several words only when a separator follows them.
+function segmentEnd(text, at, word, spaced) {
+  const first = stickyEnd(word, text, at)
+  let previous = text.slice(at, first)
+  let end = first
+  for (let words = 1; spaced && previous && text[end] === ' ' && words < 10 && end - at < 100; words++) {
+    let start = end
+    while (text[start] === ' ') start++
+    const next = text.slice(start, stickyEnd(word, text, start))
+    if (!next || ENDS_PHRASE.test(previous) || NOT_A_FOLDER_WORD.test(next) ||
+      (FILE_NAME.test(previous) && !/^\p{Lu}/u.test(next)) ||        // "a.js and src/"
+      (/^\d+$/.test(next) && /^\/\d/.test(text.slice(start + next.length, start + next.length + 2)))) break  // "due 12/24"
+    previous = next
+    end = start + next.length
+    if (isSeparator(text[end])) return end
+  }
+  return first
+}
+
+// The path starting at `at`: what to show, where to go on copying, and where it was read up to.
+function readPath(text, at, token) {
+  const body = pathBody(text, at, token)
+  if (body < 0) return null
+  const word = token[0] === '/' || token[0] === '~' ? POSIX_WORD : WIN_WORD
+  const segments = []
+  let end = body
+  for (let start = body; ;) {
+    // A Linux account name has no space: "cd /home/alice to run src/x".
+    const linuxAccount = segments.length > 0 && text.slice(...segments.at(-1)) === 'home'
+    const stop = segmentEnd(text, start, word, !linuxAccount)
+    if (stop === start) break
+    segments.push([start, stop])
+    end = stop
+    while (isSeparator(text[end])) end++
+    if (end === stop) break
+    start = end
+  }
+  if (!segments.length) return null
+  const names = segments.slice(0, 4).map(([from, to]) => text.slice(from, to))
+  const home = token[0] === '~' ? -1 : names.findIndex((name, i) => /^(?:home|users)$/i.test(name) &&
+    (BEFORE_HOME.test(names.slice(0, i).map((n) => `${n}/`).join('')) || (token.length > 1 && token[0] === '\\' && i < 3)))
+  const last = segments[segments.length - 1]
+  // Ending at the account folder: its name is the user name.
+  const account = home >= 0 && segments.length <= home + 2
+  const ownHome = text.startsWith(OWN_HOME, at) && last[1] <= at + OWN_HOME.length
+  if (account || ownHome) {
+    if (account && /^users$/i.test(names[home]) && /^\p{Lu}/u.test(names[home + 1] ?? '')) {
+      for (const more of [CAPITAL_NAMES, TRAILING_WORDS]) end = Math.max(end, stickyEnd(more, text, end))
+    }
+    return { shown: '~', resume: end, end }
+  }
+  // "vscode://file/home/..." must keep a slash between "file" and the name.
+  const slash = token[0] === '/' && !isSeparator(text[at - 1]) && isLink(text.slice(Math.max(0, at - 160), at))
+  return { shown: slash ? '/' : '', resume: last[0], end }
+}
 
 /** Replace the folder part of every recognised absolute path, leaving the last name. */
 export function redactPaths(text) {
   if (!/[\\/]/.test(text)) return text
-  return text
-    .replace(HOME_PATH, (match, _folders, offset, whole) => {
-      const rest = whole.slice(offset + match.length)
-      return /^[^\\/\s"'<>|),;\]]/.test(rest) ? '' : '~'
-    })
-    .replace(OTHER_PATH, '')
+  let out = ''
+  let copied = 0
+  CANDIDATE.lastIndex = 0
+  for (let match; (match = CANDIDATE.exec(text));) {
+    const path = readPath(text, match.index, match[0])
+    if (!path) continue
+    out += text.slice(copied, match.index) + path.shown
+    copied = path.resume
+    CANDIDATE.lastIndex = path.end
+  }
+  return out + text.slice(copied)
 }
 
 // ─── Schema ──────────────────────────────────────────────────────────────────
