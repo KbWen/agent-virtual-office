@@ -1,5 +1,5 @@
 ---
-status: draft
+status: shipped
 title: Optional Overlay Error Containment
 created: 2026-12-23
 ---

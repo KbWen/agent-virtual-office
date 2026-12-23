@@ -5,6 +5,101 @@ live in `docs/specs/_shipped-log.md`; this file is the high-level story.
 
 Format loosely follows [Keep a Changelog](https://keepachangelog.com).
 
+## v2.0.0 — 2026-12-23 — The office is private by default, and what you see is what your agents really do
+
+**Two things to do after updating:**
+
+1. **Run `npx github:KbWen/agent-virtual-office setup` again.** The Claude Code hook changed (now
+   1.3.0). For Codex or Gemini CLI, also run `setup --platform codex` or `setup --platform gemini`
+   in each project. Until then the bar says that the hook is outdated.
+2. **Do you open the office from a phone or another computer? Start it with `--host`.** Without it
+   the office now answers only on the computer it runs on.
+
+### Breaking changes
+
+- **The default launch listens on this computer only.** Until now everyone on the same network could
+  open the office and read agent names, tasks and branches. `--host` opens it to the network;
+  `--no-host` is still accepted. Docker is not affected. (#323)
+- **The status API sends less.** Responses no longer carry full file paths, the project folder or
+  internal fields. The "same file" link between two agents still works. If you read `/api/status` or
+  the event stream with your own tool, check the field list at the end of `src/server/publicStatus.mjs`.
+  (#294)
+- **A `bridge.html?…` link only fills in the form.** Press Send to broadcast. A browser message can no
+  longer pose as a tool's hook. (#295)
+
+### Fixed: who is waiting, and who is working
+
+- **An answered request no longer comes back.** A slow status answer could bring back an alert that was
+  already cleared. Quick finished or blocked updates now count in today's numbers. (#291)
+- **An approval request stays visible while files change.** The office showed the agent as working
+  because a file was edited while the request was still open. (#293)
+- **A Gemini CLI or Antigravity session that changes role leaves nobody behind.** The old character
+  stayed on screen as "waiting on you". (#290) A stopped process no longer blocks later updates. (#303)
+- **A `;` in a task no longer makes a busy agent look idle.** (#314)
+- **A damaged session record no longer hides a session**, and very large hook events are handled. (#299)
+- **With several sessions open, helpers stand with the character of their own session.** (#308)
+- **Idle characters no longer say that they work.** The pet celebrates only problems that were really
+  solved. (#305)
+- **Blocked agents stay put and look blocked.** They could walk around and chat. Planning agents think
+  or plan. (#324)
+- **The OVERTIME sign needs fresh work**, also with the off-hours scene switched off. (#324)
+- **One block sends one notification.** The name in the web address wins over the config file, and a
+  wrong config no longer stops the page. (#302)
+- **Two open tabs no longer overwrite each other's daily numbers**, and two agents no longer walk to
+  the same spot. (#319)
+- **An edited file lights up the same character**, whether the Claude or Gemini hook, Antigravity, the
+  bridge or the file watcher reports it.
+  (#325)
+
+### Fixed: setup, servers and Docker
+
+- **`setup` works for home folders with `$`, backticks, quotes or backslashes** (#292) and on drives
+  without hard links. Stopping waits until the server has ended. (#307)
+- **`setup --platform gemini` updates an older hook** that you did not edit. (#303)
+- **Codex updates survive short Windows file locks.** The generic bridge works with `OFFICE_API_TOKEN`
+  and no longer goes quiet because of other projects. (#296)
+- **Stopping the server no longer takes 10 seconds with a browser open.** A folder watcher error no
+  longer stops it, a linked `dist/` folder works again, and odd or very large status files are
+  skipped. (#316)
+- **New character pictures reach the browser after an upgrade.** (#311)
+- **Docker can show the sessions of the host** (set `OFFICE_PROJECT_ROOT`) and reports the packaged
+  hook version. (#297)
+
+### Fixed: privacy
+
+- **Speech bubbles no longer show search text, questions or paths.** The hook's private files are
+  readable by you only. (#299)
+
+### Fixed: screen, keyboard and sound
+
+- **The first message is readable in a small window and has a Copy button.** Narrow windows show each
+  waiting agent with its status. Desk names are darker. (#318)
+- **Space and L no longer act while you use a dialog, a form or an input method.** (#300)
+- **The coffee machine, whiteboard and deploy button work with the keyboard.** (#317)
+- **Settings and the activity list work better with keyboard, screen reader and high contrast.** The
+  error screen has a Reload button. (#310) A broken panel no longer blanks the whole office. (#309)
+- **With reduced motion, decorations stand still.** (#312)
+- **Long branch names keep their ending, long labels stay in their boxes**, and the token numbers say
+  what they count. (#313)
+- **The daily card is readable on rain and storm**, and long or Chinese text stays in place. (#301)
+- **The background sound no longer stays off after an early click**, and is silent when nobody
+  works. (#298)
+- **The office says so when a language change could not be saved for the hooks.** (#304)
+
+### Added
+
+- **The activity list shows when an agent asked for your approval.** One line per real request, never
+  for a guess. (#324)
+- **Rabbit, bird and hamster react to alerts and celebrations.** (#312)
+
+### Changed
+
+- The bottom bar redraws about a third as often. (#314)
+- The Docker base image is pinned by digest. `office-status-hook.sh`, the old shell hook, is deprecated
+  and will be removed in a later version; `setup` does not install it.
+  (#321)
+- CI also runs the hook and setup tests on Windows. (#315) The broken installer copies in `scripts/` were removed. (#306)
+
 ## v1.8.0 — 2026-12-22 — You can see who is waiting on you, and the first run tells you what is wrong
 
 **Run `npx github:KbWen/agent-virtual-office setup` again after updating.** The Claude Code hook

@@ -1,12 +1,12 @@
 ---
 title: "Readable first action: first-run message, one waiting row, desk names"
-status: draft
+status: frozen
 created: 2026-12-23
 ---
-# Readable first action (proposal, waits for the owner's look)
+# Readable first action (built in v2.0.0)
 
 AVO-257, AVO-256, AVO-258 and the desk-name / banner cross-check. Scene geometry, the viewBox and
-svg fit, `LABEL_SCALE_MAX`, agent positions and event cadence are not touched. If approved, section 1
+svg fit, `LABEL_SCALE_MAX`, agent positions and event cadence are not touched. Section 1
 replaces the box of `who-is-waiting-and-first-run.md` §7; its three reasons stay.
 
 ## 1. First-run message is page text, above the office (AVO-257)
@@ -78,12 +78,14 @@ sideways scroll. The proposed row shows one agent with its status and costs abou
 Today the name is the role colour at 70 % on the floor. Proposed: the same hue, darker, at full
 strength (at least 4.5:1 on the warm-oak floor). Size and place unchanged.
 
-Measured: 1.1 to 1.8 today, 5.0 to 5.1 proposed, in daylight. The night lighting tint lies over floor
-and name alike, so at 22:00 it is 1.1 to 1.6 today and 3.0 to 3.2 proposed: better, still under 4.5.
+Measured: 1.1 to 1.8 before, 5.0 to 5.1 now, in daylight. The night lighting tint lies over floor
+and name alike, so at 22:00 it is 1.1 to 1.6 before and 3.0 to 3.2 now: better, still under 4.5.
 
-## Choices for the owner
+## Choices
 
-| # | Question | Default (built in the preview) | Alternative |
+On 2026-12-23 the owner accepted every default.
+
+| # | Question | Built | Alternative |
 |---|---|---|---|
 | 1 | Where does the first-run message sit? | Above the office; the office is a little smaller until the first signal | Floating over the top wall: full-size office, but it covers the room and the banner |
 | 2 | Help that opens by itself, after the first signal | Closes and counts as seen | Closes now, opens again on the next load |

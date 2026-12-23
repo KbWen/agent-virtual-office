@@ -1,6 +1,6 @@
 ---
 title: "Keyboard, screen reader and touch access to the office controls"
-status: draft
+status: shipped
 created: 2026-12-23
 ---
 # Panel accessibility
