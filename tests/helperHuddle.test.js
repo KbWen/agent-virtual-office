@@ -1,6 +1,17 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { resolveHelperLayout, HELPER_MAX_VISIBLE, HOME_POSITIONS } from '../src/systems/movementSystem'
-import { useOfficeStore } from '../src/systems/store.js'
+import React from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { useOfficeStore, helperCounts } from '../src/systems/store.js'
+import { normalizeStatusMessage, createFilePollingState, pollFileStatusOnce } from '../src/inference/inferStatus.js'
+import HelperHuddles from '../src/components/HelperHuddle.jsx'
+
+// SSR reads zustand's initial state; let components read the live one instead.
+vi.mock('../src/systems/store.js', async (importOriginal) => {
+  const real = await importOriginal()
+  const live = (selector) => selector(real.useOfficeStore.getState())
+  return { ...real, useOfficeStore: Object.assign(live, real.useOfficeStore) }
+})
 
 describe('resolveHelperLayout — capped, no-overlap subagent helper placement', () => {
   it('returns up to 3 sprites + the overflow count (10+ subagents never pile up)', () => {
@@ -219,5 +230,57 @@ describe('HelperHuddle anchor — position follows store (waypoint-granularity)'
     expect(Math.abs(cx2 - anchor2.x)).toBeLessThan(20)
     // The two anchor positions produce different sprite placements
     expect(Math.abs(cx1 - cx2)).toBeGreaterThan(50)
+  })
+})
+
+describe('helpers of a session-qualified lead', () => {
+  const lead = (id, x) => ({ id, color: '#1D9E75', position: { x, y: 80 }, status: 'working' })
+  const trusted = { id: 'qa#b', parentRole: 'qa', parentId: 'beta~qa' }
+  const scene = () => renderToStaticMarkup(React.createElement(HelperHuddles))
+  const parents = () => [...scene().matchAll(/data-helper-parent="([^"]+)"/g)].map((m) => m[1])
+
+  beforeEach(() => {
+    useOfficeStore.setState({ agents: { qa: lead('qa', 400), 'beta~qa': lead('beta~qa', 200) }, helpers: [] })
+  })
+
+  it('counts and draws the helper on that session lead, not the base role', () => {
+    useOfficeStore.getState().setHelpers([trusted])
+    expect(helperCounts(useOfficeStore.getState().helpers)).toEqual({ 'beta~qa': 1 })
+    expect(parents()).toEqual(['beta~qa'])
+    expect(useOfficeStore.getState().helpers[0].parentRole).toBe('qa')
+  })
+
+  it('draws nothing when that lead is not in the office', () => {
+    useOfficeStore.setState({ agents: { qa: lead('qa', 400) } })
+    useOfficeStore.getState().setHelpers([trusted])
+    expect(parents()).toEqual([])
+  })
+
+  it('gives two QA sessions one huddle each and clears them', () => {
+    useOfficeStore.setState({ agents: { 'alpha~qa': lead('alpha~qa', 370), 'beta~qa': lead('beta~qa', 200) } })
+    useOfficeStore.getState().setHelpers([{ id: 'qa#a', parentRole: 'qa', parentId: 'alpha~qa' }, trusted])
+    expect(parents()).toEqual(['alpha~qa', 'beta~qa'])
+    useOfficeStore.getState().setHelpers([])
+    expect(scene()).toBe('')
+  })
+
+  it('keeps a single-session helper on the base role', () => {
+    useOfficeStore.getState().setHelpers([{ id: 'qa#b', parentRole: 'qa' }])
+    expect(parents()).toEqual(['qa'])
+  })
+
+  it('refuses a parentId claimed by a browser message', () => {
+    const msg = normalizeStatusMessage({ type: 'office-status', agents: [], helpers: [trusted] })
+    expect(msg.helpers[0].parentId).toBeUndefined()
+    expect(msg.helpers[0].parentRole).toBe('qa')
+  })
+
+  it('accepts it from the API, only when it matches parentRole', async () => {
+    const helpers = [trusted, { id: 'qa#x', parentRole: 'qa', parentId: 'beta~dev' }, { id: 'qa#y', parentRole: 'qa', parentId: 'qa' }]
+    const body = JSON.stringify({ type: 'office-status', _seq: '1', agents: [], helpers })
+    let msg
+    await pollFileStatusOnce(async () => ({ ok: true, status: 200, headers: { get: () => null }, text: async () => body }),
+      createFilePollingState(), (m) => { msg = m })
+    expect(msg.helpers.map((h) => h.parentId)).toEqual(['beta~qa', undefined, undefined])
   })
 })

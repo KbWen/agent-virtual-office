@@ -10,7 +10,8 @@
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { spawn } from 'node:child_process'
-import { mkdtempSync, mkdirSync, existsSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, existsSync, rmSync } from 'node:fs'
+import { createServer as createViteServer } from 'vite'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createServer, connect } from 'node:net'
@@ -136,4 +137,57 @@ describe('LOW-4 — OFFICE_MAX_SSE_CLIENTS caps concurrent SSE connections', () 
     expect(statusLine).toMatch(/^HTTP\/1\.1 200/)
     held.push(sock)
   })
+})
+
+// SEC-4: the Vite dev server (the default, LAN-reachable launcher) applies the same ceiling.
+describe('dev server SSE client cap', () => {
+  let vite, base, statusDir
+  const saved = {}
+
+  beforeAll(async () => {
+    statusDir = mkdtempSync(join(tmpdir(), 'avo-sse-cap-dev-'))
+    for (const k of ['OFFICE_MAX_SSE_CLIENTS', 'OFFICE_STATUS_DIR', 'OFFICE_DISABLE_FILE_WATCHER']) saved[k] = process.env[k]
+    process.env.OFFICE_MAX_SSE_CLIENTS = String(MAX_SSE_CLIENTS)
+    process.env.OFFICE_STATUS_DIR = statusDir
+    process.env.OFFICE_DISABLE_FILE_WATCHER = '1'
+    vite = await createViteServer({
+      configFile: 'vite.config.mjs', root: statusDir, logLevel: 'silent',
+      optimizeDeps: { noDiscovery: true, include: [] },
+      server: { port: 0, strictPort: false, host: '127.0.0.1' },
+    })
+    await vite.listen()
+    base = `http://127.0.0.1:${vite.httpServer.address().port}`
+  }, 30_000)
+
+  afterAll(async () => {
+    await vite?.close()
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k]
+      else process.env[k] = v
+    }
+    rmSync(statusDir, { recursive: true, force: true })
+  })
+
+  it(`503s the client past OFFICE_MAX_SSE_CLIENTS and frees the slot on disconnect`, async () => {
+    const open = async () => {
+      const ac = new AbortController()
+      const res = await fetch(`${base}/api/status/stream`, { signal: ac.signal })
+      return { ac, status: res.status }
+    }
+    const held = []
+    try {
+      for (let i = 0; i < MAX_SSE_CLIENTS; i++) held.push(await open())
+      expect(held.map(h => h.status)).toEqual(Array(MAX_SSE_CLIENTS).fill(200))
+      const extra = await open()
+      held.push(extra)
+      expect(extra.status).toBe(503)
+      held.shift().ac.abort()
+      await new Promise(r => setTimeout(r, 200))
+      const again = await open()
+      held.push(again)
+      expect(again.status).toBe(200)
+    } finally {
+      for (const h of held) h.ac.abort()
+    }
+  }, 15_000)
 })

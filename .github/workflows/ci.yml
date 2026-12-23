@@ -2,13 +2,22 @@ name: CI
 
 on:
   push:
-    branches: [main, feat/*]
+    branches: [main, feat/*, fix/*, hotfix/*, chore/*]
   pull_request:
     branches: [main]
+
+permissions:
+  contents: read
+
+# A newer push to a PR supersedes its run. Pushes group by commit, so none is ever cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       matrix:
         # engines requires >=22 and Node 20 is EOL — the matrix tests what we support.
@@ -30,8 +39,51 @@ jobs:
       - run: node scripts/bundle-budget.mjs
       - run: npm test
 
+  # AVO-211: the hook, CLI and file-lock paths behave differently on Windows (rename over an open
+  # file, path case, shells). Only those suites; the full suite stays on ubuntu.
+  # INFORMATIONAL: this list has never been run on Windows by its author, and one concurrency case
+  # in geminiHook.test.js has failed intermittently. Follow-up: once it has passed repeatedly on
+  # main, remove continue-on-error.
+  windows-hooks:
+    name: Windows hook/CLI tests (informational)
+    runs-on: windows-latest
+    continue-on-error: true
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: >-
+          npx vitest run
+          tests/cliArgs.test.js
+          tests/cliDevLanWarning.test.js
+          tests/cliSetupUninstall.test.js
+          tests/cliSignalSetup.test.js
+          tests/cliUninstall.test.js
+          tests/codexHookContractParity.test.js
+          tests/codexHookIsolation.test.js
+          tests/codexNativeHook.test.js
+          tests/desktopLaunchIdentity.test.js
+          tests/geminiHook.test.js
+          tests/geminiSetup.test.js
+          tests/hookEventRegistrationParity.test.js
+          tests/hookGhostCleanup.test.js
+          tests/hookRuntimeContract.test.js
+          tests/hookShellSeq.test.js
+          tests/hookWriteLock.test.js
+          tests/officeStatusCodex.test.js
+          tests/officeStatusHook.test.js
+          tests/officeStatusHookStaleWaiting.test.js
+          tests/officeStatusHookVersion.test.js
+          tests/sweepStatusDir.test.js
+
   render-smoke:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -70,32 +122,67 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build the image
-        run: docker build -t agent-virtual-office:ci .
-      - name: Boot the container and wait for its own HEALTHCHECK to report healthy
+        # The name docker-compose.yml expects, so the next step runs this exact build.
+        run: docker build -t agent-virtual-office .
+      - name: Start it with docker-compose.yml and wait for its HEALTHCHECK to report healthy
         run: |
           set -euo pipefail
-          # No port publishing: the healthcheck runs INSIDE the container, which is what a real
-          # deployment relies on, and nothing needs to be exposed to the runner to observe it.
-          docker run -d --name avo-ci -e OFFICE_API_TOKEN=ci-smoke agent-virtual-office:ci
-          for i in $(seq 1 30); do
-            status=$(docker inspect -f '{{.State.Health.Status}}' avo-ci 2>/dev/null || echo missing)
-            state=$(docker inspect -f '{{.State.Status}}' avo-ci 2>/dev/null || echo missing)
+          # Compose itself applies the real restrictions (read-only rootfs, tmpfs, no capabilities,
+          # no-new-privileges, the ~/.claude mount), so this job cannot drift from them.
+          # The fixtures are what host hooks write: one for the watched project, one for another.
+          fixtures="$RUNNER_TEMP/avo-home/.claude"
+          mkdir -p "$fixtures"
+          chmod 0777 "$fixtures"   # the runner's uid is not the container's 1000
+          now=$(date +%s%3N)
+          for pair in aaaa:project bbbb:other; do
+            printf '{"source":"claude-cli","_seq":%s,"_cwd":"/home/ci/%s","agents":[{"id":"%s","role":"dev","status":"working","task":"task-in-%s"}]}' \
+              "$now" "${pair#*:}" "${pair%:*}" "${pair#*:}" > "$fixtures/office-status-${pair%:*}.json"
+          done
+          HOME="$RUNNER_TEMP/avo-home" OFFICE_PROJECT_ROOT=/home/ci/project OFFICE_API_TOKEN=ci-smoke \
+            docker compose -p avo-ci up -d --no-build
+          id=$(docker ps -aq --filter label=com.docker.compose.project=avo-ci)
+          for i in $(seq 1 45); do
+            status=$(docker inspect -f '{{.State.Health.Status}}' "$id")
+            state=$(docker inspect -f '{{.State.Status}}' "$id")
             echo "attempt $i: state=$state health=$status"
             if [ "$status" = healthy ]; then echo "container is healthy"; exit 0; fi
             # Fail fast rather than burning the full timeout on a container that already died.
             if [ "$state" != running ]; then
-              echo "::error::container is not running (state=$state) -- startup crash:"
-              docker logs avo-ci
+              echo "::error::container is not running (state=$state) -- startup crash"
               exit 1
             fi
             sleep 2
           done
-          echo "::error::container never reported healthy within 60s"
-          docker logs avo-ci
+          echo "::error::container never reported healthy within 90s"
           exit 1
+      - name: Check health, status, an asset and project isolation from inside
+        run: |
+          set -euo pipefail
+          id=$(docker ps -q --filter label=com.docker.compose.project=avo-ci)
+          docker exec -i "$id" node - <<'EOF'
+          const get = async (path) => {
+            const res = await fetch('http://127.0.0.1:5174' + path)
+            if (!res.ok) throw new Error(path + ' -> ' + res.status)
+            return res
+          }
+          const check = (ok, what) => { if (!ok) throw new Error('failed: ' + what); console.log('ok:', what) }
+          const main = async () => {
+            const health = await (await get('/api/health')).json()
+            console.log(JSON.stringify(health))
+            check(health.hook.packaged !== null, 'packaged hook version is readable')
+            check(health.hookSessionCount === 1, 'the matching status file is counted')
+            check(health.skipped.otherProject === 1, 'the foreign status file is skipped')
+            const status = await (await get('/api/status')).text()
+            check(status.includes('task-in-project'), 'the watched project shows up')
+            check(!status.includes('task-in-other'), 'another project does not show up')
+            const asset = await get('/assets/characters/pixel-v1/dev.png')
+            check(asset.headers.get('content-type') === 'image/png', 'a sprite asset is served')
+          }
+          main().catch((err) => { console.error(err.message); process.exit(1) })
+          EOF
       - name: Container logs
         if: always()
-        run: docker logs avo-ci || true
+        run: docker ps -aq --filter label=com.docker.compose.project=avo-ci | xargs -r -n1 docker logs
       - name: Stop
         if: always()
-        run: docker rm -f avo-ci || true
+        run: docker ps -aq --filter label=com.docker.compose.project=avo-ci | xargs -r docker rm -f

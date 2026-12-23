@@ -289,8 +289,11 @@
     "testHint": "Set agent status to change behavior weights — working: more typing, blocked: frustrated, done: celebratory",
     "todayMetricsTooltip": "Today: {0} done, {1} blocked",
     "todayMetricsA11y": "{0} completed, {1} blocked today",
-    "tokensTooltip": "Context: {0} tokens · last output {1}{2}",
-    "tokensA11y": "{0} context tokens, {1} output tokens",
+    "tokensTooltip": "Context size of the latest request: {0} tokens (output of that reply: {1}). From the most recently active session{2}",
+    "tokensA11y": "Context size {0} tokens, output of that reply {1} tokens, from the most recently active session",
+    "tokensContextShort": "Latest session context {0} tokens",
+    "tokensOutShort": "Last output {0} tokens",
+    "tokensOutTooltip": "Output of the latest reply: {0} tokens. From the most recently active session. This is not the context size.",
     "quietAgents": "{0} quiet",
     "quietAgentsTooltip": "{0} agents are quiet",
     "platforms": {
@@ -323,7 +326,10 @@
   "errors": {
     "title": "Something went wrong",
     "unknown": "Unknown error",
-    "retry": "Retry"
+    "inspectorFailed": "The agent inspector could not be shown",
+    "feedFailed": "The activity feed could not be shown",
+    "retry": "Retry",
+    "reload": "Reload page"
   },
   "status": {
     "observedIdle": "Observed sessions idle",
@@ -334,6 +340,7 @@
     "hookOutdated": "Hook outdated: run setup again"
   },
   "aria": {
+    "office": "Virtual office",
     "health": "Connection status",
     "gateWaiting": "{0} waiting on you — click for details",
     "pause": "Pause",
@@ -356,6 +363,7 @@
     "deployAria": "Press the office deploy button (animation only, deploys nothing)"
   },
   "settings": {
+    "langNotSaved": "Only this browser changed language. Hook messages keep theirs.",
     "weather": "Weather animations",
     "lighting": "Time-of-day lighting",
     "soundscape": "Ambient soundscape",

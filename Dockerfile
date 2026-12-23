@@ -45,6 +45,8 @@ COPY --chown=node:node --from=builder /app/server.mjs ./server.mjs
 COPY --chown=node:node --from=builder /app/package.json ./package.json
 COPY --chown=node:node --from=builder /app/src/server ./src/server
 COPY --chown=node:node --from=builder /app/src/utils ./src/utils
+# Read, never executed: /api/health takes the packaged hook's version from this file.
+COPY --chown=node:node --from=builder /app/public/hooks/office-status-hook.js ./public/hooks/office-status-hook.js
 
 # Drop root for the runtime process.
 USER node

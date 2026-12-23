@@ -518,7 +518,7 @@ export function decideBehavior({ task, role, status, workflow } = {}) {
 }
 
 // ─── classifyMood ───────────────────────────────────────────────────────────
-// Mirrors moodToWeather (kept in TopDownFurniture.jsx for #14), wrapped in the
+// Holds the moodToWeather mapping (#14), wrapped in the
 // classifier shape. Downstream #A2 will replace direct moodToWeather imports
 // with `classifyMood(mood).family` reads.
 const MOOD_TABLE = Object.freeze({
@@ -596,4 +596,9 @@ export function classifyMood(mood) {
     a11yLabel: `Unrecognized mood (${mood}) — defaulting to clear`,
     raw: mood,
   }
+}
+
+/** Mood → window weather (#14). Here so the logic layer can read it without importing a component. */
+export function moodToWeather(mood) {
+  return classifyMood(mood).family
 }

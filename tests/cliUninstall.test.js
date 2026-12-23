@@ -157,6 +157,8 @@ describe('what a successful uninstall removes and keeps', () => {
       `.office-status-codex-hook-${hex(24)}.lock.stale.12.${hex(12)}`,
       `office-status-gemini-${hex(24)}.json.lock`,
       `office-status-antigravity-${hex(24)}.json.antigravity-lock`,
+      `office-status-gemini-${hex(24)}.json.lock.reclaim-${hex(16)}-0`,
+      `office-status-antigravity-${hex(24)}.json.antigravity-lock.reclaim-${hex(16)}-1`,
       `office-session-launch/${hex(64)}.json`, `office-session-launch/${hex(64)}.json.12.${hex(8)}.tmp`,
     ].map(name => put(name))
     removed.push(put('office-status-hook.sh', LEGACY_SH))

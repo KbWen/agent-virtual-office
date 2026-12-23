@@ -18,7 +18,7 @@ describe('CharacterBody (Phase-1 Pixel appearance)', () => {
     const html = svg(<CharacterBody appearance="pixel" charId="sess~dev" classic={CLASSIC} />)
     expect(html).not.toContain('classic-marker')
     expect(html).toContain('data-pixel-role="dev"')
-    expect(html).toMatch(/href="[^"]*\/assets\/characters\/pixel-v1\/dev\.png"/)
+    expect(html).toMatch(/href="[^"]*\/assets\/characters\/pixel-v1\/dev\.png\?v=[0-9a-f]{8}"/)
     expect(html).toContain('x="-31.5"')
     expect(html).toContain('y="-48.125"')
     expect(html).toContain('pointer-events:none')
@@ -65,7 +65,7 @@ describe('CharacterBody walk cycle (AVO-207)', () => {
     expect([0, 1, 2, 3, 4, 5].map((s) => view(walk({ walkStep: s })))).toEqual(
       ['walk-side-0', 'walk-side-1', 'walk-side-2', 'walk-side-3', 'walk-side-0', 'walk-side-1'])
     const html = walk({ walkStep: 2 })
-    expect(html).toMatch(/href="[^"]*\/pixel-v1\/res-walk-side-2\.png"/)
+    expect(html).toMatch(/href="[^"]*\/pixel-v1\/res-walk-side-2\.png\?v=[0-9a-f]{8}"/)
     expect(html).toContain('data-pixel-mirrored="0"')
     expect(html).not.toMatch(/scale\(-1/)
   })

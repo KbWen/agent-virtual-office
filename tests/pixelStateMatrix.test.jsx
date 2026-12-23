@@ -62,7 +62,7 @@ describe('Pixel body state matrix (no state overrides another)', () => {
       expect(attr(html, 'data-pixel-role'), ctx).toBe(o.role)
       expect(attr(html, 'data-pixel-view'), ctx).toBe(o.view)
       const file = o.view === 'front' ? PIXEL_V1_PACK.roles[o.role].file : PIXEL_V1_PACK.roles[o.role].views[o.view].file
-      expect(html, ctx).toContain(`/pixel-v1/${file}"`)
+      expect(html, ctx).toContain(`/pixel-v1/${file}?v=`)
       expect(attr(html, 'data-pixel-mirrored'), ctx).toBe(o.mirrored ? '1' : '0')
       expect(attr(html, 'data-pixel-bob'), ctx).toBe('0') // every role has a cycle: no front-master bob
       expect(html.includes('data-seated="1"'), ctx).toBe(o.clipped)

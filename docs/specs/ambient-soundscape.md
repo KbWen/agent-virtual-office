@@ -16,7 +16,7 @@ An OPTIONAL, off-by-default ambient sound bed that makes the office feel *inhabi
 
 **1. Keyboard-clatter bed (the room breathing).** Average key-tap RATE ∝ the real active signal.
 - Driver: `teamPulse` (store.js:1206, the canonical 0..1 real-signal density, reset to 0 when `externalStatus` empties → free empty-office-silence). Cross-check: count of `externalStatus[id].status === 'working'` (OfficePet.jsx:52-53 primitive) / `ACTIVE_SESSION_STATUSES` (constants.js:31-33).
-- **HARD FLOOR (honesty anchor):** `teamPulse === 0` AND working-count `=== 0` ⇒ scheduler idle ⇒ TRUE SILENCE within ~2s. No taps when no one works.
+- **HARD FLOOR (honesty anchor):** `teamPulse === 0` ⇒ no tap scheduler (no timer at all) ⇒ TRUE SILENCE at once; it restarts when the pulse returns. No taps when no one works. (changed 2026-12-23: the engine only ever read `teamPulse`, and it kept a 500 ms timer and a fading tail at zero)
 - Sound: discrete grains, never a drone. Each tap = 6-12ms bandpass noise burst (center ~2.2kHz, Q~1.5, 1ms attack / ~14ms decay) + small per-tap pitch/cutoff jitter (±300Hz). Poisson scheduler (self-rescheduling `setTimeout`, NOT per-rAF), mean inter-onset = `lerp(~2200ms @pulse≈0+, ~280ms @pulse=1)` (≤~3.5 soft taps/s at full). Rate→loudness smoothed with a ~4s time-constant (audio LAGS the eye; the status channel leads). Per-tap gain ~0.04×master; clatter sub-bus capped ≤0.06×master.
 
 **2. Rain bed.** Gain follows the EXISTING weather derivation only (zero new state).
@@ -39,7 +39,7 @@ An OPTIONAL, off-by-default ambient sound bed that makes the office feel *inhabi
 
 ## Autoplay & lifecycle
 
-`AudioContext` is created/resumed ONLY inside the user gesture: the `soundscapeEnabled` false→true transition fires the store subscription synchronously within the ⚙-click call stack → build graph there. On reload with persisted `'on'`, the engine stays DORMANT (no ctx) and attaches a one-time self-removing `pointerdown` listener that builds the graph on the first user gesture → zero autoplay console warnings, ever. `visibilitychange` hidden ⇒ `ctx.suspend()`; visible+enabled ⇒ resume+ramp. Toggle-OFF / reduced-motion-at-runtime ⇒ ramp master→0 over 1.2s then `ctx.suspend()` (keep graph; `close()` only on unmount).
+`AudioContext` is created/resumed ONLY inside the user gesture: the `soundscapeEnabled` false→true transition fires the store subscription synchronously within the ⚙-click call stack → build graph there. On reload with persisted `'on'`, the engine stays DORMANT (no ctx) and builds the graph on the first `pointerdown`/`keydown` that arrives while sound is allowed (enabled, not quiet, tab visible) → zero autoplay console warnings, ever. The listeners stay until unmount, so a gesture that lands while quiet or hidden, or one where audio fails to start, is not the only chance; a failed start is retried on a later gesture and never breaks the app. (changed 2026-12-23: the single-use listener could be spent without starting sound) `visibilitychange` hidden ⇒ `ctx.suspend()`; visible+enabled ⇒ resume+ramp. Toggle-OFF / reduced-motion-at-runtime ⇒ ramp master→0 over 1.2s then `ctx.suspend()` (keep graph; `close()` only on unmount).
 
 ## Accessibility & limits
 

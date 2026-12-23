@@ -4,10 +4,11 @@ import { spawn, execSync } from 'node:child_process'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import fs from 'node:fs'
+import { createIsolatedServerEnv, exitOnSignals, resolvePort } from './isolatedServerEnv.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(__dirname, '..')
-const PORT = 5233
+const PORT = await resolvePort(process.env.CAPTURE_PORT, 'CAPTURE_PORT')
 const BASE_URL = `http://127.0.0.1:${PORT}`
 const OUT_DIR = path.join(ROOT, 'docs', 'assets')
 const OUT_PATH = path.join(OUT_DIR, 'office-lore-preview.png')
@@ -16,11 +17,14 @@ if (!fs.existsSync(OUT_DIR)) {
   fs.mkdirSync(OUT_DIR, { recursive: true })
 }
 
+const isolated = createIsolatedServerEnv()
+exitOnSignals()
 const serverProc = spawn(
   process.execPath,
   ['server.mjs', `--port=${PORT}`, '--no-open'],
-  { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'] }
+  { cwd: ROOT, env: isolated.env, stdio: ['ignore', 'pipe', 'pipe'] }
 )
+process.once('exit', () => serverProc.kill('SIGKILL'))
 
 let cleanedUp = false
 async function cleanup(browser) {

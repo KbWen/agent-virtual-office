@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react'
 import { SETTINGS_POPOVER_STYLE, isOutsideSettings, focusFirstItem, handleSettingsKey } from './settingsPopover'
 import { useShallow } from 'zustand/react/shallow'
 import { useOfficeStore, STATUS_COLORS } from '../systems/store'
-import { behaviorLabel, charName, agentDisplayName, t, setLocale, availableLocales, useLocale, eventName } from '../i18n'
+import { behaviorLabel, charName, agentDisplayName, t, setLocale, availableLocales, useLocale, useLangSaveFailed, eventName } from '../i18n'
 import { requestNotificationPermission, getNotificationState } from '../inference/desktopNotifier'
 import { PET_TYPES } from '../systems/petState.js'
 import { THEMES } from '../systems/theme.js'
@@ -16,7 +16,7 @@ const statusOptions = ['idle', 'working', 'blocked', 'done']
 // existing importers (NarrowRoster, tests). NOTE: `export { x } from './m'` alone re-exports without
 // binding x into THIS module's scope — the component's internal calls would then crash with
 // "x is not defined" (regression caught only by actually loading the page).
-import { taskChipLabel, blockedReasonLabel, blockedReasonGlyph, formatTokens, agentLineLabel, attentionStripState, controlPanelPresenceRows, shouldShowWatchdogDiag, isRafDebugEnabled, healthDotState, healthDotDetail, isHookOutdated, labelToneForStatus, wheelScrollStrip, stripFadeMask } from './controlPanelLabels.js'
+import { taskChipLabel, blockedReasonLabel, blockedReasonGlyph, formatTokens, agentLineLabel, attentionStripState, makeBarAgentsSelector, controlPanelPresenceRows, shouldShowWatchdogDiag, isRafDebugEnabled, healthDotState, healthDotDetail, isHookOutdated, labelToneForStatus, wheelScrollStrip, stripFadeMask } from './controlPanelLabels.js'
 import { requestAppearance } from '../systems/characterAppearance'
 import { safeGet, safeSet } from '../utils/safeStorage.js'
 import { useOfficeAppearance } from './CharacterBody.jsx'
@@ -24,6 +24,9 @@ export { taskChipLabel, blockedReasonLabel, blockedReasonGlyph, formatTokens, ag
 
 // #39 types: emoji shown on the "change pet" button per current skin.
 const PET_TYPE_EMOJI = { cat: '🐈', vacuum: '🤖', dog: '🐕', rabbit: '🐇', bird: '🐦', hamster: '🐹' }
+
+// A centred 24x24 (at least) invisible hit area for a smaller control; nothing visible moves.
+const HIT_24 = "relative after:content-[''] after:absolute after:left-1/2 after:top-1/2 after:h-full after:w-full after:min-h-6 after:min-w-6 after:-translate-x-1/2 after:-translate-y-1/2"
 
 // AVO-130: ONE health dot replacing the 2–4 connection/integration pills that used to render
 // side-by-side. `dot` comes from the pure `healthDotState` helper. Glance contract: a calm state
@@ -67,6 +70,17 @@ function AppearanceSwitch() {
   )
 }
 
+// Says that hooks did not get the language choice. Always mounted, so the change is announced.
+function LangSaveNotice({ className = '' }) {
+  const failed = useLangSaveFailed()
+  return (
+    <div role="status" data-lang-notice={failed ? '1' : undefined}
+      className={failed ? `text-[10px] font-medium leading-tight ${HEALTH_TONE.amber.text} ${className}` : undefined}>
+      {failed ? t('settings.langNotSaved', 'Only this browser changed language. Hook messages keep theirs.') : ''}
+    </div>
+  )
+}
+
 function HealthDot(props) {
   const health = useOfficeStore((s) => s.officeHealth)
   return <HealthDotView {...props} health={health} />
@@ -100,7 +114,8 @@ export function HealthDotView({ dot, reducedMotion, calm, health }) {
     <div className={`relative group ${outdated ? 'shrink-0 sm:shrink sm:min-w-0' : 'shrink-0'}`}>
       <button
         type="button"
-        className="flex items-center gap-1 rounded px-0.5 focus:outline-none focus-visible:ring-1 focus-visible:ring-gray-400 dark:focus-visible:ring-gray-500"
+        // outline-hidden, not outline-none: forced colors drops the ring's shadow and paints the outline.
+        className={`${HIT_24} flex items-center gap-1 rounded px-0.5 focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-gray-400 dark:focus-visible:ring-gray-500`}
         aria-label={summary}
         title={detail}
       >
@@ -166,11 +181,10 @@ export function AttentionNames({ items }) {
 }
 
 export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
-  // Return full agent objects so useShallow can compare by reference. Mapping to
-  // new projected objects {id,color,behavior,status} on every call means the inner
-  // objects are never Object.is-equal, which breaks React 19's useSyncExternalStore
-  // consistency check and causes an infinite update loop.
-  const agentList = useOfficeStore(useShallow((s) => Object.values(s.agents)))
+  // Returns the store's own agent objects, so fields the bar does not show may be stale: read
+  // those from getState(). A projected copy per call would loop useSyncExternalStore.
+  const selectBarAgents = React.useMemo(makeBarAgentsSelector, [])
+  const agentList = useOfficeStore(selectBarAgents)
   const isPaused = useOfficeStore((s) => s.isPaused)
   const togglePause = useOfficeStore((s) => s.togglePause)
   const rosterMode = useOfficeStore((s) => s.rosterMode)
@@ -197,7 +211,8 @@ export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
   const externalStatus = useOfficeStore(useShallow((s) => s.externalStatus))
   const statusSource = useOfficeStore((s) => s.statusSource)
   const tokens = useOfficeStore(useShallow((s) => s.tokens))  // AVO-108
-  const integrationHealth = useOfficeStore(useShallow((s) => s.integrationHealth))
+  // Only the state is shown; the whole object is replaced by every successful poll.
+  const healthState = useOfficeStore((s) => s.integrationHealth?.state)
   const calmMode = useOfficeStore((s) => s.officeCalm.mode)
   const calmEnabled = useOfficeStore((s) => s.experienceFlags.calmEnabled)
   const reducedMotion = useOfficeStore((s) => s.reducedMotion)
@@ -215,7 +230,7 @@ export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
     [dailyBlockedCounts]
   )
   // AVO-130: collapse statusSource + integrationHealth into a single highest-severity dot state.
-  const dotState = healthDotState({ statusSource, integrationHealth, externalCount: Object.keys(externalStatus).length })
+  const dotState = healthDotState({ statusSource, integrationHealth: { state: healthState }, externalCount: Object.keys(externalStatus).length })
 
   const [showTest, setShowTest] = useState(false)
   // #39 consolidation: a ⚙ settings popover holds the cosmetic toggles + notify + dev test, so the
@@ -226,7 +241,7 @@ export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
   const gearRef = React.useRef(null)
   useEffect(() => {
     if (!showSettings) return
-    // AVO-208: move focus into the menu on open so Tab continues inside it.
+    // AVO-208: move focus into the popover on open so Tab continues inside it.
     focusFirstItem(settingsRef.current)
     // Esc closes and returns focus to the gear; the gear is not "outside" (its click toggles).
     const onKey = (e) => { handleSettingsKey(e, () => setShowSettings(false), gearRef.current) }
@@ -330,12 +345,17 @@ export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
           </div>
         )}
         <HealthNotice dot={dotState} calm={{ mode: calmMode, enabled: calmEnabled }} />
+        <LangSaveNotice className="mb-1" />
         <div className="flex items-center gap-2">
           <div className="flex items-center gap-1.5 flex-1 overflow-x-auto">
             {agentList.map((agent) => {
               const ext = externalStatus[agent.id]
+              // The second dot's colour is the status; say the same in words.
+              const detail = ext ? (blockedReasonLabel(ext) || taskChipLabel(ext.task)) : behaviorLabel(agent.behavior)
+              const word = t(`statusLabels.${agent.status || 'idle'}`, agent.status || 'idle')
+              const summary = `${agentDisplayName(agent.id)}: ${word}${detail && detail !== word ? ` · ${detail}` : ''}`
               return (
-                <div key={agent.id} className="flex items-center gap-0.5 shrink-0" title={`${agentDisplayName(agent.id)}: ${ext ? (blockedReasonLabel(ext) || taskChipLabel(ext.task) || ext.status) : agent.behavior}`}>
+                <div key={agent.id} className="flex items-center gap-0.5 shrink-0" role="img" aria-label={summary} title={summary}>
                   <span className="inline-block w-2 h-2 rounded-full" style={{ backgroundColor: agent.color }} />
                   <span className="inline-block w-1 h-1 rounded-full" style={{ backgroundColor: STATUS_COLORS[agent.status] || '#888' }} aria-hidden="true" />
                 </div>
@@ -386,9 +406,9 @@ export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
               <span className="sr-only">{t('ui.todayMetricsA11y', '{0} completed, {1} blocked today').replace('{0}', String(totalDoneToday)).replace('{1}', String(totalBlockedToday))}</span>
             </div>
             {tokens && (
-              <div title={t('ui.tokensTooltip', 'Context: {0} tokens · last output {1}{2}').replace('{0}', tokens.ctx.toLocaleString()).replace('{1}', tokens.out.toLocaleString()).replace('{2}', tokens.model ? ' · ' + tokens.model : '')}>
-                <span aria-hidden="true">🪙 {formatTokens(tokens.ctx)}</span>
-                <span className="sr-only">{t('ui.tokensA11y', '{0} context tokens, {1} output tokens').replace('{0}', String(tokens.ctx)).replace('{1}', String(tokens.out))}</span>
+              <div title={t('ui.tokensTooltip', 'Context size of the latest request: {0} tokens (output of that reply: {1}){2}').replace('{0}', tokens.ctx.toLocaleString()).replace('{1}', tokens.out.toLocaleString()).replace('{2}', tokens.model ? ' · ' + tokens.model : '')}>
+                <span aria-hidden="true">🪙 {t('ui.tokensContextShort', 'Latest session context {0} tokens').replace('{0}', formatTokens(tokens.ctx))}</span>
+                <span className="sr-only">{t('ui.tokensA11y', 'Context size {0} tokens, output of that reply {1} tokens').replace('{0}', String(tokens.ctx)).replace('{1}', String(tokens.out))}</span>
               </div>
             )}
             {/* AVO-130: platform label demoted from the persistent bar to here. */}
@@ -413,7 +433,7 @@ export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
         {/* AVO-209: the scroll box is an inner element so the triangle pointer (outside its box) is not clipped.
             settingsRef sits on this outer wrapper so a mousedown on the pointer still counts as inside. */}
         <div
-          role="menu"
+          role="dialog"
           aria-label={t('aria.settings', 'Settings')}
           style={SETTINGS_POPOVER_STYLE}
           className="p-2 rounded-lg"
@@ -427,6 +447,7 @@ export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
             <span>{t('settings.language', 'Language')}</span>
             <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-gray-200 text-gray-600 dark:bg-gray-700 dark:text-gray-300">{nextLangLabel}</span>
           </button>
+          <LangSaveNotice className="px-2 pb-1" />
           {/* View mode — Office / List (was the ☰ bar button). */}
           <button onClick={() => { toggleRosterMode(); setShowSettings(false) }} aria-pressed={rosterMode}
             className="w-full flex items-center justify-between px-2 py-1.5 rounded hover:bg-gray-100 dark:hover:bg-gray-700/60 text-gray-700 dark:text-gray-200"
@@ -545,6 +566,7 @@ export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
       )}
 
       <HealthNotice dot={dotState} calm={{ mode: calmMode, enabled: calmEnabled }} />
+      {!showSettings && <LangSaveNotice className="mb-1" />}
 
       <div className="flex items-center gap-3">
         <div className="text-gray-500 dark:text-gray-400 font-mono min-w-[42px]">
@@ -607,7 +629,7 @@ export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
             className={`px-2 py-1 rounded border transition-colors ${showSettings ? 'bg-gray-200 border-gray-400 text-gray-700 dark:bg-gray-700 dark:text-gray-200' : 'border-gray-300 dark:border-gray-600 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800'}`}
             title={t('aria.settings', 'Settings')}
             aria-label={t('aria.settings', 'Settings')}
-            aria-haspopup="menu"
+            aria-haspopup="dialog"
             aria-expanded={showSettings}
           >
             ⚙

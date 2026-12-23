@@ -60,6 +60,26 @@ taken on the audit's word) before being fixed. All 6 were confirmed real; none w
   prune `_storeRecentPicks` and `recurringFailureLog` for the deleted dynamic agent id, matching
   the cleanup already done by `applyExternalStatus`'s multi-session eviction path and
   `abortAgentMovement`'s `removeAfterDoorAbort` branch.
+- AC10 (added 2026-12-23): when a language switch is not stored for the hooks (the server answers
+  an error, or does not answer within 10s), the office keeps the new language in this browser and
+  shows one short notice (en, zh-TW) that only this browser changed and hook messages keep their
+  language. The next successful save clears it. Saves go one at a time, newest choice only, so the
+  server ends on the last switch and an older answer never changes the notice. A static office is
+  silent: a `file://` page sends nothing, and HTTP 404, 405 or 501 means there is no language API.
+  The saved language stays per user (`~/.claude/office-lang`), whatever `OFFICE_STATUS_DIR` says.
+
+- AC7 (added 2026-12-23: a late GET could undo a newer SSE delivery): a same-origin API body whose
+  request started before an already accepted one was delivered is rejected as a whole (agents,
+  workflow, helpers, tokens, mood, ledgers, observation), before or after the 150 ms debounce. The
+  poll cache does not count a rejected body as delivered. A failed request never rejects a later
+  arrival. A lower merged `_seq` from a newer delivery (a session left) still applies.
+- AC8 (added 2026-12-23: freshness must follow the healthy channel): an SSE error keeps the
+  observed-activity proof while polling is healthy, and a failed poll keeps it while SSE is
+  delivering. It is cleared when both fail. A confirmed `200 null` always clears it and forgets the
+  last polled body, so an identical body is delivered again; agents are left to their own expiry.
+- AC9 (added 2026-12-23: the debounce dropped transitions): a queued message holding a `done` or
+  `blocked` agent that the next message does not repeat is applied at once, so the daily ledgers
+  and feed keep that transition. Other updates stay debounced.
 
 ## Non-goals
 
