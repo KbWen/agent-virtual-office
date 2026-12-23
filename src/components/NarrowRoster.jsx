@@ -160,6 +160,7 @@ function FeedRow({ entry, color, ageMs, now, reducedMotion }) {
   // status
   const tone = entry.status === 'blocked' ? 'text-red-600 dark:text-red-400'
     : entry.status === 'done' ? 'text-green-700 dark:text-green-400'
+    : entry.status === 'awaiting-approval' ? 'text-blue-600 dark:text-blue-400'
     : 'text-gray-600 dark:text-gray-300'
   return (
     <div className="flex items-baseline gap-2 text-[13px] py-1.5 pl-2.5 border-l-2" style={{ borderColor: edge, animation: anim }}>

@@ -6,6 +6,7 @@ import { useNowTick, NOW_TICK_MS } from '../utils/useNowTick'
 import { buildAgentInspectorMeta, fitInspectorName, INSPECTOR_CARD_W, INSPECTOR_NAME_MAX_WIDTH, INSPECTOR_NAME_WEIGHT, INSPECTOR_NAME_X, inspectorConnector, inspectorTaskLabel, placeInspector, stateDurationLabel } from './agentInspectorModel'
 import { CARD } from '../systems/officePalette'
 import { fitText, textMeasure } from '../utils/measureText'
+import { activityFeedMessage } from '../utils/activityFeedLabel'
 import { findInspectorOpener, focusElement, restoreInspectorFocus } from './inspectorFocus'
 
 // POINT 2 follow-up: the inspector counter-scales so its small detail fonts (8–9px) stay readable
@@ -256,7 +257,7 @@ export default function AgentInspector() {
                     {ago}
                   </text>
                   <text x={HISTORY_X} y={baseY} fontSize={CARD.type.history} fontFamily={CARD.font} fill={CARD.mutedInk}>
-                    {cut(a.message, W - 10 - HISTORY_X, measureHistory)}
+                    {cut(a.status === 'awaiting-approval' ? activityFeedMessage(a, { t }).text : a.message, W - 10 - HISTORY_X, measureHistory)}
                   </text>
                 </g>
               )

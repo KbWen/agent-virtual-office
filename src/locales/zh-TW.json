@@ -264,7 +264,9 @@
     "temporaryFileUpdated": "暫存稿悄悄更新",
     "workNoteUpdated": "工作筆記添了一筆",
     "noteUpdated": "筆記更新了",
-    "statusSnapshotUpdated": "狀態快照更新了"
+    "statusSnapshotUpdated": "狀態快照更新了",
+    "askedApproval": "請你核准",
+    "askedApprovalFor": "請你核准：{0}"
   },
   "inspector": {
     "doneToday": "今日完成",

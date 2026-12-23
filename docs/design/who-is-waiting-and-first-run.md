@@ -150,3 +150,12 @@ health dot detail (bottom bar, existing place):
   one. No fresh session, or an equal version: nothing is added.
 - The dot keeps its colour and severity; only the detail text grows. The detail is shown without
   hover while the hook is outdated, like the other trouble states.
+
+## Approval row (activity list, added 2026-12-23: owner decision)
+
+- One ordinary status row in the floating Activity Feed, the list view's feed and the inspector
+  history; no new layout or icon.
+- Text: "Asked for your approval: Bash" / "請你核准：Bash"; without a tool name, "Asked for your
+  approval" / "請你核准". The tool name is the collapsed chip form used elsewhere.
+- List view tone: the awaiting-approval blue of the bottom bar (the words carry the meaning).
+- Long text truncates like other rows; the full tool name is in the hover title.

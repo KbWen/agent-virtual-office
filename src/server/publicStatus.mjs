@@ -189,7 +189,7 @@ function publicAgent(agent) {
 }
 
 const STATUS = {
-  ...fields('_seq', 'type', 'source', 'sessionCount', 'activeCount', 'workflow', 'mood', 'moodDuration', 'effort', '_hint'),
+  ...fields('_seq', 'type', 'source', 'sessionSlug', 'sessionCount', 'activeCount', 'workflow', 'mood', 'moodDuration', 'effort', '_hint'),
   agents: (v) => Array.isArray(v) ? v.filter(isObject).map(publicAgent) : undefined,
   helpers: list(fields('id', 'parentRole', 'parentId', 'label')),
   tokens: object(fields('ctx', 'out', 'model')),

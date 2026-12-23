@@ -187,6 +187,11 @@ export function normalizeStatusMessage(raw, transportContext = null) {
       // Capped at 64 entries; malformed array or wrong parentRole → omit the field entirely.
       helpers: sanitizeHelpers(raw.helpers, transportContext?.[API_TRANSPORT] === true),
     }
+    // Which session a one-session payload shows. Only the server's scan can say.
+    delete validated.sessionSlug
+    if (transportContext?.[API_TRANSPORT] === true && typeof raw.sessionSlug === 'string') {
+      validated.sessionSlug = raw.sessionSlug.slice(0, SLUG_CAP)
+    }
     if (validated.source === undefined) delete validated.source
     if (validated.mood === undefined) delete validated.mood
     if (validated.tokens === undefined) delete validated.tokens
@@ -945,6 +950,8 @@ export function startStatusIntegration(store) {
         integrationSource: msg.source || 'external',
         hasWorkflow,
         workflow: msg.workflow ?? null,
+        sessionSlug: msg.sessionSlug,
+        oneRole: SINGLE_REPRESENTATIVE_SOURCES.has(msg.source),
       })
 
       // Feed mood engine ONLY for agents whose status/task ACTUALLY changed. A poll/heartbeat that

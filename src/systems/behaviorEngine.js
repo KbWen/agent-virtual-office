@@ -17,7 +17,8 @@ import { rng } from './rng.js'
 // there was almost always someone in transit. Walk speed/duration are NOT the lever (already
 // long); the fix is to sit more often. `work` raised, trimmed from `away`/`daily`; `social`
 // deliberately PRESERVED (chatting is the "alive/fun" channel, not the clutter). Only ambient
-// weights move — `working` (real-work, R1 honesty) / `done` / `blocked` are untouched.
+// weights move — `working` (real-work, R1 honesty) / `done` are untouched. `blocked` has no
+// weights: it only ever draws the frustrated poses, where it is.
 const baseWeights = { work: 74, daily: 8, social: 13, away: 5 }
 
 // AVO-165: concurrent out-trip soft-cap. The owner's recurring "一直有人在走動" is a CONCURRENCY effect
@@ -32,7 +33,6 @@ const statusOverrides = {
   working: { work: 82, daily: 8, social: 5, away: 5 },
   idle: { work: 68, daily: 12, social: 14, away: 6 },
   done: { work: 25, daily: 25, social: 30, away: 20 },
-  blocked: { work: 10, daily: 10, social: 10, away: 10, frustrated: 60 },
 }
 
 const behaviors = {
@@ -280,7 +280,9 @@ export function getNextBehavior(agentId, status = 'idle', hour = new Date().getH
     }
   }
 
-  let category = weightedRandom(weights)
+  // A blocked agent does not wander or chat, whatever the hour, mood or team pulse say.
+  const blocked = status === 'blocked'
+  let category = blocked ? 'frustrated' : weightedRandom(weights)
   // AVO-165: soft-cap concurrent out-trips (daily/social/away = leaving the desk). When the office
   // already has MAX_CONCURRENT_OUT_TRIPS agents out, an agent that rolled an out-trip stays at its desk
   // this cycle (reported category becomes 'work' so downstream is consistent). Trims the simultaneous
@@ -297,7 +299,8 @@ export function getNextBehavior(agentId, status = 'idle', hour = new Date().getH
 
   // Mood-specific messages get first priority
   let message = null
-  const moodBubble = MOOD_BUBBLE[mood]
+  // The office mood may be cheerful while this agent is stuck: only the gloomy pools apply then.
+  const moodBubble = blocked && mood !== 'frustrated' && mood !== 'stuck' ? null : MOOD_BUBBLE[mood]
   if (moodBubble && rng() < moodBubble.chance) {
     message = pickMessage(moodBubble.pool, recent)
   }
@@ -325,6 +328,7 @@ export function getNextBehavior(agentId, status = 'idle', hour = new Date().getH
     bubble: message,
     duration,
     category,
+    ...(blocked && { stay: true }), // the scheduler starts no walk, not even back to the desk
   }
 }
 

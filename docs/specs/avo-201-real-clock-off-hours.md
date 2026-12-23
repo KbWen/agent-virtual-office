@@ -85,3 +85,7 @@ Weak contrast or misleading rest could hide real work. Keep additions window-loc
 
 ## Claude Resume
 After AVO-199 merges, bootstrap a dedicated feature branch/log. This spec is frozen and the DSoT baseline is approved; actual rendered acceptance remains pending. The owner authorized limited implementation-time shared-file alignment of ux-vibe-rebalance.md and subagent-helper-huddle.md while preserving controls/helpers; those files are unchanged here. Run implement->review->test->handoff->ship. Do not bundle movement work or art into this unit. Runtime evidence remains pending until implemented.
+
+## Amendments
+
+- 2026-12-23 (owner approved): the OVERTIME chip requires `hour >= 22` and fresh explicit working/planning work whether `offHoursEnabled` is on or off. This replaces the hour-only chip when the flag is off, the one exception to AC-8's "disabled feature matches baseline".

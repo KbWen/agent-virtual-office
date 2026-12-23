@@ -201,6 +201,16 @@ Seen and not changed, now on the backlog: AVO-261 (two long branch names read th
 request), AVO-264 (blocked and planning agents on the ambient schedule), AVO-265 (a working card
 under idle ones in the list view), and the wider note on AVO-253 (bubbles overlap at desktop size).
 
+## Approval requests in the activity list (changed 2026-12-23: owner decision)
+
+- **AC-27.** An agent entering `awaiting-approval` from a direct signal (hook or API) adds one
+  activity row, "Asked for your approval" with the tool name when known, in both languages; an
+  inferred status adds none. The same request seen again (heartbeat, poll, re-read, renamed
+  `role` ↔ `slug~role`) adds no second row; a new request after an answer, or for another tool,
+  does. A second session waiting in the same role is a request of its own. A reloaded page or second tab starts its own list and shows the open request once. The row
+  is not counted in the daily done or blocked numbers and sends no desktop notice. Design:
+  `docs/design/who-is-waiting-and-first-run.md` §Approval row. Tests: `tests/honestBehaviour.test.js`.
+
 ## Proposed: readable first action (2026-12-23, waits for the owner's look)
 
 **Proposed, not accepted.** These criteria are built as a preview. Design and open choices:

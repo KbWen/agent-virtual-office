@@ -408,6 +408,7 @@ export function scanAndMerge(dir, projectRoot) {
   if (sessions.length === 1) {
     merged = { ...sessions[0].data }
     delete merged._cwd
+    merged.sessionSlug = sessions[0].slug // as in the multi-session `slug~role`, never from the file
     // parentId is server-owned (multi-session only); never take it from a session file.
     if (Array.isArray(merged.helpers)) {
       merged.helpers = merged.helpers.map(h => {

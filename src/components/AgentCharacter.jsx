@@ -83,6 +83,15 @@ export function shouldRestoreWalk(moving, visualPos, targetPos, rafHandle) {
   return !hasRafHandle(rafHandle)                        // a live chain needs no second one
 }
 
+// A blocked or planning agent neither wanders nor chats.
+const keepsToItself = (status) => status === 'blocked' || status === 'planning'
+
+// So a walk the schedule queued for a door but has not started must not begin then. A walk already
+// under way finishes; group events keep their own rule.
+export function shouldDropQueuedWalk(pending, status) {
+  return keepsToItself(status) && pending?.kind === 'behavior'
+}
+
 export function scheduleRemovedWalkAbort(isUnmountedRef, position, abort) {
   if (!position || typeof abort !== 'function') return
   const stoppedAt = { ...position }
@@ -963,6 +972,15 @@ function AgentCharacter({ agent }) {
     useOfficeStore.getState().acknowledgeAgentDoorCancellations(id, canceledJourneyIds)
   }, [agentState?.doorCancelJourneyIds, id])
 
+  useEffect(() => {
+    const pending = pendingDoorJourneyRef.current
+    if (!shouldDropQueuedWalk(pending, agentState?.status)) return
+    useOfficeStore.getState().releaseAgentDoorClaims(id, pending.journeyId)
+    pendingDoorJourneyRef.current = null
+    pendingBehaviorRef.current = null
+    socialTargetRef.current = null
+  }, [agentState?.status, id])
+
   // Walk animation timer (leg alternation)
   useEffect(() => {
     if (!isWalking) return
@@ -1265,7 +1283,8 @@ function AgentCharacter({ agent }) {
       // Facing-on-arrival: when a SOCIAL walk completes, face toward the social target
       // (the missing half of chat feel — without this, the arriver keeps the last walk-leg facing).
       const socialTarget = socialTargetRef.current
-      if (socialTarget && visualPosRef.current) {
+      // Blocked or planning by the time it arrives: nobody turns to chat.
+      if (socialTarget && visualPosRef.current && !keepsToItself(store.agents[id]?.status)) {
         const facing = calcFacing(
           visualPosRef.current.x, visualPosRef.current.y,
           socialTarget.position.x, socialTarget.position.y
@@ -1405,7 +1424,8 @@ function AgentCharacter({ agent }) {
       // would walk to B while facing A).
       const isSocialBehavior = SOCIAL_BEHAVIORS.has(next.behaviorId)
       const socialPick = isSocialBehavior ? pickSocialTarget(id, store.agents) : null
-      const destination = getTargetForBehavior(id, next.behaviorId, store.agents, socialPick, store.doorTraffic)
+      const destination = next.stay ? null
+        : getTargetForBehavior(id, next.behaviorId, store.agents, socialPick, store.doorTraffic)
       let willWalk = false
       if (destination && visualPosRef.current) {
         const current = visualPosRef.current
