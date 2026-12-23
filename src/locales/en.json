@@ -325,7 +325,8 @@
     "unknown": "Unknown error",
     "inspectorFailed": "The agent inspector could not be shown",
     "feedFailed": "The activity feed could not be shown",
-    "retry": "Retry"
+    "retry": "Retry",
+    "reload": "Reload page"
   },
   "status": {
     "observedIdle": "Observed sessions idle",
@@ -336,6 +337,7 @@
     "hookOutdated": "Hook outdated: run setup again"
   },
   "aria": {
+    "office": "Virtual office",
     "health": "Connection status",
     "gateWaiting": "{0} waiting on you — click for details",
     "pause": "Pause",

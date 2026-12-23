@@ -353,6 +353,7 @@ function GateWaitingTray() {
     return gateWaiting(s.agents, s.activeWorkflow)
   }, [gateSig])
   React.useEffect(() => { if (count === 0 && open) setOpen(false) }, [count, open])
+  const sceneScale = useOfficeStore((s) => s.sceneScale)
   if (count === 0) return null
   const ax = 116, ay = 70   // near WAYPOINTS.gate {100,80}, offset clear of the Gatekeeper sprite
   const sheets = Math.min(count, GATE_SHEET_CAP)
@@ -371,6 +372,8 @@ function GateWaitingTray() {
     }
   }
   const trayHeight = trayY - 5
+  // Invisible hit square, 24 CSS px down to a 0.6 scale. It grows right and up, away from the Gatekeeper.
+  const hit = Math.max(24, Math.min(40, 24 / (sceneScale > 0 ? sceneScale : 1)))
   return (
     <g>
       <g style={{ cursor: 'pointer', ...(reducedMotion ? {} : { animation: 'pet-pop 0.15s ease-out' }) }}
@@ -378,6 +381,7 @@ function GateWaitingTray() {
         role="button" tabIndex={0}
         onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpen((v) => !v) } }}
         aria-label={t('aria.gateWaiting', '{0} waiting on you — click for details').replace('{0}', String(count))}>
+        <rect data-gate-hit="1" x={ax - 1} y={ay + 14 - hit} width={hit} height={hit} fill="transparent" />
         <rect x={ax} y={ay + 8} width={16} height={3} rx={1} fill="#8a6d4a" opacity={0.85} />
         {Array.from({ length: sheets }).map((_, i) => (
           <rect key={i} x={ax + 2 + i * 0.7} y={ay + 6 - i * 2} width={11} height={5} rx={0.5}
@@ -1183,6 +1187,8 @@ export default function PixelOffice({ animationQuality = 'full', mode = 'full' }
 
   const svgElement = (
     <svg
+      role="region"
+      aria-label={t('aria.office', 'Virtual office')}
       ref={svgRef}
       viewBox={viewBox}
       xmlns="http://www.w3.org/2000/svg"

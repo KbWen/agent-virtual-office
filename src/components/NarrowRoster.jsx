@@ -5,6 +5,7 @@ import { charName, agentDisplayName, behaviorLabel, t, useLocale, eventName } fr
 import { CharacterPixelSprite } from './AgentCharacter'
 import { CharacterBody, useOfficeAppearance } from './CharacterBody.jsx'
 import { agentLineLabel, taskChipLabel, formatTokens } from './ControlPanel'
+import { healthDotState, healthDotDetail } from './controlPanelLabels.js'
 import { formatTimeAgo } from '../utils/formatTime'
 import { useNowTick, NOW_TICK_MS } from '../utils/useNowTick'
 import { activityFeedMessage } from '../utils/activityFeedLabel'
@@ -90,7 +91,7 @@ function ChatCard({ agent, ext, status, doneCount, blockedCount, subagents, expa
           : 'bg-white/90 dark:bg-gray-800/80 border-gray-100 dark:border-gray-700'
       } ${dimmed ? 'opacity-60' : 'opacity-100'}`}
     >
-      <button onClick={onToggle} className="w-full flex items-center gap-3 px-3 py-3 text-left rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70" aria-expanded={expanded}>
+      <button onClick={onToggle} className="w-full flex items-center gap-3 px-3 py-3 text-left rounded-xl focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-400/70" aria-expanded={expanded}>
         <div className="relative shrink-0">
           <svg viewBox={appearance === 'pixel' ? '-22 -48 44 52' : '-18 -40 36 46'} width="46" height="56" aria-hidden="true">
             <CharacterBody appearance={appearance} charId={agent.id}
@@ -108,7 +109,8 @@ function ChatCard({ agent, ext, status, doneCount, blockedCount, subagents, expa
           <div className="flex items-center gap-1.5">
             <span className="text-base font-semibold text-gray-800 dark:text-gray-100 truncate">{name}</span>
             {session && <span className="text-[10px] font-mono text-gray-400 dark:text-gray-500 truncate shrink min-w-0" data-roster-session={session} title={session}>{session.slice(0, 16)}</span>}
-            {since && <span className="ml-auto text-xs text-gray-400 shrink-0 tabular-nums">{since}</span>}
+            {/* 4.5:1 in both themes, also under an idle card's opacity-60. */}
+            {since && <span className={`ml-auto text-xs shrink-0 tabular-nums ${dimmed ? 'text-gray-900 dark:text-gray-200' : 'text-gray-600 dark:text-gray-400'}`}>{since}</span>}
           </div>
           <div className="text-sm text-gray-500 dark:text-gray-400 truncate flex items-center gap-1.5">
             {busy ? (
@@ -144,7 +146,8 @@ function FeedRow({ entry, color, ageMs, now, reducedMotion }) {
   // decay: full opacity when fresh, easing toward 0.45 over ~20 min — never invisible.
   const opacity = Math.max(0.45, 1 - (ageMs || 0) / (20 * 60 * 1000))
   // Phase 3: a single gentle fade+rise on MOUNT only (new key → React remounts → runs once).
-  // reducedMotion → no entrance. CSS reverts to the inline `opacity` (decay) after the 250ms run.
+  // reducedMotion → no entrance.
+  const edge = `color-mix(in srgb, ${color} ${Math.round(opacity * 100)}%, transparent)`
   const anim = reducedMotion ? null : 'chat-feed-in 0.25s ease-out'
   const message = activityFeedMessage(entry, { t, eventName })
   if (entry.type === 'event') {
@@ -156,9 +159,9 @@ function FeedRow({ entry, color, ageMs, now, reducedMotion }) {
   }
   if (entry.type === 'handoff') {
     return (
-      <div className="flex items-baseline gap-2 text-[13px] py-1 pl-2 border-l-2" style={{ borderColor: color, opacity, animation: anim }}>
-        <span className="text-gray-600 dark:text-gray-300 truncate">{agentDisplayName(entry.from)} <span className="text-gray-400">→</span> {agentDisplayName(entry.to)}</span>
-        <span className="ml-auto text-[10px] text-gray-400 shrink-0 tabular-nums">{ago}</span>
+      <div className="flex items-baseline gap-2 text-[13px] py-1 pl-2 border-l-2" style={{ borderColor: edge, animation: anim }}>
+        <span className="text-gray-600 dark:text-gray-300 truncate" style={{ opacity }}>{agentDisplayName(entry.from)} <span className="text-gray-400">→</span> {agentDisplayName(entry.to)}</span>
+        <span className="ml-auto text-[10px] text-gray-500 dark:text-gray-400 shrink-0 tabular-nums">{ago}</span>
       </div>
     )
   }
@@ -167,10 +170,10 @@ function FeedRow({ entry, color, ageMs, now, reducedMotion }) {
     : entry.status === 'done' ? 'text-green-700 dark:text-green-400'
     : 'text-gray-600 dark:text-gray-300'
   return (
-    <div className="flex items-baseline gap-2 text-[13px] py-1.5 pl-2.5 border-l-2" style={{ borderColor: color, opacity, animation: anim }}>
-      <span className="font-medium text-gray-700 dark:text-gray-200 shrink-0 min-w-0 max-w-[60%] truncate">{agentDisplayName(entry.agentId)}</span>
-      <span className={`truncate ${tone}`} title={message.title || undefined}>{message.text}</span>
-      <span className="ml-auto text-[9px] text-gray-400 shrink-0 tabular-nums">{ago}</span>
+    <div className="flex items-baseline gap-2 text-[13px] py-1.5 pl-2.5 border-l-2" style={{ borderColor: edge, animation: anim }}>
+      <span className="font-medium text-gray-700 dark:text-gray-200 shrink-0 min-w-0 max-w-[60%] truncate" style={{ opacity }}>{agentDisplayName(entry.agentId)}</span>
+      <span className={`truncate ${tone}`} style={{ opacity }} title={message.title || undefined}>{message.text}</span>
+      <span className="ml-auto text-[9px] text-gray-500 dark:text-gray-400 shrink-0 tabular-nums">{ago}</span>
     </div>
   )
 }
@@ -207,6 +210,10 @@ export default function NarrowRoster() {
   // real events before they showed (the cap-before-filter bug).
   const eventFeed = useOfficeStore(useShallow((s) => s.eventFeed))
   const health = useOfficeStore((s) => s.integrationHealth?.state || 'idle')
+  const statusSource = useOfficeStore((s) => s.statusSource)
+  const externalCount = useOfficeStore((s) => Object.keys(s.externalStatus).length)
+  // Same words as the bottom bar's health dot.
+  const healthText = `${t('aria.health', 'Connection status')}: ${healthDotDetail(healthDotState({ statusSource, integrationHealth: { state: health }, externalCount }), t)}`
 
   const [expandedId, setExpandedId] = useState(null)
   const [notifyPerm, setNotifyPerm] = useState(
@@ -301,7 +308,7 @@ export default function NarrowRoster() {
           {effort && <span title={t('chat.effort', 'effort')}>⚡{effort}</span>}
           {tokens && Number.isFinite(tokens.out) && <span title="tokens">{formatTokens(tokens.out)} tok</span>}
           {/* Integration heartbeat/health — so idle never reads as "is it even alive?" */}
-          <span className="inline-flex items-center gap-1" title={health} data-roster-health={health}>
+          <span className="inline-flex items-center gap-1" role="img" aria-label={healthText} title={healthText} data-roster-health={health}>
             <span className="inline-block w-2 h-2 rounded-full" style={{ backgroundColor: HEALTH_DOT[health] || HEALTH_DOT.idle }} />
             {health === 'offline' && <span className="text-red-500">{t('chat.offline', 'Disconnected')}</span>}
           </span>
