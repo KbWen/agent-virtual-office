@@ -155,8 +155,17 @@ The hook auto-detects the current git branch slug, writes `~/.claude/office-stat
 
 When the file `~/.claude/office-hook-capture` exists, the Claude hook appends every raw event —
 prompts, tool input and tool output included — to `~/.claude/office-hook-capture.jsonl`, rotating
-once to `office-hook-capture.jsonl.1`. Delete the marker to stop capturing. `uninstall` removes the
+once to `office-hook-capture.jsonl.1`. The log is readable by your user only on macOS and Linux, and
+events over 8 MiB are stored with long values cut. Delete the marker to stop capturing. `uninstall` removes the
 marker and both capture files. See [capture mode](../README.md#opt-in-capture-mode-avo-153).
+
+### Where the Claude hook keeps files
+
+| File | Location | Moved by |
+|---|---|---|
+| Status | `~/.claude/office-status-{slug}.json` | `OFFICE_STATUS_FILE` (one exact file). The Claude hook does not read `OFFICE_STATUS_DIR`. |
+| Session-launch records | `~/.claude/office-session-launch/` | follows the folder of `OFFICE_STATUS_FILE` |
+| Language, skill context, capture marker and log | `~/.claude/` | nothing: they belong to the user, not to one office |
 
 ### Uninstall
 

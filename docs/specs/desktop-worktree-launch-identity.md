@@ -3,7 +3,7 @@ status: shipped
 title: Desktop worktree sessions get their own status file (launch identity)
 source: internal
 created: 2026-12-16
-updated: 2026-12-16
+updated: 2026-12-23
 primary_domain: hook-integration
 secondary_domains: [office-runtime]
 signal_tier: none
@@ -48,6 +48,10 @@ payload `cwd` says. Transcripts are not read for identity.
 - **Create once:** the record is written to a temporary file and hard-linked into place, which
   fails if a record already exists. When two first events race, exactly one record wins and both
   events use it. If hard links are unavailable, an exclusive create (`wx`) is used instead.
+- **Replace** (changed 2026-12-23: a crash mid-write, or a deleted worktree, hid the session for
+  up to 30 days): a record whose content is empty or not a v1 record, 10 seconds or more after
+  its last write, or whose directory no longer exists, is replaced from the current event's `cwd`
+  through a temporary file and rename. A claim file makes concurrent events agree on one record.
 - **Use:** the recorded directory replaces `process.cwd()` for the file name (`getSessionSlug`),
   the `_cwd` stamp and the branch-hop ghost sweep. The branch is still read from that checkout's
   `HEAD` on every event, so the existing branch-switch behavior is kept.
@@ -58,7 +62,8 @@ payload `cwd` says. Transcripts are not read for identity.
 
 **The safety property** that each withdrawn attempt broke: after its first event a session's file
 name, `_cwd` and sweep scope never change, so a `cd` or EnterWorktree cannot move the session onto
-another checkout's file, take that file over, or delete it. Two sessions share a file only when
+another checkout's file, take that file over, or delete it, for as long as the recorded directory
+exists (changed 2026-12-23: see Replace). Two sessions share a file only when
 they recorded the same checkout. That is the rule ADR-002 §1 already applies to two sessions in
 one checkout.
 
@@ -70,7 +75,9 @@ one checkout.
   stamped `_cwd` = W1 and W2. Neither writes the main checkout's file.
 - AC-2: After the first event, a payload `cwd` that moves (into the main checkout, a sibling
   worktree, a subdirectory or an unrelated directory) does not change the session's file name or
-  `_cwd`, and the session never writes, deletes or takes over another checkout's file.
+  `_cwd`, and the session never writes, deletes or takes over another checkout's file. Only when
+  the recorded directory no longer exists does the session record the checkout of its current
+  event, under the same-checkout rule (changed 2026-12-23).
 - AC-3: Fork and resume. A forked session (new `session_id`) records its own first-event checkout,
   not its parent's. A resumed session (same `session_id`) keeps its record. No transcript is read
   for identity, so transcript content (forked history, a long head) cannot change it.
@@ -82,9 +89,10 @@ one checkout.
   `process.cwd()` and writes no record (real Claude payloads always carry both). When the record
   directory is not writable, a session whose checkout is `process.cwd()` keeps that identity, and
   a session resolved to another checkout writes nothing for that event. A record that exists but cannot be read is re-read
-  up to three times (25 ms apart); if it is still unreadable or invalid, it is left as it is and
-  the event writes nothing, so a pinned session never lands on the main checkout's file. Records
-  holding a UNC or device path are invalid. CLI sessions (payload `cwd` root = `process.cwd()`)
+  up to three times (25 ms apart); if it is still unreadable, or unusable and written less than
+  10 seconds ago, it is left as it is and the event writes nothing, so a pinned session never
+  lands on the main checkout's file. An older unusable record counts as missing and is replaced
+  (changed 2026-12-23). Records holding a UNC or device path are unusable. CLI sessions (payload `cwd` root = `process.cwd()`)
   keep their file name on their first event and then stay on it, even if later hook processes run
   from another directory (before this change, a CLI session moved files when its hook process
   directory changed).

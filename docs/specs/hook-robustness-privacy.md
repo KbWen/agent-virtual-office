@@ -3,7 +3,7 @@ status: shipped
 title: "Hook/bridge robustness + privacy remediation (2026-09-26 audit)"
 primary_domain: hook-integration
 created: 2026-09-26
-last_updated: 2026-09-27
+last_updated: 2026-12-23
 signal_tier: none
 ---
 
@@ -161,6 +161,10 @@ and what was deliberately left out.
      new label strings needed.
    - `extractContext()` `Agent` case drops the `input.prompt.slice(0, 40)` fallback; only
      `input.description` is used (`null` when absent, same generic-fallback path as above).
+   - No bubble carries raw free text or a path (changed 2026-12-23: the earlier rule still let
+     free text through). `WebFetch` shows the host name only. `Grep` and `AskUserQuestion` give
+     no context, so their labels are generic. An `Agent` description loses a leading `<path>:`
+     (POSIX, Windows, UNC or `~`); when a path would still show, there is no context.
    - Capture file (`~/.claude/office-hook-capture.jsonl`) rotates to a single `.1` generation once
      it exceeds 10 MB (checked before each append) — bounds total on-disk size to ~2× the cap
      without adding a dependency or a background timer.
@@ -211,6 +215,21 @@ and what was deliberately left out.
      longer aborts cleanup of the rest.
    - `uninstall`'s `settings.json` rewrite is now atomic (tmp + rename, same symlink-aware target
      resolution as `setup`) instead of a bare `fs.writeFileSync`.
+
+## Input and file boundaries (added 2026-12-23)
+
+- The Claude hook buffers stdin up to 8 MiB. A larger event is read with every string clipped to
+  64 KiB and then handled as usual, so it still updates the office; a clipped command gets the
+  reason `blocked-unknown`. If the clipped text is still over 8 MiB, nothing is written, the hook
+  prints a fixed message and exits 0.
+- Owner-only on POSIX: the capture log (and its `.1`), session-launch records (0600, directory
+  0700) and skill-context files. An older open capture log or launch directory is tightened.
+  Status files keep the default mode, because a container or another local reader may run under
+  a different user id (`docs/deployment/DEPLOYMENT.md`, Docker).
+- `transcript_path` is read only when it is an absolute local path (no `//` or `\\` prefix, no
+  NUL) and the opened file is a regular file.
+- A session-launch record left broken by a crash, or naming a deleted checkout, is replaced
+  instead of hiding the session (rules: `desktop-worktree-launch-identity.md`).
 
 ## What was dropped
 
