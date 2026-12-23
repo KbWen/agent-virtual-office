@@ -60,6 +60,13 @@ taken on the audit's word) before being fixed. All 6 were confirmed real; none w
   prune `_storeRecentPicks` and `recurringFailureLog` for the deleted dynamic agent id, matching
   the cleanup already done by `applyExternalStatus`'s multi-session eviction path and
   `abortAgentMovement`'s `removeAfterDoorAbort` branch.
+- AC10 (added 2026-12-23): when a language switch is not stored for the hooks (the server answers
+  an error, or does not answer within 10s), the office keeps the new language in this browser and
+  shows one short notice (en, zh-TW) that only this browser changed and hook messages keep their
+  language. The next successful save clears it. Saves go one at a time, newest choice only, so the
+  server ends on the last switch and an older answer never changes the notice. A static office is
+  silent: a `file://` page sends nothing, and HTTP 404, 405 or 501 means there is no language API.
+  The saved language stays per user (`~/.claude/office-lang`), whatever `OFFICE_STATUS_DIR` says.
 
 ## Non-goals
 
