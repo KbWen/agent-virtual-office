@@ -308,7 +308,10 @@
   },
   "hint": {
     "noConnection": "No agent signal yet",
-    "noConnectionCommand": "Run: npx github:KbWen/agent-virtual-office setup",
+    "runLabel": "Run this in your project folder:",
+    "copy": "Copy command",
+    "copied": "Copied",
+    "copyFailed": "Could not copy. The command is selected: copy it by hand.",
     "otherFolder": "Agent signals are coming from another folder",
     "otherFolderUnnamed": "This office watches a different folder",
     "otherFolderWatching": "This office watches: {0}",
@@ -447,7 +450,9 @@
     "teamBlocked": "Needs your attention",
     "stripLabel": "Needs your attention:",
     "stripLabelCount": "Needs your attention ({0}):",
-    "justNow": "now"
+    "justNow": "now",
+    "waitingPosition": "{0} of {1}",
+    "waitingNext": "Next waiting agent"
   },
   "notify": {
     "blockedTitle": "Agent stuck",

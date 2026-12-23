@@ -12,9 +12,10 @@ import { startWorkflowHandoffs } from '../inference/workflowHandoff'
 import { juiceForEvent } from '../systems/eventJuice'
 import { gateWaiting, GATE_SHEET_CAP } from '../systems/reviewGate'
 import { themeOverlay, cappedThemeOpacity } from '../systems/theme'
-import { SCENE, SIGNS } from '../systems/officePalette'
+import { SCENE, SIGNS, DESK_INKS } from '../systems/officePalette'
 import { eventName, agentDisplayName, t, useLocale } from '../i18n'
 import { fitBubbleText } from './BehaviorBubble.jsx'
+import { FirstRunHint } from './FirstRunHint.jsx'
 import AgentCharacter from './AgentCharacter'
 import PairLinkOverlay from './PairLink'
 import HelperHuddles from './HelperHuddle'
@@ -578,7 +579,7 @@ const PersonalDesk = React.memo(function PersonalDesk({ x, y, label, color, vari
     <g>
       {/* Desk label (character name) — POINT 2: counter-scaled so "whose desk" stays legible
           when shrunk (esp. at idle, when the floating name tag is hidden). */}
-      <ScaledText x={x} y={y - H / 2 - 4} scale={labelScale} textAnchor="middle" fontSize="6" fill={color} fontFamily="monospace" fontWeight="bold" opacity="0.7">{label}</ScaledText>
+      <ScaledText x={x} y={y - H / 2 - 4} scale={labelScale} textAnchor="middle" fontSize="6" fill={color} fontFamily="monospace" fontWeight="bold">{label}</ScaledText>
 
       {/* Chair */}
       <rect x={x - 10} y={y + H / 2 + 2} width={20} height={14} rx={7} fill="#444" opacity="0.6" />
@@ -753,13 +754,13 @@ const NightSky = React.memo(function NightSky({ hour, still = false }) {
 
 // Static desk positions matching WAYPOINTS — defined outside component to avoid re-creation
 const DESK_DATA = [
-  { id: 'pm',   x: 140, y: 240, label: 'PM',     color: '#378ADD', variant: 'pm' },
-  { id: 'arch', x: 260, y: 240, label: 'Arch',    color: '#7F77DD', variant: 'arch' },
-  { id: 'qa',   x: 400, y: 220, label: 'QA',      color: '#BA7517', variant: 'qa' },
-  { id: 'res',  x: 520, y: 220, label: 'Research', color: '#5DCAA5', variant: 'res' },
-  { id: 'dev',      x: 340, y: 340, label: 'Dev',      color: '#1D9E75', variant: 'dev' },
-  { id: 'ops',      x: 460, y: 340, label: 'Ops',      color: '#D85A30', variant: 'ops' },
-  { id: 'designer', x: 140, y: 360, label: 'Design',   color: '#E8688A', variant: 'designer' },
+  { id: 'pm',   x: 140, y: 240, label: 'PM',     color: DESK_INKS.pm, variant: 'pm' },
+  { id: 'arch', x: 260, y: 240, label: 'Arch',    color: DESK_INKS.arch, variant: 'arch' },
+  { id: 'qa',   x: 400, y: 220, label: 'QA',      color: DESK_INKS.qa, variant: 'qa' },
+  { id: 'res',  x: 520, y: 220, label: 'Research', color: DESK_INKS.res, variant: 'res' },
+  { id: 'dev',      x: 340, y: 340, label: 'Dev',      color: DESK_INKS.dev, variant: 'dev' },
+  { id: 'ops',      x: 460, y: 340, label: 'Ops',      color: DESK_INKS.ops, variant: 'ops' },
+  { id: 'designer', x: 140, y: 360, label: 'Design',   color: DESK_INKS.designer, variant: 'designer' },
 ]
 const DESK_IDS = DESK_DATA.map(({ id }) => id)
 
@@ -858,56 +859,6 @@ function FramedArt({ x, y, w = 24, h = 16, hue = '#8888AA', o = 1 }) {
       <rect x={x} y={y} width={w} height={h} rx={1} fill="#6B5335" />
       <rect x={x + 2} y={y + 2} width={w - 4} height={h - 4} rx={0.5} fill={hue} opacity="0.75" />
       <rect x={x + 2} y={y + 2} width={w - 4} height={3} fill="#fff" opacity="0.14" />
-    </g>
-  )
-}
-
-// First-run hint (AVO-243): the same box, with lines that say why the office is empty.
-const HINT_LINE_MAX = 304  // the 318-unit inner box less a 7-unit margin on each side
-
-let hintMeasureCtx = null
-function measureHintLine(s) {
-  if (typeof document !== 'undefined' && hintMeasureCtx === null) {
-    hintMeasureCtx = document.createElement('canvas').getContext('2d') || false
-    if (hintMeasureCtx) hintMeasureCtx.font = '8px monospace'  // the second line's own font
-  }
-  if (hintMeasureCtx) return hintMeasureCtx.measureText(s).width
-  let w = 0
-  for (const ch of s) w += ch.codePointAt(0) > 0x2e7f ? 8 : 4.8
-  return w
-}
-
-function connectionHintLines(health, measure) {
-  if (health?.skipped?.otherProject > 0) {
-    // The count is of recent status files, which may be from a session that has since ended,
-    // so the line speaks of signals, not of activity.
-    const title = t('hint.otherFolder', 'Agent signals are coming from another folder')
-    if (!health.watching) return [title, t('hint.otherFolderUnnamed', 'This office watches a different folder')]
-    const line = t('hint.otherFolderWatching', 'This office watches: {0}')
-    const name = fitBubbleText(health.watching, HINT_LINE_MAX - measure(line.replace('{0}', '')), measure)
-    return [title, line.replace('{0}', () => name)]
-  }
-  if (health?.skipped?.futureClock > 0) {
-    return [
-      t('hint.clockAhead', "A session's clock is ahead of this computer"),
-      t('hint.clockAheadDetail', 'Its status is hidden until the clocks agree'),
-    ]
-  }
-  return [t('hint.noConnection'), t('hint.noConnectionCommand', 'npx github:KbWen/agent-virtual-office setup')]
-}
-
-export function ConnectionHint({ health, offline = false, reducedMotion, measure = measureHintLine }) {
-  const [title, detail] = connectionHintLines(offline ? null : health, measure)
-  return (
-    <g className={reducedMotion ? '' : 'animate-pulse'} pointerEvents="none" data-connection-hint="1">
-      <rect x="240" y="14" width="320" height="40" rx="9" fill="#241d15" opacity="0.68" />
-      <rect x="241" y="15" width="318" height="38" rx="8" fill="none" stroke="#f3ead0" strokeOpacity="0.28" />
-      <text x="400" y="30" textAnchor="middle" fontSize="9.5" fill="#fff6dc" fontFamily="monospace" fontWeight="bold">
-        {title}
-      </text>
-      <text x="400" y="43" textAnchor="middle" fontSize="8" fill="#ead9a6" fontFamily="monospace">
-        {detail}
-      </text>
     </g>
   )
 }
@@ -1206,6 +1157,9 @@ export default function PixelOffice({ animationQuality = 'full', mode = 'full' }
   // horizontally instead of cropping the entrance/lounge edges.
   const svgClassName = isPanel ? 'w-full h-full' : 'w-full h-full'
 
+  // AC-22: the first-run message sits above the scene as page text, until the first verified signal.
+  const firstRunHint = !hasEverReceivedStatus && <FirstRunHint health={officeHealth} offline={apiOffline} />
+
   const svgElement = (
     <svg
       role="region"
@@ -1481,11 +1435,6 @@ export default function PixelOffice({ animationQuality = 'full', mode = 'full' }
       </g>
       <Printer x={600} y={495} />
 
-      {/* ═══ CONNECTION HINT (shown until first external status is received) ═══ */}
-      {!hasEverReceivedStatus && (
-        <ConnectionHint health={officeHealth} offline={apiOffline} reducedMotion={reducedMotion} />
-      )}
-
       {/* ═══ TIME-OF-DAY LIGHTING ═══ (AVO-111 — full-canvas color-grade tint. Painted HERE on
           purpose: it washes the room/floor/furniture above, but sits BENEATH the agent + status
           layer below, so a backdrop can never dim or recolor status rings, name labels, or speech
@@ -1640,9 +1589,12 @@ export default function PixelOffice({ animationQuality = 'full', mode = 'full' }
 
   if (isPanel) {
     return (
-      <div ref={containerRef} style={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
-        {svgElement}
-      </div>
+      <>
+        {firstRunHint}
+        <div ref={containerRef} tabIndex={-1} className="outline-none" style={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
+          {svgElement}
+        </div>
+      </>
     )
   }
 
@@ -1656,7 +1608,8 @@ export default function PixelOffice({ animationQuality = 'full', mode = 'full' }
     </div>
   ) : (
     <>
-      <div ref={containerRef} className="w-full flex-1 overflow-hidden min-h-0 flex items-center justify-center">
+      {firstRunHint}
+      <div ref={containerRef} tabIndex={-1} className="outline-none w-full flex-1 overflow-hidden min-h-0 flex items-center justify-center">
         {svgElement}
       </div>
       {cardInput && (

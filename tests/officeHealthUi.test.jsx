@@ -7,7 +7,7 @@ import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { startStatusIntegration, sanitizeOfficeHealth } from '../src/inference/inferStatus.js'
 import { useOfficeStore } from '../src/systems/store.js'
-import { ConnectionHint } from '../src/components/PixelOffice.jsx'
+import { FirstRunHint } from '../src/components/FirstRunHint.jsx'
 import { HealthDotView, HealthNoticeView } from '../src/components/ControlPanel.jsx'
 import { healthDotState, healthDotDetail } from '../src/components/controlPanelLabels.js'
 import { setLocale } from '../src/i18n'
@@ -20,13 +20,12 @@ const health = (over = {}) => ({
   skipped: { otherProject: 0, futureClock: 0 },
   ...over,
 })
-// Monospace stand-in: every code point is 4.8 units wide (8px monospace).
-const measure = (s) => Array.from(s).length * 4.8
+// The title, the detail and, on a plain first run, the command.
 const lines = (props) => {
-  const html = renderToStaticMarkup(<svg><ConnectionHint measure={measure} {...props} /></svg>)
-  return [...html.matchAll(/<text[^>]*>([^<]*)<\/text>/g)].map((m) => m[1].replace(/&#x27;/g, "'"))
+  const html = renderToStaticMarkup(<FirstRunHint {...props} />)
+  return [...html.matchAll(/<(?:p|code)[^>]*(?:data-hint-line|select-all)[^>]*>([^<]*)</g)].map((m) => m[1].replace(/&#x27;/g, "'"))
 }
-const DEFAULT = ['No agent signal yet', 'Run: npx github:KbWen/agent-virtual-office setup']
+const DEFAULT = ['No agent signal yet', 'Run this in your project folder:', 'npx github:KbWen/agent-virtual-office setup']
 
 beforeEach(() => setLocale('en'))
 
@@ -66,12 +65,10 @@ describe('first-run hint', () => {
     expect(lines({ health: health({ skipped: { otherProject: 1, futureClock: 1 } }), offline: true })).toEqual(DEFAULT)
   })
 
-  it('cuts a long folder name to the box with an ellipsis', () => {
+  it('keeps a long folder name whole, to be wrapped by the page', () => {
     const watching = 'a'.repeat(60)
     const second = lines({ health: health({ watching, skipped: { otherProject: 1, futureClock: 0 } }) })[1]
-    expect(second.startsWith('This office watches: aaaa')).toBe(true)
-    expect(second.endsWith('…')).toBe(true)
-    expect(measure(second)).toBeLessThanOrEqual(304)
+    expect(second).toBe(`This office watches: ${watching}`)
   })
 
   it('has zh-TW strings in key parity', () => {

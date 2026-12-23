@@ -5,12 +5,11 @@ import { charName, agentDisplayName, shortBranch, behaviorLabel, t, useLocale, e
 import { CharacterPixelSprite } from './AgentCharacter'
 import { CharacterBody, useOfficeAppearance } from './CharacterBody.jsx'
 import { agentLineLabel, taskChipLabel, formatTokens } from './ControlPanel'
-import { healthDotState, healthDotDetail } from './controlPanelLabels.js'
+import { healthDotState, healthDotDetail, waitingCardLine } from './controlPanelLabels.js'
 import { formatTimeAgo } from '../utils/formatTime'
 import { useNowTick, NOW_TICK_MS } from '../utils/useNowTick'
 import { activityFeedMessage } from '../utils/activityFeedLabel'
 import { comparePresence, isIdleStatus, teamStatus } from '../systems/rosterModel'
-import { classifyBlockedReason } from '../systems/classify'
 
 // ─── Vertical office: presence rail (COMMS rebuild — Phase 1: the honest, lively spine) ─────────
 // The optional ☰ lens on the office. Instead of a flat declaration-ordered list, this is a PRESENCE
@@ -54,15 +53,8 @@ function DetailChip({ icon, label, value }) {
   )
 }
 
-// "Blocked · Test run" / "Waiting for approval" for a card that waits on the user, else null.
-export function waitingCardLine(status, ext, t) {
-  if (status === 'awaiting-approval') return t('statusLabels.awaiting-approval', 'Waiting for approval')
-  if (status !== 'blocked') return null
-  const word = t('statusLabels.blocked', 'Blocked')
-  // An unknown cause has no reason to add: its label is the status word again (卡住了 · 卡住).
-  if (!ext || classifyBlockedReason(ext.reasonCode).reason === 'blocked-unknown') return word
-  return `${word} · ${agentLineLabel({ ...ext, status: 'blocked' }, t)}`
-}
+// Shared with the bottom bar; re-exported for existing importers.
+export { waitingCardLine }
 
 function ChatCard({ agent, ext, status, doneCount, blockedCount, subagents, expanded, onToggle, reducedMotion, dimmed, now }) {
   const name = charName(agent.id)
