@@ -355,6 +355,7 @@
     "close": "關閉資訊卡"
   },
   "settings": {
+    "langNotSaved": "只有這個瀏覽器換了語言，Hook 訊息仍維持原本的語言。",
     "weather": "天氣動畫",
     "lighting": "時段光線",
     "soundscape": "環境音",

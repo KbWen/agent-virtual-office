@@ -96,8 +96,10 @@ describe('bridge.js — always stamps its own _seq, never the caller\'s (finding
 
   it('a crafted bridge.html?source=claude-cli&_seq=<future> URL cannot spoof either field', () => {
     const future = Date.now() + 5 * 60_000
-    const { posted } = makeBridge({ search: `?source=claude-cli&_seq=${future}&dev=blocked` })
-    // Auto-send fires at script-load time when window.location.search is non-empty.
+    const { win, posted } = makeBridge({ search: `?source=claude-cli&_seq=${future}&dev=blocked` })
+    // Loading the URL sends nothing; a caller that forwards its params is still sanitized.
+    expect(posted).toHaveLength(0)
+    win.officeBridge.send(Object.fromEntries(new URLSearchParams(win.location.search)))
     expect(posted).toHaveLength(1)
     expect(posted[0].msg.source).not.toBe('claude-cli')
     expect(Number(posted[0].msg._seq)).not.toBe(future)

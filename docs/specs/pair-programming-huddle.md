@@ -29,8 +29,12 @@ overlay asserts only "these two are both editing this file right now" and MUST b
 
 1. **Distinct identities** — the two ends are different office agent ids (role or `slug~role`). Two
    events that route to the *same* role collapse to one store key → no pair. (We never invent a 2nd agent.)
-2. **Byte-identical normalized path** — comparison uses the FULL path (separators normalized,
+2. **Same full normalized path** — the identity is the FULL path (separators normalized,
    lower-cased for the Windows host), NOT the basename. Two `index.js` in different dirs are not the same file.
+   The status API never sends that path: it sends the base name in `activeFile` and an opaque
+   `activeFileKey` (keyed hash of the full normalized path, per-process secret), and the client compares
+   the key. Messages from browser channels carry no key and compare the full string they sent.
+   (changed 2026-12-23: AVO-255, full paths reached LAN readers)
 3. **Co-EDITING, not co-reading** — `activeFile` is published ONLY for write-class tools (Edit/Write);
    Read is excluded at the hook (`activeFileForTool`). Two agents merely *reading* the same file is
    not collaboration and must not show a link.
@@ -56,7 +60,13 @@ field through EVERY normalizer or it is silently dropped):
 3. `src/inference/inferStatus.js` `sanitizeAgent` — validate for in-browser channels.
 4. `src/inference/agentRouter.js` `routeExternalAgents` — carry through routing.
 5. `src/systems/store.js` `applyExternalStatus` — store `activeFile` + stamp `activeFileAt` when the
-   file changes (decoupled from `sigChanged` — `task` is the TOOL name, not the file; never touches the bubble path).
+   file (or its key) changes (decoupled from `sigChanged` — `task` is the TOOL name, not the file; never touches the bubble path).
+
+6. `src/server/publicStatus.mjs` — both servers' GET/SSE serializer: allowlisted fields only,
+   `activeFile` reduced to its base name, `activeFileKey` added. Files on disk keep the full path.
+   `activeFileKey` is not an `AGENT_CARRY_FIELDS` member: only the server mints it; `sanitizeAgent`
+   accepts it from API transport only, and router, idle-gap inference and store carry it.
+   (changed 2026-12-23: AVO-255)
 
 ## Behavior
 
@@ -74,13 +84,16 @@ field through EVERY normalizer or it is silently dropped):
 
 ## Acceptance Criteria
 
-- **AC-1** Two distinct agents co-editing the byte-identical path → `pairLink` set; a link renders.
-- **AC-2** Two agents editing different paths (incl. same basename, different dir) → NO link.
+- **AC-1** Two distinct agents co-editing the same full normalized path → `pairLink` set; a link renders.
+  Through the status API the two carry the same `activeFileKey`. (changed 2026-12-23: AVO-255)
+- **AC-2** Two agents editing different paths (incl. same basename, different dir) → NO link, also when the
+  public messages show the same base name (their keys differ). (changed 2026-12-23: AVO-255)
 - **AC-3** Two events collapsing to the same role → one agent → NO link.
 - **AC-4** A stale `activeFileAt` (> window) or an idle agent → NO link.
 - **AC-5** Read+Read on the same file → NO link (only co-editing counts; `activeFileForTool` excludes Read).
 - **AC-6** `activeFile` survives ALL data-path whitelists (hook → normalizePost/server → sanitizeAgent
-  → routeExternalAgents → applyExternalStatus).
+  → routeExternalAgents → applyExternalStatus), and `activeFileKey` survives the public serializer
+  through to the store. (changed 2026-12-23: AVO-255)
 - **AC-7 (R1 honesty)** The overlay NEVER relocates or locks an agent: `inGroupEvent` stays false,
   `groupTarget` null, no `activeEvent`. The agents remain at their desks.
 - **AC-8** It is NOT a fired event — no mutex, no cooldown, no entry in the daily/rare pool; it cannot
@@ -92,3 +105,4 @@ field through EVERY normalizer or it is silently dropped):
 
 Pure additions. Remove `PairLink.jsx` + the `pairLink` store field/setter + the subscription branch +
 `pairHuddle.js`, and revert the `activeFile` field additions.
+`activeFileKey` belongs to AVO-255: reverting that alone restores full-path publishing.

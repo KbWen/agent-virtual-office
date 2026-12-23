@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react'
 import { SETTINGS_POPOVER_STYLE, isOutsideSettings, focusFirstItem, handleSettingsKey } from './settingsPopover'
 import { useShallow } from 'zustand/react/shallow'
 import { useOfficeStore, STATUS_COLORS } from '../systems/store'
-import { behaviorLabel, charName, agentDisplayName, t, setLocale, availableLocales, useLocale, eventName } from '../i18n'
+import { behaviorLabel, charName, agentDisplayName, t, setLocale, availableLocales, useLocale, useLangSaveFailed, eventName } from '../i18n'
 import { requestNotificationPermission, getNotificationState } from '../inference/desktopNotifier'
 import { PET_TYPES } from '../systems/petState.js'
 import { THEMES } from '../systems/theme.js'
@@ -63,6 +63,17 @@ function AppearanceSwitch() {
       {opt('pixel', t('settings.appearancePixel', 'Pixel'))}
       {/* Always mounted so assistive tech announces the text change on failure. */}
       <span className="sr-only" role="status" aria-live="polite">{failed ? title : ''}</span>
+    </div>
+  )
+}
+
+// Says that hooks did not get the language choice. Always mounted, so the change is announced.
+function LangSaveNotice({ className = '' }) {
+  const failed = useLangSaveFailed()
+  return (
+    <div role="status" data-lang-notice={failed ? '1' : undefined}
+      className={failed ? `text-[10px] font-medium leading-tight ${HEALTH_TONE.amber.text} ${className}` : undefined}>
+      {failed ? t('settings.langNotSaved', 'Only this browser changed language. Hook messages keep theirs.') : ''}
     </div>
   )
 }
@@ -330,6 +341,7 @@ export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
           </div>
         )}
         <HealthNotice dot={dotState} calm={{ mode: calmMode, enabled: calmEnabled }} />
+        <LangSaveNotice className="mb-1" />
         <div className="flex items-center gap-2">
           <div className="flex items-center gap-1.5 flex-1 overflow-x-auto">
             {agentList.map((agent) => {
@@ -427,6 +439,7 @@ export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
             <span>{t('settings.language', 'Language')}</span>
             <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-gray-200 text-gray-600 dark:bg-gray-700 dark:text-gray-300">{nextLangLabel}</span>
           </button>
+          <LangSaveNotice className="px-2 pb-1" />
           {/* View mode — Office / List (was the ☰ bar button). */}
           <button onClick={() => { toggleRosterMode(); setShowSettings(false) }} aria-pressed={rosterMode}
             className="w-full flex items-center justify-between px-2 py-1.5 rounded hover:bg-gray-100 dark:hover:bg-gray-700/60 text-gray-700 dark:text-gray-200"
@@ -545,6 +558,7 @@ export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
       )}
 
       <HealthNotice dot={dotState} calm={{ mode: calmMode, enabled: calmEnabled }} />
+      {!showSettings && <LangSaveNotice className="mb-1" />}
 
       <div className="flex items-center gap-3">
         <div className="text-gray-500 dark:text-gray-400 font-mono min-w-[42px]">

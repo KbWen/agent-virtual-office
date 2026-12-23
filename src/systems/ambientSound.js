@@ -19,7 +19,8 @@
  *
  * Autoplay-safe BY CONSTRUCTION: the AudioContext is created/resumed ONLY inside a user gesture
  * (the toggle-ON click runs the store subscription synchronously; on a persisted-on reload the
- * engine stays dormant until a one-time pointerdown). No audio node is created before that.
+ * engine stays dormant until a pointerdown/keydown that finds sound allowed). No audio node is
+ * created before that.
  */
 import { moodToWeather } from './classify.js'
 
@@ -90,6 +91,8 @@ let storeRef = null
 let unsub = null
 let gestureCleanup = null
 let visListener = null
+let activeStop = null // stop() of the running engine instance
+let initFailureReported = false
 let suspendTimer = null
 let lifecycleEpoch = 0
 
@@ -187,12 +190,23 @@ function easePulse() {
   if (smoothedPulse < 0.0005) smoothedPulse = target <= 0 ? 0 : smoothedPulse
 }
 
+function clearClatter() {
+  if (clatterTimer) { clearTimeout(clatterTimer); clatterTimer = null }
+}
+
+function hasPulse() {
+  return (storeRef?.getState().teamPulse || 0) > 0
+}
+
 function scheduleNextTap() {
+  clatterTimer = null
   if (!graphBuilt || !ctx) return
+  // Zero pulse: silent at once and no timer; syncClatter() restarts on the next pulse.
+  if (!hasPulse()) { smoothedPulse = 0; return }
   easePulse()
   const mean = meanIntervalForPulse(smoothedPulse)
   if (!Number.isFinite(mean)) {
-    // Honest silence: no scheduling while the room is empty; re-check soon.
+    // The eased pulse has not left zero yet; look again shortly.
     clatterTimer = setTimeout(scheduleNextTap, 500)
     return
   }
@@ -218,6 +232,37 @@ function rampMaster(to, seconds) {
   master.gain.linearRampToValueAtTime(to, ctx.currentTime + seconds)
 }
 
+/** The team pulse crossed zero: stop the tap scheduler, or restart it on a live graph. */
+function syncClatter() {
+  if (!hasPulse()) {
+    clearClatter()
+    smoothedPulse = 0
+    return
+  }
+  if (clatterTimer || !graphBuilt || !shouldRun(storeRef.getState())) return
+  if (typeof document !== 'undefined' && document.hidden) return
+  lastSmoothTs = (typeof performance !== 'undefined' ? performance.now() : Date.now())
+  clatterTimer = setTimeout(scheduleNextTap, 500)
+}
+
+/** suspend()/close() can throw or reject on a dead context; there is nothing left to stop then. */
+function release(audioCtx, method) {
+  try { audioCtx?.[method]?.()?.catch?.(() => {}) } catch { /* expected-no-op: context already gone */ }
+}
+
+function reportInitFailure() {
+  if (initFailureReported) return // every gesture retries; one warning is enough
+  initFailureReported = true
+  console.warn('[Office] Audio operation failed', { operation: 'init', code: 'AUDIO_INIT_FAILED' })
+}
+
+function resetGraph() {
+  release(ctx, 'close')
+  ctx = master = clatterBus = noiseBuffer = rainGainNode = rainFilter = null
+  breatheLFO = rainSource = rainShimmer = null
+  graphBuilt = false
+}
+
 function reportResumeFailure() {
   console.warn('[Office] Audio operation failed', { operation: 'resume', code: 'AUDIO_RESUME_FAILED' })
 }
@@ -230,7 +275,7 @@ function activate() {
   cancelSuspend()
   if (!ctx) {
     const AC = window.AudioContext || window.webkitAudioContext
-    ctx = new AC()
+    try { ctx = new AC() } catch { reportInitFailure(); return }
   }
   const activeCtx = ctx
   const resumeEpoch = lifecycleEpoch
@@ -244,17 +289,18 @@ function activate() {
       if (resumeEpoch !== lifecycleEpoch) {
         // A stale completion may clean up a now-disallowed context, but it cannot
         // interfere with a newer active lifecycle.
-        if (!stillAuthorized) { try { activeCtx.suspend?.() } catch { /* noop */ } }
+        if (!stillAuthorized) release(activeCtx, 'suspend')
         return
       }
-      if (!stillAuthorized) {
-        try { activeCtx.suspend?.() } catch { /* noop */ }
-      }
+      if (!stillAuthorized) release(activeCtx, 'suspend')
     }).catch(reportResumeFailure)
   } catch {
     reportResumeFailure()
   }
-  if (!graphBuilt) buildGraph(ctx)
+  if (!graphBuilt) {
+    // A half-built graph is useless: drop the context so a later gesture starts clean.
+    try { buildGraph(ctx) } catch { resetGraph(); reportInitFailure(); return }
+  }
   lastSmoothTs = 0
   rampMaster(MASTER_CENTER, ENABLE_RAMP)
   applyRain()
@@ -264,7 +310,7 @@ function activate() {
 /** Ramp to silence and suspend (keep the graph for instant re-enable). */
 function deactivate() {
   cancelSuspend()
-  if (clatterTimer) { clearTimeout(clatterTimer); clatterTimer = null }
+  clearClatter()
   if (!ctx || !graphBuilt) return
   rampMaster(0, DISABLE_RAMP)
   const activeCtx = ctx
@@ -272,7 +318,7 @@ function deactivate() {
   suspendTimer = setTimeout(() => {
     suspendTimer = null
     if (epoch !== lifecycleEpoch || activeCtx !== ctx || !storeRef || shouldRun(storeRef.getState())) return
-    try { if (activeCtx.state === 'running') activeCtx.suspend?.() } catch { /* noop */ }
+    if (activeCtx.state === 'running') release(activeCtx, 'suspend')
   }, (DISABLE_RAMP * 1000) + 80)
 }
 
@@ -285,17 +331,17 @@ function shouldRun(state) {
 // — i.e. inside a real user gesture, so creating the AudioContext here is autoplay-allowed.
 // Any OTHER change (mood / weather / teamPulse) must NEVER create a context, or a gesture-less
 // page mutation would trip the browser autoplay policy. It may only retarget an already-blessed
-// context; when none exists yet (persisted-on at load) we stay dormant until the pointerdown listener.
+// context; when none exists yet (persisted-on at load) we stay dormant until a gesture listener fires.
 function handleChange(state, isToggleGesture, quietExit = false) {
   if (typeof document !== 'undefined' && document.hidden) {
     cancelSuspend()
-    if (clatterTimer) { clearTimeout(clatterTimer); clatterTimer = null }
-    try { if (ctx?.state === 'running') ctx.suspend?.() } catch { /* noop */ }
+    clearClatter()
+    if (ctx?.state === 'running') release(ctx, 'suspend')
     return
   }
   if (!shouldRun(state)) {
     if (ctx && ctx.state === 'running') deactivate()
-    else cancelSuspend()
+    else { cancelSuspend(); clearClatter() }
     return
   }
   if (ctx) {
@@ -312,7 +358,7 @@ function handleChange(state, isToggleGesture, quietExit = false) {
   } else if (isToggleGesture) {
     activate() // false→true via the toggle click = the user gesture
   }
-  // else: enabled but no context and not a gesture → stay dormant (pointerdown listener will start).
+  // else: enabled but no context and not a gesture → stay dormant (a gesture listener will start).
 }
 
 /**
@@ -323,7 +369,9 @@ function handleChange(state, isToggleGesture, quietExit = false) {
 export function startAmbientSound(store) {
   if (typeof store?.getState !== 'function' || typeof store?.subscribe !== 'function') return () => {}
   if (!hasWebAudio()) return () => {}
+  activeStop?.() // one engine only: a second start replaces the first
   storeRef = store
+  initFailureReported = false
 
   // React to the signals that matter (cheap signature guard so position ticks don't churn).
   // Track the prior enabled flag so we can tell the toggle-CLICK transition (a user gesture, the
@@ -331,7 +379,13 @@ export function startAmbientSound(store) {
   let prevEnabled = !!store.getState().soundscapeEnabled
   let prevQuiet = isQuiet(store.getState())
   let prevSig = ''
+  let prevPulsing = (store.getState().teamPulse || 0) > 0
   unsub = store.subscribe((state) => {
+    const pulsing = (state.teamPulse || 0) > 0
+    if (pulsing !== prevPulsing) {
+      prevPulsing = pulsing
+      syncClatter()
+    }
     const quiet = isQuiet(state)
     const sig = `${state.soundscapeEnabled ? 1 : 0}|${state.reducedMotion ? 1 : 0}|${state.weatherEffects ? 1 : 0}|${state.mood}|${quiet ? 1 : 0}`
     if (sig === prevSig) return
@@ -344,19 +398,19 @@ export function startAmbientSound(store) {
     handleChange(state, isToggleGesture, quietExit)
   })
 
-  // Persisted-on at load: stay dormant (no ctx) until the first user gesture, so a
-  // gesture-less page load never triggers an autoplay warning.
-  if (shouldRun(store.getState())) {
-    const onGesture = () => { activate(); removeGesture() }
-    const removeGesture = () => {
-      if (!gestureCleanup) return
-      window.removeEventListener('pointerdown', onGesture)
-      window.removeEventListener('keydown', onGesture)
-      gestureCleanup = null
-    }
-    window.addEventListener('pointerdown', onGesture, { once: true })  // AVO-182: the fired listener auto-removes even if removeGesture no-ops
-    window.addEventListener('keydown', onGesture, { once: true })
-    gestureCleanup = removeGesture
+  // Persisted-on at load: stay dormant (no ctx) until a user gesture, so a gesture-less page load
+  // never triggers an autoplay warning. The listeners stay until stop(): a gesture that lands while
+  // quiet or hidden, or one that fails to start audio, must not be the only chance.
+  const onGesture = () => {
+    if (ctx?.state === 'running') return
+    activate() // no-op unless sound is enabled and the office may make noise
+  }
+  window.addEventListener('pointerdown', onGesture)
+  window.addEventListener('keydown', onGesture)
+  gestureCleanup = () => {
+    window.removeEventListener('pointerdown', onGesture)
+    window.removeEventListener('keydown', onGesture)
+    gestureCleanup = null
   }
 
   // Suspend on tab blur (≈0 CPU); resume when visible if still enabled.
@@ -364,39 +418,30 @@ export function startAmbientSound(store) {
     if (!ctx) return
     cancelSuspend()
     if (document.hidden) {
-      if (clatterTimer) { clearTimeout(clatterTimer); clatterTimer = null }
-      try { ctx.suspend?.() } catch { /* noop */ }
+      clearClatter()
+      release(ctx, 'suspend')
     }
     else if (shouldRun(store.getState())) activate()
   }
   if (typeof document !== 'undefined') document.addEventListener('visibilitychange', visListener)
 
-  return function stopAmbientSound() {
+  const stop = function stopAmbientSound() {
+    if (activeStop !== stop) return // already stopped or replaced
+    activeStop = null
     cancelSuspend()
     if (unsub) { unsub(); unsub = null }
     if (gestureCleanup) gestureCleanup()
     if (visListener && typeof document !== 'undefined') document.removeEventListener('visibilitychange', visListener)
     visListener = null
-    if (clatterTimer) { clearTimeout(clatterTimer); clatterTimer = null }
-    try { if (ctx) ctx.close?.() } catch { /* noop */ }
-    ctx = master = clatterBus = noiseBuffer = rainGainNode = rainFilter = null
-    breatheLFO = rainSource = rainShimmer = null
-    graphBuilt = false; smoothedPulse = 0; storeRef = null
+    clearClatter()
+    resetGraph()
+    smoothedPulse = 0; lastSmoothTs = 0; storeRef = null
   }
+  activeStop = stop
+  return stop
 }
 
 // HMR: tear the engine down on hot-replacement so orphaned AudioContexts/timers don't leak.
 if (import.meta.hot) {
-  import.meta.hot.dispose(() => {
-    cancelSuspend()
-    if (clatterTimer) clearTimeout(clatterTimer)
-    if (unsub) unsub()
-    if (gestureCleanup) gestureCleanup()
-    if (visListener && typeof document !== 'undefined') document.removeEventListener('visibilitychange', visListener)
-    try { if (ctx) ctx.close?.() } catch { /* noop */ }
-    ctx = master = clatterBus = noiseBuffer = rainGainNode = rainFilter = null
-    breatheLFO = rainSource = rainShimmer = null
-    clatterTimer = null; storeRef = null; unsub = null; gestureCleanup = null; visListener = null
-    graphBuilt = false; smoothedPulse = 0; lastSmoothTs = 0
-  })
+  import.meta.hot.dispose(() => activeStop?.())
 }

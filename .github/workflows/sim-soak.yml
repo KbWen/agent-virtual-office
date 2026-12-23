@@ -15,6 +15,9 @@ on:
         required: false
         default: '10'
 
+permissions:
+  contents: read
+
 jobs:
   soak:
     runs-on: ubuntu-latest
@@ -33,7 +36,7 @@ jobs:
           # Workflow-dispatch input routed through env (NOT inline ${{ }} in run:) so a
           # crafted input can never be interpreted as shell — Semgrep run-shell-injection.
           SOAK_MINUTES: ${{ github.event.inputs.minutes || '10' }}
-        run: node scripts/sim-soak.mjs --minutes "$SOAK_MINUTES"
+        run: node scripts/sim-soak.mjs --spawn --minutes "$SOAK_MINUTES"
       - name: Upload report
         if: always()
         uses: actions/upload-artifact@v4
