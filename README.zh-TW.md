@@ -257,7 +257,9 @@ window.__office_config__ = {
 
 **同事看不到（LAN）** → 設定 `OFFICE_API_ALLOWED_ORIGINS=http://192.168.1.100:5174`，或用 `--no-host` 只在本機。
 
-**Windows 防火牆提示** → dev 伺服器綁定所有網路介面；用 `--no-host` 可避免。
+**用主機名稱連線出現 403 Forbidden**（同事連 `http://mypc.local:5174`，**或 `server.mjs` 放在 `docs/deployment/nginx.conf` 的 Nginx 反向代理後面**）→ 用 IP 連線本來就可以；用**任何**主機名稱連線，都要先把它加進 `OFFICE_ALLOWED_HOSTS`（伺服器會檢查 Host 標頭，防止 DNS rebinding）。區網例如 `OFFICE_ALLOWED_HOSTS=mypc.local`；反向代理則填與 `server_name` 相同的名稱，例如 `OFFICE_ALLOWED_HOSTS=office.example.com`。`npm run dev` 也有同樣的檢查（Vite 自己的 Host 檢查），啟動前設定同一個環境變數即可。詳見 [DEPLOYMENT.md](docs/deployment/DEPLOYMENT.md#environment-variables)。
+
+**Windows 防火牆提示** → 用 GitHub 指令啟動的 dev 伺服器會綁定所有網路介面；加 `--no-host` 可避免。直接執行 `npm run dev` 只用 localhost，除非加上 `--host`。
 
 **Node 版本錯誤** → 需要 Node ≥ 22（`node --version`）。
 
