@@ -140,7 +140,8 @@ function VacuumSprite({ mode, reducedMotion, reaction }) {
       </g>
       {/* status LED */}
       <circle cx={0} cy={0} r={1.5} fill={led} opacity={mode === PET_MODES.HIDE ? 0.6 : 0.95}
-        style={blink ? { animation: 'pet-snooze 0.8s steps(2,end) infinite' } : undefined} />    </g>
+        style={blink ? { animation: 'pet-led-blink 0.8s steps(2,end) infinite' } : undefined} />
+    </g>
   )
 }
 
@@ -246,7 +247,40 @@ function RabbitSprite({ mode }) {
       </g>
     )
   }
-  // upright (wander/excited/alert/celebrate)
+  if (mode === PET_MODES.ALERT) {
+    return (
+      <g aria-hidden="true">
+        <circle cx={7} cy={3} r={1.8} fill={belly} />
+        <ellipse cx={0} cy={1.5} rx={4.6} ry={5.2} fill={fur} />{/* sits tall */}
+        <ellipse cx={0} cy={3} rx={2.6} ry={2.8} fill={belly} opacity="0.6" />
+        <circle cx={1.6} cy={-4.4} r={3.6} fill={fur} />
+        <ellipse cx={0.2} cy={-10} rx={1.1} ry={4.4} fill={fur} />
+        <ellipse cx={0.2} cy={-10} rx={0.5} ry={3.2} fill={pink} opacity="0.6" />
+        <ellipse cx={3} cy={-10} rx={1.1} ry={4.4} fill={fur} />
+        <ellipse cx={3} cy={-10} rx={0.5} ry={3.2} fill={pink} opacity="0.6" />
+        <circle cx={0.4} cy={-4.6} r={1.1} fill={dark} /><circle cx={3} cy={-4.6} r={1.1} fill={dark} />
+        <circle cx={1.7} cy={-3} r={0.6} fill={pink} />
+      </g>
+    )
+  }
+  if (mode === PET_MODES.CELEBRATE) {
+    return (
+      <g aria-hidden="true">
+        <circle cx={8} cy={1} r={1.8} fill={belly} />
+        <ellipse cx={0} cy={2} rx={5.5} ry={4.5} fill={fur} />
+        <ellipse cx={0} cy={3.2} rx={3} ry={2.4} fill={belly} opacity="0.6" />
+        <circle cx={2} cy={-2.5} r={3.6} fill={fur} />
+        <ellipse cx={-1.4} cy={-6.2} rx={1.1} ry={3.6} transform="rotate(-42 -1.4 -6.2)" fill={fur} />{/* ears out */}
+        <ellipse cx={5.6} cy={-6.2} rx={1.1} ry={3.6} transform="rotate(42 5.6 -6.2)" fill={fur} />
+        <g fill="none" stroke={dark} strokeWidth="0.6" strokeLinecap="round">
+          <path d="M 0 -2.4 q 0.8 -1 1.6 0" /><path d="M 2.6 -2.4 q 0.8 -1 1.6 0" />
+        </g>
+        <circle cx={2.1} cy={-1} r={0.6} fill={pink} />
+        <circle cx={-4.6} cy={-1.4} r={1.3} fill={belly} /><circle cx={6.8} cy={1} r={1.3} fill={belly} />{/* paws up */}
+      </g>
+    )
+  }
+  // upright (wander/excited)
   return (
     <g aria-hidden="true">
       <circle cx={8} cy={1} r={1.8} fill={belly} />{/* tail */}
@@ -286,6 +320,39 @@ function BirdSprite({ mode }) {
       </g>
     )
   }
+  if (mode === PET_MODES.ALERT) {
+    return (
+      <g aria-hidden="true">
+        <path d="M -5 1 l -4 2 l 4 0 Z" fill={dark} />
+        <ellipse cx={0} cy={0.2} rx={4.6} ry={4.8} fill={body} />
+        <ellipse cx={0.4} cy={1.6} rx={2.6} ry={2.6} fill={belly} opacity="0.7" />
+        <path d="M -1.6 -1 q 2 2 1.4 4.4" stroke={dark} strokeWidth="1.6" fill="none" strokeLinecap="round" opacity="0.5" />
+        <circle cx={2.6} cy={-4.6} r={3} fill={body} />{/* head up */}
+        <path d="M 2 -7.2 l -0.8 -2.8 l 2.4 2.4 Z" fill={dark} />{/* crest */}
+        <circle cx={3} cy={-4.9} r={1.2} fill="#fff" /><circle cx={3.3} cy={-4.9} r={0.7} fill={dark} />
+        <path d="M 5.2 -5 l 2.8 -1.4 l -2.4 2 Z" fill={beak} />{/* beak open */}
+        <path d="M 5.4 -3.8 l 2.6 0.8 l -2.8 0.2 Z" fill={beak} />
+        <line x1={-1} y1={4.6} x2={-1} y2={5.8} stroke={beak} strokeWidth="0.8" />
+        <line x1={1.6} y1={4.6} x2={1.6} y2={5.8} stroke={beak} strokeWidth="0.8" />
+      </g>
+    )
+  }
+  if (mode === PET_MODES.CELEBRATE) {
+    return (
+      <g aria-hidden="true">
+        <path d="M -6 -1 l -4 1 l 4 1 Z" fill={dark} />
+        <path d="M -2 -1 q -5 -3 -5 -8 q 4 2 6.4 5 Z" fill={dark} />{/* wings up */}
+        <ellipse cx={0} cy={0} rx={5.2} ry={4.4} fill={body} />
+        <ellipse cx={0.5} cy={1.4} rx={3} ry={2.4} fill={belly} opacity="0.7" />
+        <path d="M -0.5 -1 q -1 -5 2 -8.4 q 1.6 4 0.8 7.6 Z" fill={dark} />
+        <circle cx={4} cy={-1.5} r={3} fill={body} />
+        <path d="M 3.4 -1.6 q 1 -1.2 2 0" stroke={dark} strokeWidth="0.6" fill="none" strokeLinecap="round" />
+        <path d="M 6.6 -1.4 l 2.6 -0.6 l -2.4 1.4 Z" fill={beak} />
+        <line x1={-1} y1={4.2} x2={-2.4} y2={5} stroke={beak} strokeWidth="0.8" />{/* hop: feet tucked */}
+        <line x1={1.6} y1={4.2} x2={3} y2={5} stroke={beak} strokeWidth="0.8" />
+      </g>
+    )
+  }
   return (
     <g aria-hidden="true">
       <path d="M -6 -1 l -4 1 l 4 1 Z" fill={dark} />{/* tail */}
@@ -319,6 +386,36 @@ function HamsterSprite({ mode }) {
         <ellipse cx={0} cy={2} rx={7} ry={3.6} fill={fur} />
         <circle cx={5} cy={0.8} r={3} fill={fur} />
         <circle cx={4.6} cy={0.4} r={0.7} fill={dark} /><circle cx={6.6} cy={0.4} r={0.7} fill={dark} />
+      </g>
+    )
+  }
+  if (mode === PET_MODES.ALERT) {
+    return (
+      <g aria-hidden="true">
+        <ellipse cx={0.5} cy={0} rx={5.4} ry={6.6} fill={fur} />{/* stands tall */}
+        <ellipse cx={0.5} cy={2} rx={3.4} ry={3.8} fill={belly} opacity="0.7" />
+        <circle cx={-2.2} cy={-6.6} r={1.8} fill={fur} /><circle cx={3.2} cy={-6.6} r={1.8} fill={fur} />
+        <circle cx={-2.2} cy={-6.6} r={0.9} fill={dark} opacity="0.5" /><circle cx={3.2} cy={-6.6} r={0.9} fill={dark} opacity="0.5" />
+        <circle cx={-1.4} cy={-2.8} r={1.2} fill={dark} /><circle cx={2.4} cy={-2.8} r={1.2} fill={dark} />
+        <circle cx={0.5} cy={-1} r={0.5} fill={dark} />
+        <circle cx={-0.6} cy={1} r={1} fill={belly} /><circle cx={1.6} cy={1} r={1} fill={belly} />{/* paws to chest */}
+        <circle cx={-1.6} cy={6.4} r={1} fill={dark} /><circle cx={2.6} cy={6.4} r={1} fill={dark} />
+      </g>
+    )
+  }
+  if (mode === PET_MODES.CELEBRATE) {
+    return (
+      <g aria-hidden="true">
+        <ellipse cx={0} cy={1} rx={6.5} ry={5.5} fill={fur} />
+        <ellipse cx={0.5} cy={2.5} rx={4} ry={3} fill={belly} opacity="0.7" />
+        <circle cx={-2} cy={-4.4} r={1.6} fill={fur} /><circle cx={3} cy={-4.4} r={1.6} fill={fur} />
+        <g fill="none" stroke={dark} strokeWidth="0.6" strokeLinecap="round">
+          <path d="M -2.3 -1.2 q 0.9 -1.1 1.8 0" /><path d="M 1.5 -1.2 q 0.9 -1.1 1.8 0" />
+        </g>
+        <ellipse cx={0.5} cy={0.8} rx={1} ry={1.2} fill={dark} />{/* open mouth */}
+        <circle cx={-3.6} cy={0.6} r={1.8} fill={belly} opacity="0.8" /><circle cx={4.4} cy={0.6} r={1.8} fill={belly} opacity="0.8" />
+        <ellipse cx={-6.6} cy={-2.6} rx={1.1} ry={2} transform="rotate(-38 -6.6 -2.6)" fill={fur} />{/* arms up */}
+        <ellipse cx={7.4} cy={-2.6} rx={1.1} ry={2} transform="rotate(38 7.4 -2.6)" fill={fur} />
       </g>
     )
   }

@@ -3,7 +3,8 @@
 // Bounded to the viewport (the popover is bottom-anchored above the bar) and scrollable when short.
 // 6.5rem = bar + gap below the menu (~3rem) + the collapsed Activity Feed toggle at the top-right
 // (top-3 + 40px), so in a short window the menu's top edge stays clear of that toggle's hit area.
-export const SETTINGS_POPOVER_STYLE = { maxHeight: 'calc(100dvh - 6.5rem)', overflowY: 'auto' }
+// --avo-message-h is set while the first-run message shows, so the menu stops below it.
+export const SETTINGS_POPOVER_STYLE = { maxHeight: 'calc(100dvh - max(6.5rem, var(--avo-message-h, 0px) + 3.5rem))', overflowY: 'auto' }
 
 const FOCUSABLE = 'button, [href], input, select, [tabindex]:not([tabindex="-1"])'
 

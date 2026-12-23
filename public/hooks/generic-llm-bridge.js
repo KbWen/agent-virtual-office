@@ -13,6 +13,8 @@
  *   --watch .         Directory to watch (default: current directory)
  *   --source copilot  Name shown in office (default: generic)
  *
+ * Set OFFICE_API_TOKEN to the server's value when the server requires one.
+ *
  * No dependencies — just Node.js.
  */
 
@@ -20,7 +22,6 @@
 
 const fs = require('fs')
 const path = require('path')
-const { execSync } = require('child_process')
 const http = require('http')
 const os = require('os')
 
@@ -62,19 +63,18 @@ function parseArgs(argv) {
 
 // ─── File-to-role mapping ─────────────────────────────────────────────────────
 
+// The Claude hook's rules (office-status-hook.js), so an edit lights up the same character whoever
+// reports it. A copy because this script runs on its own; tests/roleListParity.test.js compares them.
 function fileToRole(filePath) {
   if (!filePath) return 'dev'
   const f = filePath.replace(/\\/g, '/').toLowerCase()
-  const base = path.basename(f)
-
-  if (/\.(test|spec)\./i.test(base)) return 'qa'
-  if (/\/(tests?|__tests?)\//i.test(f)) return 'qa'
-  if (/^dockerfile/i.test(base) || /docker-compose/i.test(base)) return 'ops'
-  if (/\/(\.github|\.gitlab)\//i.test(f)) return 'ops'
-  if (/\.(ya?ml|toml)$/i.test(base) && !/^package/i.test(base)) return 'ops'
-  if (/\.(md|txt|rst)$/i.test(base)) return 'res'
-  if (/\.(css|scss|less|svg|png|jpe?g)$/i.test(base)) return 'designer'
-  if (/\/(adr|architecture)\//i.test(f)) return 'arch'
+  const base = path.posix.basename(f)
+  if (/\.(test|spec)\.(js|ts|jsx|tsx|py|rb|go|java|cjs|mjs)$/.test(base) || /\/(tests?|__tests?|specs?)\//.test(f)) return 'qa'
+  if (/^dockerfile/.test(base) || /docker-compose/.test(base) || /\/(\.github|\.gitlab|\.circleci|\.buildkite|\.drone)\//.test(f)) return 'ops'
+  if (/\.(ya?ml|toml)$/.test(base) && !/^package/.test(base)) return 'ops'
+  if (/\.(md|mdx|txt|rst|adoc)$/.test(base) || /\/(docs?|wiki|notes?)\//.test(f)) return 'res'
+  if (/\/(adr|architecture)\//.test(f) || /\.(puml|drawio)$/.test(base)) return 'arch'
+  if (/\.(css|scss|less|sass|svg|figma|sketch|xd|ai|png|jpe?g|gif|webp|ico)$/.test(base) || /\/(design|ui|ux|styles?|themes?|assets?)\//.test(f)) return 'designer'
   return 'dev'
 }
 
@@ -95,11 +95,10 @@ function detectHookLang() {
 
 const LANG = detectHookLang()
 
-function workingLabel(filePath) {
+function workingLabel(filePath, role) {
   const base = path.basename(filePath || '')
   // With a filename the label is already language-neutral (emoji + the file's own name).
   if (!base) return LANG === 'en' ? '✏️ Editing code' : '✏️ 改 code 中'
-  const role = fileToRole(filePath)
   if (role === 'qa') return `🧪 ${base}`
   if (role === 'res') return `📝 ${base}`
   return `✏️ ${base}`
@@ -123,6 +122,8 @@ function postStatus(port, agents, source) {
     source,
   })
 
+  // The bridge only ever connects to localhost, so the token does not leave this machine.
+  const token = process.env.OFFICE_API_TOKEN?.trim()
   const options = {
     hostname: 'localhost',
     port,
@@ -131,15 +132,23 @@ function postStatus(port, agents, source) {
     headers: {
       'Content-Type': 'application/json',
       'Content-Length': Buffer.byteLength(payload),
+      ...(token ? { 'X-Office-Token': token } : {}),
     },
   }
 
-  const req = http.request(options, (res) => {
-    res.resume()
-    if (res.statusCode === 401) {
-      console.warn('[bridge] 401 Unauthorized — server has OFFICE_API_TOKEN set. Bridge updates are silently dropped. Check token configuration.')
-    }
-  })
+  let req
+  try {
+    req = http.request(options, (res) => {
+      res.resume()
+      if (res.statusCode === 401) {
+        console.warn('[bridge] 401 Unauthorized — update dropped. Set OFFICE_API_TOKEN for the bridge to the same value as the server.')
+      }
+    })
+  } catch {
+    // Node rejects a header value with control or non-Latin-1 characters; never echo it.
+    console.warn('[bridge] OFFICE_API_TOKEN cannot be sent as an HTTP header — update dropped.')
+    return
+  }
 
   req.on('error', () => {
     // Silently ignore — office server may not be running yet
@@ -152,42 +161,37 @@ function postStatus(port, agents, source) {
 
 // ─── Claude-cli guard — skip if a real Claude hook wrote recently ─────────────
 
-function claudeWroteRecently() {
-  try {
-    // Look for any office-status-*.json written by claude-cli in ~/.claude
-    const dir = path.join(os.homedir(), '.claude')
-    if (!fs.existsSync(dir)) return false
-    const now = Date.now()
-    for (const file of fs.readdirSync(dir)) {
-      if (!file.match(/^office-status(-[^.]+)?\.json$/)) continue
-      try {
-        const raw = fs.readFileSync(path.join(dir, file), 'utf-8')
-        const parsed = JSON.parse(raw)
-        if (parsed.source === 'claude-cli') {
-          const seq = parseInt(parsed._seq, 10)
-          if (seq && now - seq < 15000) return true
-        }
-      } catch {}
-    }
-  } catch {}
-  return false
+// True when one path is the other or lies inside it, so both sessions can see the same edits.
+function sameProject(a, b) {
+  const real = p => { try { return fs.realpathSync.native(p) } catch { return path.resolve(p) } }
+  const inside = (from, to) => {
+    const rel = path.relative(from, to)
+    return rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel)
+  }
+  const [x, y] = [real(a), real(b)]
+  return inside(x, y) || inside(y, x)
 }
 
-// ─── Git-aware changed files ──────────────────────────────────────────────────
-
-function getGitChangedFiles(watchDir) {
-  try {
-    const out = execSync('git diff --name-only HEAD', {
-      cwd: watchDir,
-      encoding: 'utf-8',
-      stdio: ['pipe', 'pipe', 'pipe'],
-      timeout: 3000,
-    }).trim()
-    if (!out) return []
-    return out.split('\n').filter(Boolean)
-  } catch {
-    return []
+function claudeWroteRecently(watchDir) {
+  const dirs = [path.join(os.homedir(), '.claude')]
+  if (process.env.OFFICE_STATUS_DIR) dirs.push(path.resolve(process.env.OFFICE_STATUS_DIR))
+  const now = Date.now()
+  for (const dir of dirs) {
+    try {
+      for (const file of fs.readdirSync(dir)) {
+        if (!file.match(/^office-status(-[^.]+)?\.json$/)) continue
+        try {
+          const parsed = JSON.parse(fs.readFileSync(path.join(dir, file), 'utf-8'))
+          if (parsed.source !== 'claude-cli') continue
+          // A file without _cwd cannot be placed, so it still suppresses.
+          if (watchDir && typeof parsed._cwd === 'string' && !sameProject(watchDir, parsed._cwd)) continue
+          const seq = parseInt(parsed._seq, 10)
+          if (seq && now - seq < 15000) return true
+        } catch {} // a half-written or foreign file is not a recent write
+      }
+    } catch {} // no status directory yet
   }
+  return false
 }
 
 // ─── State ────────────────────────────────────────────────────────────────────
@@ -201,6 +205,7 @@ const DEBOUNCE_MS = 2000
 const IDLE_TIMEOUT_MS = 15000
 
 let idleTimer = null
+let doneTimer = null
 
 // ─── Core logic ───────────────────────────────────────────────────────────────
 
@@ -210,22 +215,23 @@ function buildAgents() {
     agents.push({
       role: role,
       status: 'working',
-      label: workingLabel(entry.file),
+      label: workingLabel(entry.file, role),
       task: 'Edit',
     })
   }
   return agents
 }
 
-function flushWorking(port, source) {
-  if (claudeWroteRecently()) return
+function flushWorking(port, source, watchDir) {
+  if (claudeWroteRecently(watchDir)) return
   const agents = buildAgents()
   if (agents.length === 0) return
   postStatus(port, agents, source)
 }
 
-function flushIdleThenDone(port, source) {
-  if (claudeWroteRecently()) return
+function flushIdleThenDone(port, source, watchDir) {
+  // Forget the burst even when suppressed: finished edits must not show as working later.
+  if (claudeWroteRecently(watchDir)) return activeRoles.clear()
 
   // First: mark all tracked agents as idle
   const idleAgents = []
@@ -235,8 +241,9 @@ function flushIdleThenDone(port, source) {
   if (idleAgents.length > 0) postStatus(port, idleAgents, source)
 
   // Then after 2s: mark them done
-  setTimeout(() => {
-    if (claudeWroteRecently()) return
+  doneTimer = setTimeout(() => {
+    doneTimer = null
+    if (claudeWroteRecently(watchDir)) return activeRoles.clear()
     const doneAgents = []
     for (const role of activeRoles.keys()) {
       doneAgents.push({ role: role, status: 'done', label: doneLabel(), task: null })
@@ -246,43 +253,35 @@ function flushIdleThenDone(port, source) {
   }, 2000)
 }
 
-function resetIdleTimer(port, source) {
+function resetIdleTimer(port, source, watchDir) {
   if (idleTimer) clearTimeout(idleTimer)
   idleTimer = setTimeout(() => {
-    flushIdleThenDone(port, source)
+    flushIdleThenDone(port, source, watchDir)
   }, IDLE_TIMEOUT_MS)
 }
 
 function onFileChange(filePath, port, source, watchDir) {
-  const role = fileToRole(filePath)
+  // The path inside the project: a folder above it must not decide.
+  const role = fileToRole(`/${path.relative(watchDir, filePath)}`)
+
+  // A new edit supersedes a pending "done"; the roles it covered are already posted idle.
+  if (doneTimer) {
+    clearTimeout(doneTimer)
+    doneTimer = null
+    activeRoles.clear()
+  }
 
   // Update tracking
   activeRoles.set(role, { file: filePath, lastSeen: Date.now() })
 
-  // Per-role debounce
+  // Per-role debounce. Only watched events count: an uncommitted `git diff` is history, not work.
   if (debounceTimers.has(role)) clearTimeout(debounceTimers.get(role))
   debounceTimers.set(role, setTimeout(() => {
     debounceTimers.delete(role)
-
-    // On debounce tick: refresh changed files from git to get accurate picture.
-    // 2026-09-26 audit finding 5: this used to call getGitChangedFiles(process.cwd()) — the
-    // BRIDGE PROCESS's own cwd, not the watched project (`watchDir`). Both servers/CLIs are
-    // spawned with `cwd: root` (bin/cli.js), so this silently no-op'd whenever the bridge was
-    // launched from a different directory than `--watch` — exactly the documented multi-worktree
-    // use case (docs/INTEGRATIONS.md "Multi-Worktree Support").
-    const changed = getGitChangedFiles(watchDir)
-    for (const cf of changed) {
-      const r = fileToRole(cf)
-      // Only update if we haven't already seen this role from fs.watch
-      if (!activeRoles.has(r)) {
-        activeRoles.set(r, { file: cf, lastSeen: Date.now() })
-      }
-    }
-
-    flushWorking(port, source)
+    flushWorking(port, source, watchDir)
   }, DEBOUNCE_MS))
 
-  resetIdleTimer(port, source)
+  resetIdleTimer(port, source, watchDir)
 }
 
 // ─── File watcher ─────────────────────────────────────────────────────────────
@@ -354,6 +353,7 @@ function shutdown(port, source, watcher) {
   console.log('\n[bridge] Shutting down — posting final done status...')
 
   if (idleTimer) clearTimeout(idleTimer)
+  if (doneTimer) clearTimeout(doneTimer)
   for (const t of debounceTimers.values()) clearTimeout(t)
 
   watcher.close()
@@ -397,4 +397,7 @@ if (require.main === module) {
   main()
 }
 
-module.exports = { parseArgs, fileToRole, shouldIgnorePath, IGNORE_DIR_RE, IGNORE_FILE_RE }
+module.exports = {
+  parseArgs, fileToRole, shouldIgnorePath, IGNORE_DIR_RE, IGNORE_FILE_RE,
+  postStatus, claudeWroteRecently, onFileChange, flushIdleThenDone,
+}

@@ -37,7 +37,11 @@ All three use `triggerInteractiveEvent(useOfficeStore, eventId)` defined in `Pix
 ## Non-goals
 
 - No new events or behaviors — existing events cover the backlog requirement.
-- No keyboard / ARIA changes beyond what shipped in v0.9 (#32).
+- ~~No keyboard / ARIA changes beyond what shipped in v0.9 (#32).~~ Replaced by the section below (changed 2026-12-23: mouse-only objects are unusable by keyboard).
+
+## Keyboard access (changed 2026-12-23: A11Y-1)
+
+All three objects are buttons: reachable with Tab, named in en and zh-TW, visibly outlined on keyboard focus, and activated once per press with Enter or Space without toggling pause. The same rules as a click apply (paused, running event and honesty gates). A mouse press does not take keyboard focus. Layout: `docs/design/scene-objects-keyboard.md`.
 
 ## File Relationship
 

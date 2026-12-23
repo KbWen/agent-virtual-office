@@ -13,13 +13,13 @@ import { startAntigravityWatcher } from '../src/server/antigravityWatcher.mjs'
 
 const roots = []
 const observedWatchers = new Set()
-async function makeRoots() {
+async function makeRoots(project = 'project') {
   const base = await fs.mkdtemp(path.join(os.tmpdir(), 'avo-antigravity-'))
   roots.push(base)
-  const projectRoot = path.join(base, 'project')
+  const projectRoot = path.join(base, project)
   const dataRoot = path.join(base, 'data')
   const statusDir = path.join(base, 'status')
-  await fs.mkdir(projectRoot)
+  await fs.mkdir(projectRoot, { recursive: true })
   await fs.mkdir(path.join(dataRoot, 'brain', 'session-a', '.system_generated', 'logs'), { recursive: true })
   await fs.mkdir(statusDir)
   return { base, projectRoot, dataRoot, statusDir, transcript: path.join(dataRoot, 'brain', 'session-a', '.system_generated', 'logs', 'transcript.jsonl') }
@@ -723,7 +723,8 @@ describe('Antigravity passive watcher', () => {
   it('mirrors the established file-role precedence and limits activeFile to write tools', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(Date.now())
-    const dirs = await makeRoots()
+    // The project lies under a folder named `docs`, which must not decide the role.
+    const dirs = await makeRoots(path.join('docs', 'project'))
     await fs.writeFile(dirs.transcript, '')
     const watcher = observedWatcher({ ...dirs, mode: 'auto' })
     await flushTicks()
@@ -734,6 +735,11 @@ describe('Antigravity passive watcher', () => {
       ['docs/readme.md', 'res'],
       ['architecture/overview.puml', 'arch'],
       ['src/theme.css', 'designer'],
+      // Folder rules apply to a top-level folder of the project too.
+      ['tests/helpers.js', 'qa'],
+      ['docs/build.js', 'res'],
+      ['.github/scripts/label.js', 'ops'],
+      ['src/app.js', 'dev'],
     ]
     for (let index = 0; index < cases.length; index += 1) {
       const [relative, role] = cases[index]
@@ -966,5 +972,38 @@ describe('Antigravity passive watcher', () => {
     expect((await fs.readdir(dirs.statusDir)).filter((name) => name.startsWith('office-status-antigravity-') && name.endsWith('.json'))).toHaveLength(0)
     watcher.stop()
     await fs.unlink(lockPath)
+  })
+
+  it('does not re-read unchanged archives on rotation, yet keeps their binding when they wake', async () => {
+    vi.useFakeTimers()
+    let clock = Date.now()
+    vi.setSystemTime(clock)
+    const dirs = await makeRoots()
+    const ids = Array.from({ length: 40 }, (_, index) => `conv-${String(index).padStart(2, '0')}`)
+    for (const id of ids) {
+      const file = await transcriptFor(dirs, id)
+      await fs.writeFile(file, row({ time: new Date(clock - 60_000).toISOString(), args: { Cwd: dirs.projectRoot } }))
+    }
+    let reads = 0
+    const io = { ...fs, open: async (file, flags, mode) => {
+      if (flags === 'r') reads += 1
+      return fs.open(file, flags, mode)
+    } }
+    const stepped = steppedWatcher({ ...dirs, mode: 'auto', fs: io, now: () => clock })
+    const tick = async (count) => { for (let i = 0; i < count; i += 1) { clock += 1000; await stepped.tick() } }
+    try {
+      await tick(30) // three discoveries: every conversation has been probed
+      reads = 0
+      await tick(50)
+      expect(reads).toBe(0)
+      // A write with no Cwd of its own publishes only if the cached binding survived eviction.
+      const last = path.join(dirs.dataRoot, 'brain', 'conv-39', '.system_generated', 'logs', 'transcript.jsonl')
+      for (let step = 2; step < 80; step += 1) {
+        await fs.appendFile(last, row({ step, time: new Date(clock + 1000).toISOString(), name: 'search', args: {} }))
+        await tick(1)
+        if ((await fs.readdir(dirs.statusDir)).some(name => name.endsWith('.json'))) break
+      }
+      expect((await fs.readdir(dirs.statusDir)).filter(name => name.endsWith('.json'))).toHaveLength(1)
+    } finally { stepped.watcher.stop() }
   })
 })

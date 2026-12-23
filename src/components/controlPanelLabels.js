@@ -2,6 +2,7 @@
 // ControlPanel.jsx god-component so they're unit-testable WITHOUT importing the React/JSX module
 // (engineering-retro debt cleanup). No React here — plain functions of plain data.
 import { classifyTask, classifyBlockedReason } from '../systems/classify'
+import { attentionStripState, rowRank } from '../systems/attentionRows.js'
 
 // Collapse a raw tool/task name into the same short chip the character's TaskLabel (AVO-103) shows,
 // so the panel never displays the ugly `mcp__Server__tool` wire form. Built-ins stay short (`Bash`),
@@ -65,6 +66,16 @@ export function agentLineLabel(ext, t) {
     || t(`statusLabels.${ext.status}`, ext.status)
 }
 
+// "Blocked · Test run" / "Waiting for approval" for an agent that waits on the user, else null.
+export function waitingCardLine(status, ext, t) {
+  if (status === 'awaiting-approval') return t('statusLabels.awaiting-approval', 'Waiting for approval')
+  if (status !== 'blocked') return null
+  const word = t('statusLabels.blocked', 'Blocked')
+  // An unknown cause has no reason to add: its label is the status word again (卡住了 · 卡住).
+  if (!ext || classifyBlockedReason(ext.reasonCode).reason === 'blocked-unknown') return word
+  return `${word} · ${agentLineLabel({ ...ext, status: 'blocked' }, t)}`
+}
+
 // AVO-238: bar label colour by status. Colour only backs up the label words, glyph and sr-only text.
 const LABEL_TONE = Object.freeze({
   blocked:             'text-red-600 dark:text-red-400',
@@ -74,28 +85,20 @@ export function labelToneForStatus(status) {
   return LABEL_TONE[status] || 'text-emerald-600 dark:text-emerald-400'
 }
 
-// AVO-238: rows that need a human lead the bar, so they are not scrolled out of a narrow window.
-const ROW_RANK = Object.freeze({ blocked: 0, 'awaiting-approval': 1 })
-const rowRank = (row) => ROW_RANK[row.status] ?? 2
+// Defined in systems/attentionRows.js (the tab title counts from it too); re-exported for the bar.
+export { attentionStripState }
 
-// Persistent action strip: surface only honest human-action states. This mirrors the roster's
-// team strip without importing UI code: blocked and awaiting-approval need attention; workflow
-// phases and decorative events are intentionally excluded.
-export function attentionStripState({ agents = [], externalStatus = {}, nameForId = (id) => id } = {}) {
-  const rows = Array.isArray(agents) ? agents : Object.values(agents || {})
-  const items = []
-  for (const agent of rows) {
-    const id = agent?.id
-    if (!id) continue
-    const status = externalStatus[id]?.status || agent.status
-    if (status !== 'blocked' && status !== 'awaiting-approval') continue
-    items.push({ id, status, name: nameForId(id) || id })
-  }
-  items.sort((a, b) => rowRank(a) - rowRank(b))  // blocked first, like the bar; stable
-  return {
-    count: items.length,
-    items,
-    names: items.map((item) => item.name),
+// The bar shows only these fields of an agent; movement and speech rewrite others many times.
+const BAR_AGENT_FIELDS = ['id', 'status', 'behavior', 'color']
+// Store selector that hands back the previous list until one of those fields, or the roster, changes.
+export function makeBarAgentsSelector() {
+  let prev = null
+  return (s) => {
+    const next = Object.values(s.agents)
+    if (prev && prev.length === next.length
+      && next.every((a, i) => BAR_AGENT_FIELDS.every((f) => a[f] === prev[i][f]))) return prev
+    prev = next
+    return next
   }
 }
 

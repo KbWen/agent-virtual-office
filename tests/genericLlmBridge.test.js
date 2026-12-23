@@ -7,8 +7,11 @@
  * `require.main === module`, so this test can `require()` it (real CLI invocation via
  * `node generic-llm-bridge.js` is unaffected — require.main === module holds true there).
  */
-import { describe, it, expect } from 'vitest'
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
 import { createRequire } from 'node:module'
+import { execFileSync } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 
 const require = createRequire(import.meta.url)
@@ -117,5 +120,115 @@ describe('shouldIgnorePath(path, watchDir) — tests the path RELATIVE to the wa
     const watchDir = '/builds/dist/my-project'
     const target = path.join(watchDir, 'src')
     expect(shouldIgnorePath(path.join(target, 'App.jsx'), watchDir)).toBe(false)
+  })
+})
+
+describe('bridge posting, suppression and timers', () => {
+  const http = require('node:http')
+  let base, saved, bridge, sent
+
+  beforeEach(() => {
+    base = fs.mkdtempSync(path.join(os.tmpdir(), 'avo-bridge-'))
+    saved = {}
+    for (const key of ['HOME', 'USERPROFILE', 'OFFICE_API_TOKEN', 'OFFICE_STATUS_DIR']) saved[key] = process.env[key]
+    process.env.HOME = base
+    process.env.USERPROFILE = base
+    delete process.env.OFFICE_API_TOKEN
+    delete process.env.OFFICE_STATUS_DIR
+    delete require.cache[bridgePath]
+    bridge = require(bridgePath)
+    sent = []
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value
+    }
+    fs.rmSync(base, { recursive: true, force: true })
+  })
+
+  function capture() {
+    vi.spyOn(http, 'request').mockImplementation(options => {
+      const request = { options, body: '' }
+      sent.push(request)
+      return { on() {}, setTimeout() {}, destroy() {}, write(chunk) { request.body += chunk }, end() {} }
+    })
+  }
+  const agentsOf = request => JSON.parse(request.body).agents.map(a => `${a.role}:${a.status}`)
+
+  it('sends OFFICE_API_TOKEN as X-Office-Token, and no header without it', () => {
+    capture()
+    bridge.postStatus(5174, [], 'generic')
+    process.env.OFFICE_API_TOKEN = ' secret-token \n'
+    bridge.postStatus(5174, [], 'generic')
+    expect(sent[0].options.headers['X-Office-Token']).toBeUndefined()
+    expect(sent[1].options.headers['X-Office-Token']).toBe('secret-token')
+    expect(sent[1].options.hostname).toBe('localhost')
+  })
+
+  it('does not crash or print the token when it cannot be an HTTP header', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    process.env.OFFICE_API_TOKEN = 'bad\ntoken-value'
+    expect(() => bridge.postStatus(1, [], 'generic')).not.toThrow()
+    expect(warn.mock.calls.flat().join(' ')).not.toContain('token-value')
+    expect(warn).toHaveBeenCalled()
+  })
+
+  it('is suppressed only by a recent Claude write for the same project', () => {
+    const watched = path.join(base, 'watched')
+    const other = path.join(base, 'other')
+    fs.mkdirSync(path.join(watched, 'sub'), { recursive: true })
+    fs.mkdirSync(other)
+    fs.mkdirSync(path.join(base, '.claude'))
+    const write = cwd => fs.writeFileSync(path.join(base, '.claude', 'office-status-x.json'),
+      JSON.stringify({ source: 'claude-cli', _seq: String(Date.now()), ...(cwd ? { _cwd: cwd } : {}) }))
+    write(other)
+    expect(bridge.claudeWroteRecently(watched)).toBe(false)
+    for (const cwd of [watched, path.join(watched, 'sub'), base, undefined]) {
+      write(cwd)
+      expect(bridge.claudeWroteRecently(watched), String(cwd)).toBe(true)
+    }
+  })
+
+  it('a folder above the watched project does not decide the character', () => {
+    vi.useFakeTimers()
+    capture()
+    const project = path.join(base, 'docs', 'app')
+    bridge.onFileChange(path.join(project, 'theme.css'), 5174, 'generic', project)
+    bridge.onFileChange(path.join(project, 'tests', 'helpers.js'), 5174, 'generic', project)
+    vi.advanceTimersByTime(2000)
+    expect(agentsOf(sent.at(-1))).toEqual(['designer:working', 'qa:working'])
+    expect(JSON.parse(sent.at(-1).body).agents.map(a => a.label)).toEqual(['✏️ theme.css', '🧪 helpers.js'])
+  })
+
+  it('does not let a stale delayed "done" wipe a newer edit', () => {
+    vi.useFakeTimers()
+    capture()
+    const src = path.join(base, 'a.js')
+    bridge.onFileChange(src, 5174, 'generic', base)
+    vi.advanceTimersByTime(2000)
+    bridge.flushIdleThenDone(5174, 'generic', base)
+    vi.advanceTimersByTime(500)
+    bridge.onFileChange(path.join(base, 'README.md'), 5174, 'generic', base)
+    vi.advanceTimersByTime(2500)
+    expect(sent.flatMap(agentsOf).filter(a => a.endsWith(':done'))).toEqual([])
+    expect(agentsOf(sent.at(-1))).toEqual(['res:working'])
+  })
+
+  it('does not report uncommitted history as new activity', () => {
+    const repo = path.join(base, 'repo')
+    fs.mkdirSync(repo)
+    const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], { cwd: repo, stdio: 'ignore' })
+    git('init')
+    fs.writeFileSync(path.join(repo, 'old.test.js'), '1')
+    git('add', '.')
+    git('commit', '-m', 'init')
+    fs.writeFileSync(path.join(repo, 'old.test.js'), '2')
+    vi.useFakeTimers()
+    capture()
+    bridge.onFileChange(path.join(repo, 'new.js'), 5174, 'generic', repo)
+    vi.advanceTimersByTime(2000)
+    expect(agentsOf(sent[0])).toEqual(['dev:working'])
   })
 })

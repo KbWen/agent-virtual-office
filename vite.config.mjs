@@ -6,9 +6,11 @@ import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { normalizePost, nextSeq, VALID_ROLES, VALID_STATUSES } from './src/utils/statusContract.mjs'
-import { scanAndMerge, getSessionStats, resolveProjectRoot, readPackagedHookVersion, STALE_MS } from './src/server/scanSessions.mjs'
+import { scanAndMerge, getSessionStats, resolveProjectRoot, readPackagedHookVersion, readRegularFile, STALE_MS, projectMatcher, latestHookSeq } from './src/server/scanSessions.mjs'
+import { SSE_HEARTBEAT_MS, maxSseClients, closeUnreadRequest } from './src/server/transport.mjs'
 import { startStatusSweep } from './src/server/sweepStatusDir.mjs'
-import { startAntigravityWatcher } from './src/server/antigravityWatcher.mjs'
+import { startAntigravityWatcher, safeRoleForFile } from './src/server/antigravityWatcher.mjs'
+import { publicStatusJson } from './src/server/publicStatus.mjs'
 import { parseAllowedHostsEnv } from './src/utils/hostAllowlist.mjs'
 
 // Middleware: Universal status API
@@ -55,16 +57,13 @@ const STATUS_PATH = path.join(STATUS_DIR, 'office-status.json')
 // Reuses scanSessions.mjs's STALE_MS so a fallback write can never clobber a webhook/API-set
 // status before scanAndMerge itself would call it stale (prod has no fallback at all and simply
 // leaves such a status in place until the real stale window elapses — this matches that).
-// NOT used for the separate "hooks are actively running" guard below, which stays short
-// (HOOK_ACTIVE_MS) — see that guard's comment for why.
+// NOT used for the guard for hook files that name no project, which stays short
+// (HOOK_ACTIVE_MS, below).
 const FALLBACK_PROTECT_MS = STALE_MS
 
-// "Don't fabricate status while hooks are actively running" guard window (writeStatus below).
-// Short and deliberately NOT STALE_MS/FALLBACK_PROTECT_MS: this loop scans EVERY slugged hook
-// file in the shared status dir with no _cwd filter, so a long window means any OTHER project's
-// hook file — written on every tool call, from a Claude session that may be idle for minutes —
-// suppresses THIS project's fallback almost permanently. 10s is enough to detect "a hook is
-// live right now" without silencing the fallback for unrelated foreign sessions.
+// Guard window (writeStatus below) for slugged hook files that name no project (older hooks).
+// Short and deliberately NOT STALE_MS: such a file may belong to any project sharing the status
+// dir. This project's own sessions are guarded for STALE_MS, and other projects' not at all.
 const HOOK_ACTIVE_MS = 10_000
 
 // The project directory session files are matched against. Vite's own cwd is the package
@@ -180,11 +179,6 @@ function officeStatusPlugin() {
   const statusPath = STATUS_PATH
   const apiConfig = getOfficeApiConfig()
   let stopAntigravity = () => {}
-  // Keep source replay fences on disk; the browser sees the existing status contract.
-  function publicStatusJson(value) {
-    return JSON.stringify(value, (key, field) =>
-      ['_geminiOrder', '_sourceEventKey', '_sourceTimestamp', '_sourceIdle'].includes(key) ? undefined : field)
-  }
 
   // Simple rate limiter: max 30 POST requests per 10 seconds per IP
   const postCounts = new Map()
@@ -193,6 +187,7 @@ function officeStatusPlugin() {
 
   // SSE clients — receives pushes from both POST updates and file-watcher events
   const sseClients = new Set()
+  const MAX_SSE_CLIENTS = maxSseClients()
 
   function broadcastSSE(merged) {
     if (sseClients.size === 0) return
@@ -219,27 +214,31 @@ function officeStatusPlugin() {
     name: 'office-status-api',
     closeBundle() { stopAntigravity() },
     configureServer(server) {
-      const observer = startAntigravityWatcher({ projectRoot: PROJECT_ROOT, statusDir: STATUS_DIR })
+      let observer = null
       stopAntigravity = () => {
-        observer.stop()
+        observer?.stop()
         process.off('SIGTERM', stopAntigravity)
         process.off('exit', stopAntigravity)
       }
       server.httpServer?.once('close', stopAntigravity)
-      // Only a listening server sweeps: test runners run configureServer without ever
-      // listening, and must not delete files from the developer's status dir.
+      // Only a listening server observes or sweeps: test runners run configureServer without ever
+      // listening, and must not read, write or delete in the developer's home.
       server.httpServer?.once('listening', () => {
+        observer = startAntigravityWatcher({ projectRoot: PROJECT_ROOT, statusDir: STATUS_DIR })
         server.httpServer.once('close', startStatusSweep(STATUS_DIR))
       })
       process.once('SIGTERM', stopAntigravity)
       process.once('exit', stopAntigravity)
-      server.middlewares.use('/api/status', (req, res, next) => {
-        // Pass sub-paths (e.g. /stream) to their own handlers registered below.
-        // Gate on pathname only — connect strips the mount prefix so /api/status?t=1
-        // arrives as req.url === '/?t=1'. Comparing req.url directly to '/' would fail
-        // for any query string. Split on '?' and compare path segment only.
-        const statusPathname = req.url ? req.url.split('?')[0] : '/'
-        if (statusPathname !== '/') { next(); return }
+      // Exact paths, as in server.mjs: Connect's own mount matching is a case-blind prefix match.
+      const route = (pathname, handler) => server.middlewares.use((req, res, next) => {
+        let requested = null
+        try { requested = new URL(req.url, 'http://x').pathname } catch { /* not an API path: Vite answers */ }
+        if (requested !== pathname) return next()
+        closeUnreadRequest(req, res)
+        handler(req, res)
+      })
+
+      route('/api/status', (req, res) => {
         res.setHeader('Content-Type', 'application/json')
         res.setHeader('Cache-Control', 'no-cache')
         res.setHeader('X-Content-Type-Options', 'nosniff')
@@ -357,7 +356,7 @@ function officeStatusPlugin() {
       // SSE push: GET /api/status/stream
       // Clients receive an immediate snapshot then pushed updates on every hook write
       // or API POST — no polling needed when connected.
-      server.middlewares.use('/api/status/stream', (req, res) => {
+      route('/api/status/stream', (req, res) => {
         res.setHeader('X-Content-Type-Options', 'nosniff')
         const allowedSse = getAllowedOriginHeader(req.headers.origin, apiConfig)
         if (allowedSse) res.setHeader('Access-Control-Allow-Origin', allowedSse)
@@ -373,6 +372,11 @@ function officeStatusPlugin() {
           res.statusCode = 204; res.end(); return
         }
         if (req.method !== 'GET') { res.setHeader('Allow', 'GET'); res.statusCode = 405; res.end(); return }
+        if (sseClients.size >= MAX_SSE_CLIENTS) {
+          res.statusCode = 503
+          res.end('Too many concurrent SSE clients. Set OFFICE_MAX_SSE_CLIENTS to raise the limit.')
+          return
+        }
         res.setHeader('Content-Type', 'text/event-stream')
         res.setHeader('Cache-Control', 'no-cache')
         res.setHeader('X-Accel-Buffering', 'no')  // disable Nginx response buffering
@@ -426,15 +430,17 @@ function officeStatusPlugin() {
       // 'rename' and a rewrite as 'change'. All three need an immediate SSE push — otherwise
       // the browser waits for the next poll — so the event type is not inspected.
       let statusDirWatcher = null
-      try {
-        if (!fs.existsSync(watchDir)) fs.mkdirSync(watchDir, { recursive: true })
-        statusDirWatcher = fs.watch(watchDir, { persistent: false }, (_event, filename) => {
-          if (filename) onWatchChange(String(filename))
-        })
-        // An unhandled 'error' event (the dir removed while watched, EPERM on Windows) would
-        // crash the whole dev process; losing the push only falls back to the browser's poll.
-        statusDirWatcher.on('error', () => {})
-      } catch {}
+      server.httpServer?.once('listening', () => {
+        try {
+          if (!fs.existsSync(watchDir)) fs.mkdirSync(watchDir, { recursive: true })
+          statusDirWatcher = fs.watch(watchDir, { persistent: false }, (_event, filename) => {
+            if (filename) onWatchChange(String(filename))
+          })
+          // An unhandled 'error' event (the dir removed while watched, EPERM on Windows) would
+          // crash the whole dev process; losing the push only falls back to the browser's poll.
+          statusDirWatcher.on('error', () => {})
+        } catch {} // no watch means no push; the browser's poll still delivers status
+      })
       server.httpServer?.on('close', () => {
         try { statusDirWatcher?.close() } catch {}
         clearTimeout(watchDebounce)
@@ -446,7 +452,7 @@ function officeStatusPlugin() {
         for (const client of [...sseClients]) {
           try { client.write(':heartbeat\n\n') } catch { sseClients.delete(client) }
         }
-      }, 30_000)
+      }, SSE_HEARTBEAT_MS)
       if (sseHeartbeat.unref) sseHeartbeat.unref()
       if (server.httpServer) {
         server.httpServer.on('close', () => clearInterval(sseHeartbeat))
@@ -480,7 +486,7 @@ function officeStatusPlugin() {
         'incident-resolved': [{ role: 'ops', status: 'done',    label: '✅ Incident resolved' }],
       }
 
-      server.middlewares.use('/api/lang', (req, res) => {
+      route('/api/lang', (req, res) => {
         res.setHeader('Content-Type', 'application/json')
         res.setHeader('Cache-Control', 'no-store')
         res.setHeader('X-Content-Type-Options', 'nosniff')
@@ -576,7 +582,7 @@ function officeStatusPlugin() {
       //
       // Custom: { "event": "custom", "role": "qa", "status": "blocked", "label": "❌ flaky test" }
 
-      server.middlewares.use('/api/event', (req, res) => {
+      route('/api/event', (req, res) => {
         res.setHeader('Content-Type', 'application/json')
         res.setHeader('Cache-Control', 'no-store')
         res.setHeader('X-Content-Type-Options', 'nosniff')
@@ -691,7 +697,7 @@ function officeStatusPlugin() {
         })
       })
 
-      server.middlewares.use('/api/health', (req, res) => {
+      route('/api/health', (req, res) => {
         res.setHeader('Content-Type', 'application/json')
         res.setHeader('Cache-Control', 'no-store')
         res.setHeader('X-Content-Type-Options', 'nosniff')
@@ -741,17 +747,7 @@ function fileWatcherFallbackPlugin() {
   const statusPath = STATUS_PATH
   const DEBOUNCE_MS = 1500
   const recentEdits = new Map()  // role → { file, time }
-
-  // Map file path/extension to agent roles (test/spec checked first)
-  function fileToRole(file) {
-    if (/\.(test|spec)\./i.test(file)) return 'qa'
-    if (/tests?[/\\]/i.test(file)) return 'qa'
-    if (/\.(jsx?|tsx?|vue|svelte)$/i.test(file)) return 'dev'
-    if (/\.(css|scss|less|tailwind)/i.test(file)) return 'dev'
-    if (/\.(json|ya?ml|toml|env)/i.test(file)) return 'ops'
-    if (/\.(md|txt|doc)/i.test(file)) return 'res'
-    return 'dev'
-  }
+  const matchesProject = projectMatcher(PROJECT_ROOT)
 
   function shortName(filePath) {
     return path.basename(filePath)
@@ -763,27 +759,27 @@ function fileWatcherFallbackPlugin() {
     const last = recentEdits.get(role)
     if (last && now - last.time < DEBOUNCE_MS) return
 
-    // Don't write when hooks are actively running. Hooks write to office-status-<slug>.json,
-    // not this bare file. scanAndMerge's strict-pass exclusion is the real dedup, but
-    // skipping writes reduces filesystem noise and unnecessary SSE broadcasts.
+    // Don't write while this project has a current hook session: scanAndMerge would hide the
+    // write, and it would surface as stale "working" once that session expires (AVO-250).
     try {
       const hookDir = path.dirname(statusPath)
+      if (now - latestHookSeq(hookDir, matchesProject, now) <= STALE_MS) return
       const hookFiles = fs.readdirSync(hookDir)
       for (const f of hookFiles) {
         if (!/^office-status-.+\.json$/.test(f)) continue
         try {
-          const d = JSON.parse(fs.readFileSync(path.join(hookDir, f), 'utf-8'))
-          if (d.source !== 'file-watcher' && d._seq && now - parseInt(d._seq, 10) < HOOK_ACTIVE_MS) return
+          const d = JSON.parse(readRegularFile(path.join(hookDir, f)))
+          if (!d._cwd && d.source !== 'file-watcher' && d._seq && now - parseInt(d._seq, 10) < HOOK_ACTIVE_MS) return
         } catch {}  // file may have been deleted/truncated between readdir and read
       }
-    } catch {}
+    } catch {}  // status dir not created yet: nothing to protect
     // Also skip if a recent non-file-watcher write was made to the bare file (curl/API/webhook).
     // Window matches FALLBACK_PROTECT_MS (not a short 10s) — a 10s window let this fallback
     // overwrite a webhook/API-set status (e.g. a CI "build failed" blocked state) well before
     // it actually went stale, since prod (server.mjs) has no fallback at all and simply leaves
     // such a status in place until the real stale window elapses.
     try {
-      const existing = JSON.parse(fs.readFileSync(statusPath, 'utf-8'))
+      const existing = JSON.parse(readRegularFile(statusPath))
       if (existing.source && existing.source !== 'file-watcher' && existing._seq
           && now - parseInt(existing._seq, 10) < FALLBACK_PROTECT_MS) return
     } catch {}
@@ -863,18 +859,30 @@ function fileWatcherFallbackPlugin() {
         if (isUnderStatusDir(file)) return
         if (hasIgnoredSegment(path.resolve(file))) return
         if (file.includes('office-status')) return
-        const role = fileToRole(file)
+        // An edit, routed like the Claude hook's; a folder above the project does not decide.
+        const role = safeRoleForFile(`/${path.relative(projectRoot, path.resolve(file))}`) || 'dev'
         writeStatus(role, file)
       }
-      server.watcher.on('change', onFallbackChange)
-      server.httpServer?.on('close', () => server.watcher.off('change', onFallbackChange))
+      // Listening only: `vitest --watch` also reports project edits, and must not publish them.
+      server.httpServer?.once('listening', () => {
+        server.watcher.on('change', onFallbackChange)
+        server.httpServer.once('close', () => server.watcher.off('change', onFallbackChange))
+      })
     }
   }
 }
 
 export default defineConfig({
   plugins: [react(), tailwindcss(), officeStatusPlugin(), fileWatcherFallbackPlugin()],
+  // Vitest only. Nested checkouts would run another branch's tests as ours. The first two repeat
+  // Vitest's defaults, which `exclude` replaces; importing them would make vitest a runtime need.
+  test: {
+    exclude: ['**/node_modules/**', '**/.git/**', '**/.claude/worktrees/**', '**/.worktrees/**'],
+  },
   server: {
+    // This machine only; `--host` on the command line overrides it. An address, not 'localhost',
+    // which can bind ::1 alone and leave 127.0.0.1 refused.
+    host: '127.0.0.1',
     strictPort: true,
     // Vite registers its own permissive-loopback CORS middleware BEFORE plugin middlewares,
     // so it always answers OPTIONS preflights itself and unconditionally adds

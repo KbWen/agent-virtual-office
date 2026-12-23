@@ -15,7 +15,7 @@ import { routeExternalAgents, distributeFallbackCount, routeTaskToAgent } from '
 import { pushEventBatch, setMoodOverride, resetMood } from '../systems/moodEngine.js'
 import { VALID_ROLES, VALID_STATUSES, VALID_MOODS, EFFORT_LEVELS, STATUS_POLL_INTERVAL } from '../systems/constants.js'
 import { sanitizeCarryFields } from '../utils/statusFields.js'
-import { sanitizeObservedActivity } from '../utils/statusContract.mjs'
+import { sanitizeActiveFileKey, sanitizeObservedActivity } from '../utils/statusContract.mjs'
 
 // Only this module's actual same-origin API callbacks can mint this capability.
 // It is deliberately not represented by a payload field or source string.
@@ -84,7 +84,7 @@ function sanitizeRoleId(role) {
   return `${slug.slice(0, SLUG_CAP)}~${base}`
 }
 
-function sanitizeAgent(a) {
+function sanitizeAgent(a, fromApi = false) {
   if (!a || typeof a !== 'object') return null
   const role = sanitizeRoleId(a.role)
   if (!role || !VALID_STATUSES.includes(a.status)) return null
@@ -95,7 +95,9 @@ function sanitizeAgent(a) {
   // AVO-146: iterate AGENT_CARRY_FIELDS via sanitizeCarryFields — semantics identical to the
   // prior inline logic (capStr for task/label/hint/activeFile; enum-validate for reasonCode).
   const carry = sanitizeCarryFields(a)
-  return { role, status: a.status, session, ...carry }
+  // Only the same-origin API can vouch for a file key; other channels compare full paths.
+  const activeFileKey = fromApi ? sanitizeActiveFileKey(a.activeFileKey) : null
+  return { role, status: a.status, session, ...carry, ...(activeFileKey ? { activeFileKey } : {}) }
 }
 
 // AVO-108: validate a token-usage object from any channel. Returns {ctx,out,model} with
@@ -115,7 +117,9 @@ export function sanitizeTokens(t) {
 // Each entry must have string id + string parentRole (must be one of the 8 VALID_ROLES) +
 // optional string label. Caps at 64 entries. Returns the validated array (may be empty),
 // or undefined when the field is absent (not an array at all).
-export function sanitizeHelpers(raw) {
+// parentId (which session's lead) is kept only for `trusted` API/SSE payloads, where the server
+// derived it; a browser message cannot claim one.
+export function sanitizeHelpers(raw, trusted = false) {
   if (raw === undefined) return undefined
   if (!Array.isArray(raw)) return undefined
   return raw
@@ -123,11 +127,15 @@ export function sanitizeHelpers(raw) {
       && typeof h.id === 'string' && h.id.length > 0
       && typeof h.parentRole === 'string' && VALID_ROLES.includes(h.parentRole))
     .slice(0, 64)
-    .map(h => ({
-      id: h.id.slice(0, CAP),
-      parentRole: h.parentRole,
-      label: typeof h.label === 'string' ? h.label.slice(0, CAP) : undefined,
-    }))
+    .map(h => {
+      const parentId = trusted ? sanitizeRoleId(h.parentId) : null
+      return {
+        id: h.id.slice(0, CAP),
+        parentRole: h.parentRole,
+        ...(parentId?.endsWith(`~${h.parentRole}`) ? { parentId } : {}),
+        label: typeof h.label === 'string' ? h.label.slice(0, CAP) : undefined,
+      }
+    })
 }
 
 /**
@@ -143,7 +151,7 @@ export function normalizeStatusMessage(raw, transportContext = null) {
     const seenRoles = new Set()
     if (Array.isArray(raw.agents)) {
       for (const rawAgent of raw.agents.slice(0, AGENT_CAP)) {
-        const agent = sanitizeAgent(rawAgent)
+        const agent = sanitizeAgent(rawAgent, transportContext?.[API_TRANSPORT] === true)
         if (!agent || seenRoles.has(agent.role)) continue
         seenRoles.add(agent.role)
         agents.push(agent)
@@ -177,7 +185,12 @@ export function normalizeStatusMessage(raw, transportContext = null) {
       // Subagent helper-huddle: validate helpers array — each entry must have string id,
       // string parentRole (one of the 8 base roles), and optional string label.
       // Capped at 64 entries; malformed array or wrong parentRole → omit the field entirely.
-      helpers: sanitizeHelpers(raw.helpers),
+      helpers: sanitizeHelpers(raw.helpers, transportContext?.[API_TRANSPORT] === true),
+    }
+    // Which session a one-session payload shows. Only the server's scan can say.
+    delete validated.sessionSlug
+    if (transportContext?.[API_TRANSPORT] === true && typeof raw.sessionSlug === 'string') {
+      validated.sessionSlug = raw.sessionSlug.slice(0, SLUG_CAP)
     }
     if (validated.source === undefined) delete validated.source
     if (validated.mood === undefined) delete validated.mood
@@ -239,6 +252,17 @@ export function isHookOrigin(source) {
   return HOOK_ORIGIN.has(source)
 }
 
+// Producers whose status file holds exactly one current representative
+// (office-status-gemini.js, antigravityWatcher.mjs): each API delivery replaces what they
+// owned before. The name counts only on API transport; a browser message can claim any source.
+const SINGLE_REPRESENTATIVE_SOURCES = new Set(['gemini-cli', 'antigravity'])
+
+// True when the message's _seq comes from this machine's clock (stale-drop applies).
+function sharesHookClock(msg) {
+  return isHookOrigin(msg.source) ||
+    (Boolean(msg[TRANSPORT_META]) && SINGLE_REPRESENTATIVE_SOURCES.has(msg.source))
+}
+
 // Which of `updates` represent a REAL status/task change vs the prior externalStatus snapshot.
 // Used to gate the moodEngine feed: a poll/heartbeat that re-delivers unchanged statuses (new ETag
 // from a cosmetic re-write) must not push repeated events into the sliding-window mood/teamPulse
@@ -250,6 +274,15 @@ export function changedUpdates(prevExt, updates) {
     const p = prev[u.agentId]
     return !p || p.status !== u.status || (p.task || '') !== (u.task || '')
   })
+}
+
+// True when replacing `pending` with `incoming` would skip a finished or blocked agent. The
+// daily ledgers and feed count those transitions, so such a message is applied, not overwritten.
+// (awaiting-approval is counted by neither, so it stays debounced.)
+const TERMINAL_STATUSES = new Set(['done', 'blocked'])
+function losesTerminalStatus(pending, incoming) {
+  return (pending.agents || []).some((a) => TERMINAL_STATUSES.has(a.status)
+    && !(incoming.agents || []).some((b) => b.role === a.role && b.status === a.status))
 }
 
 // A 'multi-session' payload is an AUTHORITATIVE full snapshot produced by scanAndMerge from
@@ -330,14 +363,23 @@ export function inferFromParams() {
 
   if (!command && !phase && !active) return null
 
-  return normalizeStatusMessage({
+  return fromBrowser(normalizeStatusMessage({
     type: 'office-vibe',
     agent: active || null,
     command: command || null,
     phase: phase || null,
     source: params.get('source') || null,
     workflow,
-  })
+  }))
+}
+
+// Source names that belong to local producers. A browser channel cannot prove it is one, and a
+// claimed hook source with a future _seq would get real hook updates dropped as stale.
+const PRODUCER_SOURCES = new Set(['claude-cli', 'codex-cli', 'gemini-cli', 'antigravity', 'multi-session', 'file-watcher'])
+
+function fromBrowser(msg, fallbackSource = 'external') {
+  if (msg && PRODUCER_SOURCES.has(msg.source)) msg.source = fallbackSource
+  return msg
 }
 
 // ─── postMessage listener (artifact/embedded) ──────────────────────────
@@ -350,7 +392,7 @@ function listenForStatusUpdates(callback) {
     const sameOrigin = event.origin === window.location.origin
     const fromParent = event.source === window.parent
     if (!sameOrigin && !fromParent) return
-    const msg = normalizeStatusMessage(event.data)
+    const msg = fromBrowser(normalizeStatusMessage(event.data))
     if (msg) callback(msg)
   }
   window.addEventListener('message', handler)
@@ -363,7 +405,7 @@ function listenBroadcastChannel(callback) {
   if (typeof BroadcastChannel === 'undefined') return () => {}
   const bc = new BroadcastChannel('agent-office')
   bc.onmessage = (e) => {
-    const msg = normalizeStatusMessage(e.data)
+    const msg = fromBrowser(normalizeStatusMessage(e.data))
     if (msg) callback(msg)
   }
   return () => bc.close()
@@ -405,7 +447,7 @@ function startPolling(callback, intervalMs = 2000) {
     const sig = _globalPayloadSig(copy)
     if (sig !== lastSig) {
       lastSig = sig
-      const msg = normalizeStatusMessage(copy)
+      const msg = fromBrowser(normalizeStatusMessage(copy))
       if (msg) callback(msg)
     }
   }, intervalMs)
@@ -441,8 +483,8 @@ export async function pollFileStatusOnce(fetchImpl, state, callback) {
 
   state.inFlight = true
   const transportContext = apiTransportContext(nextTransportGeneration())
-  const clearObservation = () => {
-    try { callback(null, transportContext) } catch {
+  const clearObservation = (failed = true) => {
+    try { callback(null, { ...transportContext, failed }) } catch {
       console.warn('[Office] Status polling callback failed', {
         operation: 'clear-observation',
         code: 'STATUS_OBSERVATION_CLEAR_CALLBACK_FAILED',
@@ -467,6 +509,7 @@ export async function pollFileStatusOnce(fetchImpl, state, callback) {
 
     state.consecutive404 = 0; state.skipTick = 0
     const prevEtag = state.lastEtag
+    const { lastBody: prevBody, lastSeq: prevSeq } = state
     state.lastEtag = resp.headers.get('ETag')
 
     let rawBody, data
@@ -481,7 +524,13 @@ export async function pollFileStatusOnce(fetchImpl, state, callback) {
       clearObservation()
       return { ok: false, parseError: true }
     }
-    if (!data) { clearObservation(); return { ok: true, empty: true } }
+    if (!data) {
+      // A confirmed empty scan: forget the last body so the same one counts as new again.
+      // Agents are left to their own expiry.
+      state.lastEtag = state.lastBody = state.lastSeq = null
+      clearObservation(false)
+      return { ok: true, empty: true }
+    }
     // Dedup: prefer ETag (server-authoritative), then raw body text (mirrors SSE wire-byte
     // dedup — guards against same-ms _seq collision when ETag is intermittently absent).
     const etagChanged = state.lastEtag && state.lastEtag !== prevEtag
@@ -492,8 +541,14 @@ export async function pollFileStatusOnce(fetchImpl, state, callback) {
     const msg = normalizeStatusMessage(data, transportContext)
     // Invoke callback OUTSIDE the main catch so store/rendering exceptions don't
     // masquerade as network failures and trip the consecutive404 backoff counter.
-    if (msg) { try { callback(msg, transportContext) } catch {} }
-    else clearObservation()
+    let accepted
+    if (msg) { try { accepted = callback(msg, transportContext) } catch {} }
+    else clearObservation(false)
+    if (accepted === false) {
+      // Not delivered: a kept ETag would answer the next poll with 304 and lose this state.
+      Object.assign(state, { lastEtag: prevEtag, lastBody: prevBody, lastSeq: prevSeq })
+      return { ok: true, rejected: true }
+    }
     return { ok: true, delivered: Boolean(msg) }
   } catch {
     clearObservation()
@@ -523,7 +578,7 @@ function startFilePolling(callback, baseIntervalMs = 1000, onProbe = null) {
   function schedulePoll() {
     if (stopped) return
     timer = setTimeout(async () => {
-      const result = await pollFileStatusOnce(fetch, pollingState, (m, context) => { if (!stopped) callback(m, context) })
+      const result = await pollFileStatusOnce(fetch, pollingState, (m, context) => (stopped ? undefined : callback(m, context)))
       if (!stopped && onProbe && result) onProbe(result)
       // Adaptive interval: double after 5 consecutive idle polls, reset on activity.
       // Idle = unchanged (304/dup/parse-error), active = delivered a new message.
@@ -670,8 +725,6 @@ function startSSEListening(callback, onProbe = null, onGiveUp = null, onOpen = n
 
     es.onerror = () => {
       clearTimeout(stabilityTimer)
-      const failureContext = apiTransportContext(nextTransportGeneration())
-      callback(null, failureContext)
       // Capture and null-out es before closing — onerror can fire multiple times
       // for the same connection; calling .close() on a nulled variable throws TypeError.
       const dead = es
@@ -755,7 +808,7 @@ export function buildHashStatusMessage(hash) {
 
 function listenHashChanges(callback) {
   function parseHash() {
-    return buildHashStatusMessage(window.location.hash)
+    return fromBrowser(buildHashStatusMessage(window.location.hash), 'hash-bridge')
   }
 
   // Check initial hash
@@ -792,6 +845,8 @@ export function startStatusIntegration(store) {
   let stalenessTimer = null
   let pendingMsg = null
   let latestTransportGeneration = 0
+  let acceptedGeneration = 0  // newest API body accepted; an older one is rejected whole
+  let sseLive = false
   let lastAppliedSeq = null  // cross-channel stale-drop: tracks highest numeric _seq applied
   let apiOwnedAgentIds = new Set()
   let apiRepresentation = null
@@ -801,7 +856,7 @@ export function startStatusIntegration(store) {
     // Only track numeric _seq from hook-origin sources as the high-water mark.
     // External sources (window global, hash-bridge, postMessage) have independent clocks
     // and would poison the guard if their _seq were treated as comparable to hook seqs.
-    if (msg._seq && /^\d+$/.test(String(msg._seq)) && isHookOrigin(msg.source) && !isAuthoritativeSnapshotSource(msg.source)) lastAppliedSeq = msg._seq
+    if (msg._seq && /^\d+$/.test(String(msg._seq)) && sharesHookClock(msg) && !isAuthoritativeSnapshotSource(msg.source)) lastAppliedSeq = msg._seq
     const s = store.getState()
     const transportMeta = msg[TRANSPORT_META]
     if (transportMeta) {
@@ -841,19 +896,22 @@ export function startStatusIntegration(store) {
       // Only known filesystem scan representations have snapshot ownership semantics.
       // Other API payloads (including POST-backed manual integrations) may be incremental.
       const isMultiSnapshot = msg.source === 'multi-session' && Number.isInteger(msg.sessionCount) && msg.sessionCount > 1
-      const isSingleFileSnapshot = ['codex-cli', 'claude-cli', 'file-watcher'].includes(msg.source)
+      const isSingleRepresentative = SINGLE_REPRESENTATIVE_SOURCES.has(msg.source)
+      const isSingleFileSnapshot = isSingleRepresentative ||
+        ['codex-cli', 'claude-cli', 'file-watcher'].includes(msg.source)
       const nextRepresentation = isMultiSnapshot ? 'multi' : isSingleFileSnapshot ? `single:${msg.source}` : null
       if (nextRepresentation) {
         const representationChanged = apiRepresentation !== null && apiRepresentation !== nextRepresentation
-        if (representationChanged) {
+        if (representationChanged || isSingleRepresentative) {
           // Bare roles and worktree~role IDs are different store identities. Retire the
-          // prior file-snapshot identities only at this representation boundary, never on
-          // each poll/SSE delivery. API/manual sources outside this allowlist are incremental.
+          // prior file-snapshot identities at a representation boundary, and on every
+          // single-representative delivery (the role itself can change there). Multi-role
+          // file payloads and API/manual sources outside this allowlist are incremental.
           for (const agentId of apiOwnedAgentIds) {
             if (!snapshotAgentIds.has(agentId)) s.clearExternalStatus?.(agentId)
           }
         }
-        if (isMultiSnapshot || representationChanged) {
+        if (isMultiSnapshot || representationChanged || isSingleRepresentative) {
           apiOwnedAgentIds = snapshotAgentIds
         } else {
           for (const agentId of snapshotAgentIds) apiOwnedAgentIds.add(agentId)
@@ -892,6 +950,8 @@ export function startStatusIntegration(store) {
         integrationSource: msg.source || 'external',
         hasWorkflow,
         workflow: msg.workflow ?? null,
+        sessionSlug: msg.sessionSlug,
+        oneRole: SINGLE_REPRESENTATIVE_SOURCES.has(msg.source),
       })
 
       // Feed mood engine ONLY for agents whose status/task ACTUALLY changed. A poll/heartbeat that
@@ -960,6 +1020,9 @@ export function startStatusIntegration(store) {
     if (torn) return
     const trustedTransport = transportContext?.[API_TRANSPORT] === true
     if (trustedTransport) {
+      // A failed GET says nothing new while the stream is delivering.
+      if (!msg && transportContext.failed && sseLive) return
+      if (msg && transportContext.generation < acceptedGeneration) return false
       latestTransportGeneration = Math.max(latestTransportGeneration, transportContext.generation)
       if (!msg) {
         if (transportContext.generation >= latestTransportGeneration) {
@@ -972,20 +1035,11 @@ export function startStatusIntegration(store) {
       // older pending or in-flight API receipt so it cannot resurrect that proof.
       latestTransportGeneration = Math.max(latestTransportGeneration, nextTransportGeneration())
       store.getState().setObservedActivity?.(null)
-      if (pendingMsg?.[TRANSPORT_META]) {
-        delete pendingMsg[TRANSPORT_META]
-        delete pendingMsg.observedActivity
-      }
+      // The pending message keeps its transport meta (ownership and clock still apply);
+      // the generation bump above already stops its proof from being restored.
+      if (pendingMsg?.[TRANSPORT_META]) delete pendingMsg.observedActivity
     }
     if (!msg) return
-    const incomingTransportMeta = msg[TRANSPORT_META]
-    const pendingTransportMeta = pendingMsg?.[TRANSPORT_META]
-    // Preserve a newer API observation already waiting in the debounce slot. A poll
-    // can have started before an SSE delivery and finish after it; multi-session
-    // snapshots intentionally permit decreasing _seq, so seq ordering cannot protect
-    // this pending proof from being evicted.
-    if (incomingTransportMeta && pendingTransportMeta &&
-      incomingTransportMeta.generation < pendingTransportMeta.generation) return
     // Drop cross-channel stale deliveries. Compare against both lastAppliedSeq (already
     // committed to the store) AND pendingMsg._seq (queued but not yet applied). Without
     // the pendingMsg check, a burst of 3 messages in the 150ms window lets a stale
@@ -994,7 +1048,7 @@ export function startStatusIntegration(store) {
     // Stale-drop only applies to hook-origin messages — they share the same clock.
     // External channels (postMessage, BroadcastChannel, window global, URL hash) have
     // independent clocks and must not be stale-dropped against or used to stale-drop hooks.
-    const hookOriginMsg = isHookOrigin(msg.source)
+    const hookOriginMsg = sharesHookClock(msg)
     if (isNumericSeq(msg._seq) && hookOriginMsg) {
       // Clock-skew tolerance: if the incoming seq is more than 5 minutes behind the
       // high-water mark, treat it as a clock reset (NTP large correction, manual change,
@@ -1008,7 +1062,7 @@ export function startStatusIntegration(store) {
           // may be newer than the skew-tripping message (e.g. hook A queued, straggler B
           // trips the reset). Discarding A silently would be a lost update. Apply it now
           // so the office reflects A's state, then accept B as the new pending.
-          if (pendingMsg && isHookOrigin(pendingMsg.source)) {
+          if (pendingMsg && sharesHookClock(pendingMsg)) {
             if (debounceTimer) { clearTimeout(debounceTimer); debounceTimer = null }
             applyMessage(pendingMsg)
           }
@@ -1023,12 +1077,14 @@ export function startStatusIntegration(store) {
       }
       // Only compare against a hook-origin pendingMsg: a non-hook-origin pending (e.g.
       // window global with an independent clock) must not evict a legitimate hook message.
-      if (pendingMsg && isHookOrigin(pendingMsg.source) && isNumericSeq(pendingMsg._seq) && Number(msg._seq) < Number(pendingMsg._seq) && !isAuthoritativeSnapshotSource(msg.source)) return
+      if (pendingMsg && sharesHookClock(pendingMsg) && isNumericSeq(pendingMsg._seq) && Number(msg._seq) < Number(pendingMsg._seq) && !isAuthoritativeSnapshotSource(msg.source)) return
     }
     // Passive/non-hook-origin messages must not evict a queued hook-origin message from the
     // debounce slot: a hash-change within the 150ms window would otherwise
     // discard a fresher SSE/file-poll delivery whose seq comparison block was skipped.
-    if (!hookOriginMsg && pendingMsg && isHookOrigin(pendingMsg.source) && isNumericSeq(pendingMsg._seq)) return
+    if (!hookOriginMsg && pendingMsg && sharesHookClock(pendingMsg) && isNumericSeq(pendingMsg._seq)) return false
+    if (trustedTransport) acceptedGeneration = transportContext.generation
+    if (pendingMsg && losesTerminalStatus(pendingMsg, msg)) applyMessage(pendingMsg)
     pendingMsg = msg
     if (debounceTimer) clearTimeout(debounceTimer)
     debounceTimer = setTimeout(() => {
@@ -1064,11 +1120,14 @@ export function startStatusIntegration(store) {
   // failed) — offline still fires correctly when both channels are actually down.
   function handleSSEProbe(result) {
     if (torn || result.skipped) return
+    sseLive = Boolean(result.ok)
     if (result.ok) {
       store.getState().markIntegrationProbe({ ok: true })
       return
     }
     if (polling.active && pollProbeOk === true) return
+    // Both channels are failing: drop the proof, including one still in flight.
+    handleIncoming(null, apiTransportContext(nextTransportGeneration()))
     store.getState().markIntegrationProbe({ ok: false })
   }
 
@@ -1211,6 +1270,7 @@ export function startStatusIntegration(store) {
 
   function handleSSEOpen() {
     if (torn) return
+    sseLive = true
     startHeartbeatPolling()
   }
 

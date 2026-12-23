@@ -40,12 +40,13 @@ const glowWrap = (html, v) => html.includes(`<g opacity="${v}" data-off-hours-gl
 beforeEach(() => { fakeState = null })
 
 describe('flag off equals baseline (hard constraint)', () => {
-  it('is independent of weekday, calm mode and work evidence — for night, weekend and day', () => {
+  it('is independent of weekday and calm mode — for night, weekend and day', () => {
     for (const hour of [3, 12, 23]) { // night, clear day, late night
-      const ref = render({ hour, experienceFlags: FLAGS_OFF, weekday: 3, officeCalm: { mode: 'unknown', eligibleSince: null } })
-      for (const weekday of [0, 6]) {
-        for (const mode of ['quiet', 'active']) {
-          for (const externalStatus of [{}, FRESH()]) {
+      let ref
+      for (const externalStatus of [FRESH(), {}]) { // work evidence moves only the OVERTIME chip
+        ref = render({ hour, experienceFlags: FLAGS_OFF, weekday: 3, officeCalm: { mode: 'unknown', eligibleSince: null }, externalStatus })
+        for (const weekday of [0, 6]) {
+          for (const mode of ['quiet', 'active']) {
             expect(render({ hour, experienceFlags: FLAGS_OFF, weekday, officeCalm: { mode, eligibleSince: 0 }, externalStatus }))
               .toBe(ref)
           }
@@ -59,9 +60,12 @@ describe('flag off equals baseline (hard constraint)', () => {
       expect(ref).not.toContain('blind-clip-')
     }
   }, 120_000)
-  it('keeps today\'s hour-only OVERTIME chip when the flag is off, even with no work', () => {
-    expect(hasOvertime(render({ hour: 23, experienceFlags: FLAGS_OFF, externalStatus: {} }))).toBe(true)
-    expect(hasOvertime(render({ hour: 21, experienceFlags: FLAGS_OFF }))).toBe(false)
+  it('flag off: the OVERTIME chip needs hour >= 22 AND fresh work too (avo-201 amendment)', () => {
+    const off = (over) => hasOvertime(render({ hour: 23, experienceFlags: FLAGS_OFF, ...over }))
+    expect(off({ externalStatus: {} })).toBe(false)
+    expect(off({ externalStatus: { a: { status: 'blocked', expiresAt: Date.now() + 60_000 } } })).toBe(false)
+    expect(off({ externalStatus: FRESH() })).toBe(true)
+    expect(off({ hour: 21, externalStatus: FRESH() })).toBe(false)
   })
   it('a missing flag object behaves as off', () => {
     expect(count(render({ experienceFlags: undefined }), BLIND)).toBe(0)

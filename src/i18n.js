@@ -5,7 +5,7 @@
 //   t('bubbles.typing')         → ["hmm...", ...] (array)
 //   locale()                    → "en" | "zh-TW"
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useSyncExternalStore } from 'react'
 import en from './locales/en.json'
 import zhTW from './locales/zh-TW.json'
 import { rng } from './systems/rng.js'
@@ -32,6 +32,71 @@ let currentLang = detectLang()
 let currentLocale = LOCALES[currentLang] || en
 let listeners = []
 
+// The hooks read the language from the server, so a choice it did not store is told apart (R6).
+const SAVE_TIMEOUT_MS = 10_000
+const NO_LANG_API = [404, 405, 501] // a static host: there is nothing to save to
+let queuedLang = null
+let sending = false
+let saveFailed = false
+let saveListeners = []
+
+export function langSaveFailed() { return saveFailed }
+export function onLangSaveChange(fn) {
+  saveListeners.push(fn)
+  return () => { saveListeners = saveListeners.filter(f => f !== fn) }
+}
+function setSaveFailed(failed) {
+  if (failed === saveFailed) return
+  saveFailed = failed
+  saveListeners.forEach(fn => fn(failed))
+}
+
+function postLang(lang, signal) {
+  // keepalive: a reload or close right after the switch must not cancel the save.
+  return fetch('/api/lang', { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: lang, keepalive: true, signal })
+}
+
+// One request at a time, and only the newest choice next: the server ends on the last switch,
+// and an answer to an older choice never touches the notice.
+async function sendQueuedLang() {
+  sending = true
+  while (queuedLang) {
+    const lang = queuedLang
+    queuedLang = null
+    const abort = new AbortController()
+    const timer = setTimeout(() => abort.abort(), SAVE_TIMEOUT_MS) // a hung request must not block the queue
+    let failed
+    try {
+      const res = await postLang(lang, abort.signal)
+      if (NO_LANG_API.includes(res.status)) continue
+      failed = !res.ok
+      if (failed) console.warn('[Office] Language not saved for hooks: HTTP', res.status)
+    } catch (err) {
+      failed = true
+      console.warn('[Office] Failed to persist language preference:', err)
+    } finally {
+      clearTimeout(timer)
+    }
+    if (!queuedLang) setSaveFailed(failed)
+  }
+  sending = false
+}
+
+// ~/.claude/office-lang, via the server. A file:// page has no server.
+function persistLang(lang) {
+  if (window.location?.protocol === 'file:') return
+  queuedLang = lang
+  if (!sending) sendQueuedLang()
+}
+
+// A page closed while a choice still waits its turn sends it on the way out.
+if (typeof window !== 'undefined') {
+  window.addEventListener?.('pagehide', () => {
+    if (!queuedLang) return
+    postLang(queuedLang).catch((err) => console.warn('[Office] Failed to persist language preference:', err))
+  })
+}
+
 export function locale() { return currentLang }
 export function availableLocales() { return Object.keys(LOCALES) }
 
@@ -42,8 +107,7 @@ export function setLocale(lang) {
   if (typeof window !== 'undefined') {
     safeSet('office-lang', lang)
     document.documentElement.lang = lang
-    // Persist to ~/.claude/office-lang so hooks can read it
-    fetch('/api/lang', { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: lang }).catch((err) => console.warn('[Office] Failed to persist language preference:', err))
+    persistLang(lang)
   }
   listeners.forEach(fn => fn(lang))
 }
@@ -58,6 +122,11 @@ export function useLocale() {
   const [lang, setLang] = useState(currentLang)
   useEffect(() => onLocaleChange(setLang), [])
   return lang
+}
+
+// React hook: true while the last language choice is not stored for the hooks
+export function useLangSaveFailed() {
+  return useSyncExternalStore(onLangSaveChange, langSaveFailed, langSaveFailed)
 }
 
 // Get a nested value by dot path: t('bubbles.typing') → array
@@ -104,7 +173,7 @@ export function charName(charId) {
 const BRANCH_NAME_CAP = 16
 const BRANCH_TAIL = 6
 // Cut in the middle: long branches often differ only at the end. Counts code points.
-function shortBranch(branch) {
+export function shortBranch(branch) {
   const chars = Array.from(branch)
   if (chars.length <= BRANCH_NAME_CAP) return branch
   return `${chars.slice(0, BRANCH_NAME_CAP - 1 - BRANCH_TAIL).join('')}…${chars.slice(-BRANCH_TAIL).join('')}`

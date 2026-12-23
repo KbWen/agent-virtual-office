@@ -24,6 +24,9 @@ events.
   `~/.claude/office-hook-capture.jsonl` BEFORE processing. Fully try/catch'd; zero cost and zero
   behavior change when the marker is absent (drift guards + suite stay byte-green); capture
   failures never affect processing. Documented in the hook header + README.
+  An event over 8 MiB is appended with its long strings clipped, and not at all if that is still
+  over 8 MiB; the log is owner-only on POSIX (changed 2026-12-23: bounded input and private files,
+  see `hook-robustness-privacy.md`).
 - **AC-2 Sanitizer** `scripts/sanitize-hook-capture.mjs`: converts a capture .jsonl into
   shape-preserving fixtures — keeps structure, key names, enum-ish fields (`hook_event_name`,
   `tool_name`, `permission_mode`, booleans, numbers as representative literals); REDACTS

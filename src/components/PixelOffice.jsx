@@ -12,9 +12,10 @@ import { startWorkflowHandoffs } from '../inference/workflowHandoff'
 import { juiceForEvent } from '../systems/eventJuice'
 import { gateWaiting, GATE_SHEET_CAP } from '../systems/reviewGate'
 import { themeOverlay, cappedThemeOpacity } from '../systems/theme'
-import { SCENE, SIGNS } from '../systems/officePalette'
+import { SCENE, SIGNS, DESK_INKS } from '../systems/officePalette'
 import { eventName, agentDisplayName, t, useLocale } from '../i18n'
 import { fitBubbleText } from './BehaviorBubble.jsx'
+import { FirstRunHint } from './FirstRunHint.jsx'
 import AgentCharacter from './AgentCharacter'
 import PairLinkOverlay from './PairLink'
 import HelperHuddles from './HelperHuddle'
@@ -22,9 +23,13 @@ import OfficePet from './OfficePet'
 import NarrowRoster from './NarrowRoster'
 import AgentInspector from './AgentInspector'
 import OneShotSmil from './OneShotSmil.jsx'
+import SceneAction from './SceneAction.jsx'
 import ScenePaperStar from './ScenePaperStar.jsx'
 import ScenePostcard from './ScenePostcard.jsx'
 import CozyCardPreview from './CozyCardPreview.jsx'
+import ErrorBoundary from './ErrorBoundary'
+import { overlayFallback } from './OverlayNotice.jsx'
+import { findInspectorOpener } from './inspectorFocus'
 import { captureSceneCardInput } from '../systems/sceneCozy.js'
 import { VISITOR_FEET_OFFSET, VISITOR_STOPS, buildVisitorRoute, measureRoute, sampleRoute, visitorDepthIndex } from '../systems/visitorRoutes.js'
 import {
@@ -175,33 +180,11 @@ function FlyingDocuments() {
   })
 }
 
-function WhiteboardAnimation() {
-  const activeEvent = useOfficeStore(useShallow((s) => s.activeEvent))
-  const [progress, setProgress] = React.useState(0)
-  const rafRef = React.useRef(null)
-  const startRef = React.useRef(null)
+// The wall whiteboard's bounds: the board and everything drawn on it derive from these.
+export const WHITEBOARD = Object.freeze({ x: 535, y: 300, w: 55, h: 40 })
 
-  const isEureka = activeEvent?.id === 'eureka'
-
-  React.useEffect(() => {
-    if (!isEureka) {
-      setProgress(0)
-      return
-    }
-    startRef.current = null
-    const animate = (timestamp) => {
-      if (!startRef.current) startRef.current = timestamp
-      const t = Math.min(1, (timestamp - startRef.current) / 3000)
-      setProgress(t)
-      if (t < 1) rafRef.current = requestAnimationFrame(animate)
-    }
-    rafRef.current = requestAnimationFrame(animate)
-    return () => { if (rafRef.current) cancelAnimationFrame(rafRef.current) }
-  }, [isEureka])
-
-  if (!isEureka || progress === 0) return null
-
-  const bx = 537, by = 282
+export function EurekaStrokes({ progress }) {
+  const bx = WHITEBOARD.x + 2, by = WHITEBOARD.y
   const line1Len = 40
   const line2Len = 35
   const line3Len = 25
@@ -244,13 +227,44 @@ function WhiteboardAnimation() {
   )
 }
 
+export function WhiteboardAnimation() {
+  const activeEvent = useOfficeStore(useShallow((s) => s.activeEvent))
+  const [progress, setProgress] = React.useState(0)
+  const rafRef = React.useRef(null)
+  const startRef = React.useRef(null)
+
+  // Reduced motion: no drawing at all, like the rest of the event juice; the bubbles carry the beat.
+  const reducedMotion = useOfficeStore((s) => s.reducedMotion)
+  const isEureka = activeEvent?.id === 'eureka' && !reducedMotion
+
+  React.useEffect(() => {
+    if (!isEureka) {
+      setProgress(0)
+      return
+    }
+    startRef.current = null
+    const animate = (timestamp) => {
+      if (!startRef.current) startRef.current = timestamp
+      const t = Math.min(1, (timestamp - startRef.current) / 3000)
+      setProgress(t)
+      if (t < 1) rafRef.current = requestAnimationFrame(animate)
+    }
+    rafRef.current = requestAnimationFrame(animate)
+    return () => { if (rafRef.current) cancelAnimationFrame(rafRef.current) }
+  }, [isEureka])
+
+  if (!isEureka || progress === 0) return null
+
+  return <EurekaStrokes progress={progress} />
+}
+
 // AVO-136 — event juice overlay. One-shot, capped particle bursts for RARE meaningful events only,
 // rendered BENEATH no status element (it's a pointer-events-none cosmetic layer above the floor but
 // it never occludes a ring/badge — particles are tiny ✦ that fade). `juiceForEvent` returns null
 // under reduced-motion (motion fully disabled — the event's bubbles/behaviors still convey it) and
 // for any non-juiced event, so this renders nothing at rest. Particles are keyed by event id so a
 // NEW event remounts them (CSS animation replays once); within one event they don't re-fire.
-function EventJuice() {
+export function EventJuice() {
   const activeEvent = useOfficeStore(useShallow((s) => s.activeEvent))
   const reducedMotion = useOfficeStore((s) => s.reducedMotion)
   const juice = juiceForEvent(activeEvent?.id, { reducedMotion })
@@ -270,16 +284,17 @@ function EventJuice() {
       </g>
     )
   }
-  // eureka: a small ✦ sparkle ring near the whiteboard (matches WhiteboardAnimation at 537,282).
-  const bx = 537, by = 282
+  // eureka: a small ✦ sparkle ring on the whiteboard.
+  const cx = WHITEBOARD.x + WHITEBOARD.w / 2, cy = WHITEBOARD.y + WHITEBOARD.h / 2 + 3
   return (
     <g pointerEvents="none" aria-hidden="true">
       {Array.from({ length: juice.count }).map((_, i) => {
         const ang = (i / juice.count) * Math.PI * 2
         return (
-          <text key={`${ek}-${i}`} x={bx + 35 + Math.cos(ang) * 15} y={by + 10 + Math.sin(ang) * 12}
+          <text key={`${ek}-${i}`} x={cx + Math.cos(ang) * 15} y={cy + Math.sin(ang) * 12}
             fontSize="8" fill="#F5C842" textAnchor="middle"
-            style={{ animation: `office-sparkle ${juice.durationMs}ms ease-out ${i * 70}ms both` }}>✦</text>
+            // fill-box: without it SVG scales around the scene origin and the mark flies off the board.
+            style={{ animation: `office-sparkle ${juice.durationMs}ms ease-out ${i * 70}ms both`, transformBox: 'fill-box', transformOrigin: 'center' }}>✦</text>
         )
       })}
     </g>
@@ -350,6 +365,7 @@ function GateWaitingTray() {
     return gateWaiting(s.agents, s.activeWorkflow)
   }, [gateSig])
   React.useEffect(() => { if (count === 0 && open) setOpen(false) }, [count, open])
+  const sceneScale = useOfficeStore((s) => s.sceneScale)
   if (count === 0) return null
   const ax = 116, ay = 70   // near WAYPOINTS.gate {100,80}, offset clear of the Gatekeeper sprite
   const sheets = Math.min(count, GATE_SHEET_CAP)
@@ -368,6 +384,8 @@ function GateWaitingTray() {
     }
   }
   const trayHeight = trayY - 5
+  // Invisible hit square, 24 CSS px down to a 0.6 scale. It grows right and up, away from the Gatekeeper.
+  const hit = Math.max(24, Math.min(40, 24 / (sceneScale > 0 ? sceneScale : 1)))
   return (
     <g>
       <g style={{ cursor: 'pointer', ...(reducedMotion ? {} : { animation: 'pet-pop 0.15s ease-out' }) }}
@@ -375,6 +393,7 @@ function GateWaitingTray() {
         role="button" tabIndex={0}
         onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpen((v) => !v) } }}
         aria-label={t('aria.gateWaiting', '{0} waiting on you — click for details').replace('{0}', String(count))}>
+        <rect data-gate-hit="1" x={ax - 1} y={ay + 14 - hit} width={hit} height={hit} fill="transparent" />
         <rect x={ax} y={ay + 8} width={16} height={3} rx={1} fill="#8a6d4a" opacity={0.85} />
         {Array.from({ length: sheets }).map((_, i) => (
           <rect key={i} x={ax + 2 + i * 0.7} y={ay + 6 - i * 2} width={11} height={5} rx={0.5}
@@ -422,8 +441,13 @@ function ClockWidget({ x, y, r }) {
 // furniture colliders) and walked at constant speed. `pos` is the FEET point; the sprite is
 // drawn VISITOR_FEET_OFFSET above it so its shadow sits on the route. `onFeetY` lets the
 // parent depth-sort the visitor among employees.
+// Reduced motion: the visitor stands at one stop of its route (mid aisle / lounge table).
+const VISITOR_REST = { boss: VISITOR_STOPS.boss[1], dog: VISITOR_STOPS.dog[4] }
+
 function useVisitorWalk(role, durationMs, onFeetY) {
+  const reducedMotion = useOfficeStore((s) => s.reducedMotion)
   const measured = React.useMemo(() => measureRoute(buildVisitorRoute(VISITOR_STOPS[role])), [role])
+  const rest = React.useMemo(() => ({ ...VISITOR_REST[role], dx: 1 }), [role])
   const [pos, setPos] = React.useState(() => sampleRoute(measured, 0))
   // Start time lives in a ref: when the parent re-orders this keyed visitor for depth, React 19
   // dev StrictMode re-runs effects on the move (same trap AgentCharacter documents); a local
@@ -435,9 +459,10 @@ function useVisitorWalk(role, durationMs, onFeetY) {
   React.useLayoutEffect(() => {
     if (spawnReportedRef.current) return
     spawnReportedRef.current = true
-    onFeetY?.(sampleRoute(measured, 0).y)
-  }, [measured, onFeetY])
+    onFeetY?.(reducedMotion ? rest.y : sampleRoute(measured, 0).y)
+  }, [measured, onFeetY, reducedMotion, rest])
   React.useEffect(() => {
+    if (reducedMotion) { onFeetY?.(rest.y); return undefined }
     let raf = null
     const animate = (timestamp) => {
       if (startRef.current === null) startRef.current = timestamp
@@ -449,8 +474,8 @@ function useVisitorWalk(role, durationMs, onFeetY) {
     }
     raf = requestAnimationFrame(animate)
     return () => cancelAnimationFrame(raf)
-  }, [measured, durationMs, onFeetY])
-  return pos
+  }, [measured, durationMs, onFeetY, reducedMotion, rest])
+  return reducedMotion ? rest : pos
 }
 
 // ─── Boss character that walks through during boss-visit event ─────────
@@ -486,6 +511,7 @@ function WalkingBoss({ onFeetY }) {
 
 // ─── Dog that runs around during dog-visit event ──────────────────────
 function OfficeDog({ onFeetY }) {
+  const still = useOfficeStore((s) => s.reducedMotion)
   const pos = useVisitorWalk('dog', 18000, onFeetY)
   const flip = pos.dx < 0 ? ' scale(-1, 1)' : ''
 
@@ -504,15 +530,15 @@ function OfficeDog({ onFeetY }) {
       <circle cx={12} cy={-2} r={1} fill="#333" />
       {/* Tail (wagging) */}
       <line x1={-7} y1={-2} x2={-12} y2={-6} stroke="#C8964E" strokeWidth="2" strokeLinecap="round">
-        <animateTransform attributeName="transform" type="rotate"
-          values="-10 -7 -2;10 -7 -2;-10 -7 -2" dur="0.4s" repeatCount="indefinite" />
+        {!still && <animateTransform attributeName="transform" type="rotate"
+          values="-10 -7 -2;10 -7 -2;-10 -7 -2" dur="0.4s" repeatCount="indefinite" />}
       </line>
       {/* Legs (bouncing) */}
       <line x1={-4} y1={4} x2={-5} y2={8} stroke="#A07838" strokeWidth="1.5" strokeLinecap="round">
-        <animate attributeName="y2" values="8;6;8" dur="0.3s" repeatCount="indefinite" />
+        {!still && <animate attributeName="y2" values="8;6;8" dur="0.3s" repeatCount="indefinite" />}
       </line>
       <line x1={4} y1={4} x2={5} y2={8} stroke="#A07838" strokeWidth="1.5" strokeLinecap="round">
-        <animate attributeName="y2" values="6;8;6" dur="0.3s" repeatCount="indefinite" />
+        {!still && <animate attributeName="y2" values="6;8;6" dur="0.3s" repeatCount="indefinite" />}
       </line>
     </g>
   )
@@ -553,7 +579,7 @@ const PersonalDesk = React.memo(function PersonalDesk({ x, y, label, color, vari
     <g>
       {/* Desk label (character name) — POINT 2: counter-scaled so "whose desk" stays legible
           when shrunk (esp. at idle, when the floating name tag is hidden). */}
-      <ScaledText x={x} y={y - H / 2 - 4} scale={labelScale} textAnchor="middle" fontSize="6" fill={color} fontFamily="monospace" fontWeight="bold" opacity="0.7">{label}</ScaledText>
+      <ScaledText x={x} y={y - H / 2 - 4} scale={labelScale} textAnchor="middle" fontSize="6" fill={color} fontFamily="monospace" fontWeight="bold">{label}</ScaledText>
 
       {/* Chair */}
       <rect x={x - 10} y={y + H / 2 + 2} width={20} height={14} rx={7} fill="#444" opacity="0.6" />
@@ -618,11 +644,13 @@ const PersonalDesk = React.memo(function PersonalDesk({ x, y, label, color, vari
       {variant === 'ops' && (
         <g>
           {/* Big red deploy button */}
-          <g style={{ cursor: 'pointer' }} onClick={(e) => { e.stopPropagation(); onDeployClick?.() }}>
+          <SceneAction name="deploy" labelKey="aria.deployAria" fallback="Press the office deploy button (animation only, deploys nothing)"
+            onActivate={(e) => { e.stopPropagation(); onDeployClick?.() }}>
+            <circle cx={x + 20} cy={y + 4} r={11} fill="transparent" />
             <circle cx={x + 20} cy={y + 4} r={7} fill="#CC3333" stroke="#AA2222" strokeWidth="1" />
             <circle cx={x + 20} cy={y + 3} r={5} fill="#E24B4A" />
             <text x={x + 20} y={y + 5} textAnchor="middle" fontSize="3.5" fill="white" fontFamily="monospace" fontWeight="bold">GO</text>
-          </g>
+          </SceneAction>
           {/* Terminal */}
           <rect x={x - 28} y={y - 2} width={12} height={8} rx={1} fill="#1a1a1a" />
           <line x1={x - 26} y1={y + 1} x2={x - 20} y2={y + 1} stroke="#0f0" strokeWidth="0.6" opacity="0.8" />
@@ -695,7 +723,7 @@ const PersonalDesk = React.memo(function PersonalDesk({ x, y, label, color, vari
 // only prop is `hour` — its ~20-element SVG tree changes solely when `hour` crosses the
 // 6/19 day-night boundary. Memo skips the rebuild on the 59 of 60 minute-ticks per hour
 // where `hour` is unchanged.
-const NightSky = React.memo(function NightSky({ hour }) {
+const NightSky = React.memo(function NightSky({ hour, still = false }) {
   if (hour >= 6 && hour < 19) return null
 
   return (
@@ -710,14 +738,14 @@ const NightSky = React.memo(function NightSky({ hour }) {
         <rect x={74} y={16} width={40} height={24} rx={1} />
       </clipPath>
       <g clipPath="url(#window-clip-entrance)">
-        <circle cx={35} cy={22} r={0.7} fill="#FFF" opacity="0.5">
-          <animate attributeName="opacity" values="0.5;0.2;0.5" dur="2.3s" repeatCount="indefinite" />
+        <circle cx={35} cy={22} r={0.7} fill="#FFF" opacity={still ? 0.35 : 0.5}>
+          {!still && <animate attributeName="opacity" values="0.5;0.2;0.5" dur="2.3s" repeatCount="indefinite" />}
         </circle>
-        <circle cx={50} cy={28} r={0.5} fill="#FFF" opacity="0.4">
-          <animate attributeName="opacity" values="0.4;0.1;0.4" dur="2.8s" repeatCount="indefinite" />
+        <circle cx={50} cy={28} r={0.5} fill="#FFF" opacity={still ? 0.25 : 0.4}>
+          {!still && <animate attributeName="opacity" values="0.4;0.1;0.4" dur="2.8s" repeatCount="indefinite" />}
         </circle>
-        <circle cx={88} cy={24} r={0.8} fill="#FFF" opacity="0.6">
-          <animate attributeName="opacity" values="0.6;0.2;0.6" dur="1.9s" repeatCount="indefinite" />
+        <circle cx={88} cy={24} r={0.8} fill="#FFF" opacity={still ? 0.4 : 0.6}>
+          {!still && <animate attributeName="opacity" values="0.6;0.2;0.6" dur="1.9s" repeatCount="indefinite" />}
         </circle>
       </g>
     </g>
@@ -726,13 +754,13 @@ const NightSky = React.memo(function NightSky({ hour }) {
 
 // Static desk positions matching WAYPOINTS — defined outside component to avoid re-creation
 const DESK_DATA = [
-  { id: 'pm',   x: 140, y: 240, label: 'PM',     color: '#378ADD', variant: 'pm' },
-  { id: 'arch', x: 260, y: 240, label: 'Arch',    color: '#7F77DD', variant: 'arch' },
-  { id: 'qa',   x: 400, y: 220, label: 'QA',      color: '#BA7517', variant: 'qa' },
-  { id: 'res',  x: 520, y: 220, label: 'Research', color: '#5DCAA5', variant: 'res' },
-  { id: 'dev',      x: 340, y: 340, label: 'Dev',      color: '#1D9E75', variant: 'dev' },
-  { id: 'ops',      x: 460, y: 340, label: 'Ops',      color: '#D85A30', variant: 'ops' },
-  { id: 'designer', x: 140, y: 360, label: 'Design',   color: '#E8688A', variant: 'designer' },
+  { id: 'pm',   x: 140, y: 240, label: 'PM',     color: DESK_INKS.pm, variant: 'pm' },
+  { id: 'arch', x: 260, y: 240, label: 'Arch',    color: DESK_INKS.arch, variant: 'arch' },
+  { id: 'qa',   x: 400, y: 220, label: 'QA',      color: DESK_INKS.qa, variant: 'qa' },
+  { id: 'res',  x: 520, y: 220, label: 'Research', color: DESK_INKS.res, variant: 'res' },
+  { id: 'dev',      x: 340, y: 340, label: 'Dev',      color: DESK_INKS.dev, variant: 'dev' },
+  { id: 'ops',      x: 460, y: 340, label: 'Ops',      color: DESK_INKS.ops, variant: 'ops' },
+  { id: 'designer', x: 140, y: 360, label: 'Design',   color: DESK_INKS.designer, variant: 'designer' },
 ]
 const DESK_IDS = DESK_DATA.map(({ id }) => id)
 
@@ -817,9 +845,10 @@ function CoffeeCorner() {
   }, [])
 
   return (
-    <g style={{ cursor: 'pointer' }} onClick={onClick}>
+    <SceneAction name="coffee" labelKey="aria.coffeeAria" fallback="Call a coffee break at the coffee machine" onActivate={onClick}>
+      <rect x={16} y={442} width={26} height={32} fill="transparent" />
       <CoffeeMachine x={20} y={445} busy={busyKey > 0} busyKey={busyKey} reducedMotion={reducedMotion} />
-    </g>
+    </SceneAction>
   )
 }
 
@@ -834,54 +863,20 @@ function FramedArt({ x, y, w = 24, h = 16, hue = '#8888AA', o = 1 }) {
   )
 }
 
-// First-run hint (AVO-243): the same box, with lines that say why the office is empty.
-const HINT_LINE_MAX = 304  // the 318-unit inner box less a 7-unit margin on each side
-
-let hintMeasureCtx = null
-function measureHintLine(s) {
-  if (typeof document !== 'undefined' && hintMeasureCtx === null) {
-    hintMeasureCtx = document.createElement('canvas').getContext('2d') || false
-    if (hintMeasureCtx) hintMeasureCtx.font = '8px monospace'  // the second line's own font
-  }
-  if (hintMeasureCtx) return hintMeasureCtx.measureText(s).width
-  let w = 0
-  for (const ch of s) w += ch.codePointAt(0) > 0x2e7f ? 8 : 4.8
-  return w
+// Optional overlays fail on their own; the office, status and attention bar stay up.
+function ContainedPet() {
+  const officePet = useOfficeStore((s) => s.officePet)
+  return <ErrorBoundary fallback={null} resetKey={officePet}><OfficePet /></ErrorBoundary>
 }
 
-function connectionHintLines(health, measure) {
-  if (health?.skipped?.otherProject > 0) {
-    // The count is of recent status files, which may be from a session that has since ended,
-    // so the line speaks of signals, not of activity.
-    const title = t('hint.otherFolder', 'Agent signals are coming from another folder')
-    if (!health.watching) return [title, t('hint.otherFolderUnnamed', 'This office watches a different folder')]
-    const line = t('hint.otherFolderWatching', 'This office watches: {0}')
-    const name = fitBubbleText(health.watching, HINT_LINE_MAX - measure(line.replace('{0}', '')), measure)
-    return [title, line.replace('{0}', () => name)]
-  }
-  if (health?.skipped?.futureClock > 0) {
-    return [
-      t('hint.clockAhead', "A session's clock is ahead of this computer"),
-      t('hint.clockAheadDetail', 'Its status is hidden until the clocks agree'),
-    ]
-  }
-  return [t('hint.noConnection'), t('hint.noConnectionCommand', 'npx github:KbWen/agent-virtual-office setup')]
-}
-
-export function ConnectionHint({ health, offline = false, reducedMotion, measure = measureHintLine }) {
-  const [title, detail] = connectionHintLines(offline ? null : health, measure)
-  return (
-    <g className={reducedMotion ? '' : 'animate-pulse'} pointerEvents="none" data-connection-hint="1">
-      <rect x="240" y="14" width="320" height="40" rx="9" fill="#241d15" opacity="0.68" />
-      <rect x="241" y="15" width="318" height="38" rx="8" fill="none" stroke="#f3ead0" strokeOpacity="0.28" />
-      <text x="400" y="30" textAnchor="middle" fontSize="9.5" fill="#fff6dc" fontFamily="monospace" fontWeight="bold">
-        {title}
-      </text>
-      <text x="400" y="43" textAnchor="middle" fontSize="8" fill="#ead9a6" fontFamily="monospace">
-        {detail}
-      </text>
-    </g>
-  )
+function ContainedInspector() {
+  const selectedAgent = useOfficeStore((s) => s.selectedAgent)
+  const clearSelectedAgent = useOfficeStore((s) => s.clearSelectedAgent)
+  const fallback = selectedAgent ? overlayFallback({
+    titleKey: 'errors.inspectorFailed', title: 'The agent inspector could not be shown',
+    onClose: clearSelectedAgent, opener: () => findInspectorOpener(document, selectedAgent), userOpened: true,
+  }) : null
+  return <ErrorBoundary fallback={fallback} resetKey={selectedAgent}><AgentInspector /></ErrorBoundary>
 }
 
 export default function PixelOffice({ animationQuality = 'full', mode = 'full' }) {
@@ -1024,7 +1019,7 @@ export default function PixelOffice({ animationQuality = 'full', mode = 'full' }
   const weekday = useOfficeStore((s) => s.weekday)
   const calmMode = useOfficeStore((s) => s.officeCalm?.mode)
   const offHoursEnabled = useOfficeStore((s) => s.experienceFlags?.offHoursEnabled === true)
-  const freshWork = useOfficeStore((s) => offHoursEnabled && hasFreshExplicitWork(s.externalStatus))
+  const freshWork = useOfficeStore((s) => hasFreshExplicitWork(s.externalStatus))
   // High contrast removes the treatment as soon as the preference changes, not at the next render.
   const [contrastMore, setContrastMore] = useState(() => typeof window !== 'undefined'
     && !!window.matchMedia?.('(prefers-contrast: more)')?.matches)
@@ -1039,8 +1034,8 @@ export default function PixelOffice({ animationQuality = 'full', mode = 'full' }
   const { blindFraction, glowScale } = getOffHoursScene({
     hour, weekday, calmMode, lightingEnabled, reducedMotion, contrastMore, offHoursEnabled,
   })
-  // Flag off keeps today's hour-only chip; flag on additionally needs fresh explicit work.
-  const showOvertime = hour >= 22 && (!offHoursEnabled || freshWork)
+  // The hour alone never claims overtime, with the off-hours scene on or off (avo-201 amendment).
+  const showOvertime = hour >= 22 && freshWork
   // AVO-123: theme tint grade. Composes ON TOP of the lighting tint, beneath the agent/status layer.
   // cappedThemeOpacity enforces the per-theme cap + the summed (theme+lighting) budget so the scene
   // is never washed out. Default theme → opacity 0 → no rect.
@@ -1162,8 +1157,13 @@ export default function PixelOffice({ animationQuality = 'full', mode = 'full' }
   // horizontally instead of cropping the entrance/lounge edges.
   const svgClassName = isPanel ? 'w-full h-full' : 'w-full h-full'
 
+  // AC-22: the first-run message sits above the scene as page text, until the first verified signal.
+  const firstRunHint = !hasEverReceivedStatus && <FirstRunHint health={officeHealth} offline={apiOffline} />
+
   const svgElement = (
     <svg
+      role="region"
+      aria-label={t('aria.office', 'Virtual office')}
       ref={svgRef}
       viewBox={viewBox}
       xmlns="http://www.w3.org/2000/svg"
@@ -1313,7 +1313,7 @@ export default function PixelOffice({ animationQuality = 'full', mode = 'full' }
       <WaterCooler x={582} y={50} />
 
       {/* Night sky visible through windows */}
-      <NightSky hour={hour} />
+      <NightSky hour={hour} still={reducedMotion} />
 
       {/* ═══ MAIN OFFICE ═══ */}
       {/* SHIP IT poster on north wall interior */}
@@ -1354,9 +1354,10 @@ export default function PixelOffice({ animationQuality = 'full', mode = 'full' }
       ))}
 
       {/* Whiteboard (left of east wall) — clickable triggers eureka */}
-      <g style={{ cursor: 'pointer' }} onClick={() => triggerInteractiveEvent(useOfficeStore, 'eureka')}>
-        <Whiteboard x={535} y={300} w={55} h={40} />
-      </g>
+      <SceneAction name="whiteboard" labelKey="aria.whiteboardAria" fallback="Tap the whiteboard for an office moment"
+        onActivate={() => triggerInteractiveEvent(useOfficeStore, 'eureka')}>
+        <Whiteboard {...WHITEBOARD} />
+      </SceneAction>
       <Plant x={575} y={385} />
       <Plant x={22} y={290} />
 
@@ -1433,11 +1434,6 @@ export default function PixelOffice({ animationQuality = 'full', mode = 'full' }
         <line x1={748} y1={478} x2={756} y2={478} stroke="#AAAACC" strokeWidth="1.2" strokeLinecap="round" />
       </g>
       <Printer x={600} y={495} />
-
-      {/* ═══ CONNECTION HINT (shown until first external status is received) ═══ */}
-      {!hasEverReceivedStatus && (
-        <ConnectionHint health={officeHealth} offline={apiOffline} reducedMotion={reducedMotion} />
-      )}
 
       {/* ═══ TIME-OF-DAY LIGHTING ═══ (AVO-111 — full-canvas color-grade tint. Painted HERE on
           purpose: it washes the room/floor/furniture above, but sits BENEATH the agent + status
@@ -1517,16 +1513,16 @@ export default function PixelOffice({ animationQuality = 'full', mode = 'full' }
 
       {/* ═══ OFFICE PET ═══ (#39 — ambient cat; signal-driven barometer. Painted behind agents so
           they naturally occlude it when overlapping. Renders nothing when toggled off.) */}
-      <OfficePet />
+      <ContainedPet />
 
       {/* ═══ SUBAGENT HELPER HUDDLES ═══ (capped helper figures — painted BEHIND the agents
           so the full-size lead is never clipped by its own helpers; they trail the lead's live pos) */}
-      <HelperHuddles />
+      <ErrorBoundary fallback={null}><HelperHuddles /></ErrorBoundary>
 
       {/* ═══ CO-EDITING PAIR LINK ═══ (AVO-106 — faint desk-to-desk link when two agents co-edit
           the same file; painted BEHIND agents so sprites occlude the endpoints. Pure overlay — never
           moves an agent. Renders nothing when no pair.) */}
-      <PairLinkOverlay />
+      <ErrorBoundary fallback={null}><PairLinkOverlay /></ErrorBoundary>
 
       {/* ═══ AGENTS + EVENT VISITORS ═══ One keyed list so a visitor is painted between the
           employees above and below its feet (depth order) without remounting anyone. */}
@@ -1540,13 +1536,13 @@ export default function PixelOffice({ animationQuality = 'full', mode = 'full' }
       })()}
 
       {/* ═══ FLYING DOCUMENTS (handoff animation) ═══ */}
-      <FlyingDocuments />
-      <WhiteboardAnimation />
-      <EventJuice />
+      <ErrorBoundary fallback={null}><FlyingDocuments /></ErrorBoundary>
+      <ErrorBoundary fallback={null}><WhiteboardAnimation /></ErrorBoundary>
+      <ErrorBoundary fallback={null}><EventJuice /></ErrorBoundary>
       <GateWaitingTray />
 
       {/* ═══ AGENT INSPECTOR (click-to-inspect popover) ═══ */}
-      <AgentInspector />
+      <ContainedInspector />
 
       {/* ═══ EVENT / WORKFLOW BANNER ═══ */}
       {(activeEvent || activeWorkflow) && (
@@ -1556,12 +1552,14 @@ export default function PixelOffice({ animationQuality = 'full', mode = 'full' }
             stroke={activeWorkflow ? '#4CAF50' : '#F5C842'}
             strokeWidth="1.5" opacity="0.95"
           >
-            <OneShotSmil>
-              <animate attributeName="opacity" values="0;0.95" dur="0.4s" fill="freeze" />
-            </OneShotSmil>
+            {!reducedMotion && (
+              <OneShotSmil>
+                <animate attributeName="opacity" values="0;0.95" dur="0.4s" fill="freeze" />
+              </OneShotSmil>
+            )}
           </rect>
           <circle cx={268} cy={15} r={4} fill={activeWorkflow ? '#4CAF50' : '#F5C842'}>
-            <animate attributeName="r" values="3;5;3" dur="1.5s" repeatCount="indefinite" />
+            {!reducedMotion && <animate attributeName="r" values="3;5;3" dur="1.5s" repeatCount="indefinite" />}
           </circle>
           <text x={400} y={16} textAnchor="middle" dominantBaseline="middle"
             fontSize="9" fontFamily="monospace" fontWeight="bold"
@@ -1576,11 +1574,11 @@ export default function PixelOffice({ animationQuality = 'full', mode = 'full' }
               <circle cx={2} cy={3} r={2} fill="#777" />
               <line x1={2} y1={12} x2={2} y2={16} stroke="#888" strokeWidth="0.8" />
               <line x1={0} y1={16} x2={4} y2={16} stroke="#888" strokeWidth="0.8" />
-              <path d="M6,1 Q8,-1 6,3" fill="none" stroke="#4CAF50" strokeWidth="0.5" opacity="0.6">
-                <animate attributeName="opacity" values="0.6;0.2;0.6" dur="1s" repeatCount="indefinite" />
+              <path d="M6,1 Q8,-1 6,3" fill="none" stroke="#4CAF50" strokeWidth="0.5" opacity={reducedMotion ? 0.4 : 0.6}>
+                {!reducedMotion && <animate attributeName="opacity" values="0.6;0.2;0.6" dur="1s" repeatCount="indefinite" />}
               </path>
-              <path d="M8,0 Q11,-2 8,4" fill="none" stroke="#4CAF50" strokeWidth="0.4" opacity="0.4">
-                <animate attributeName="opacity" values="0.4;0.1;0.4" dur="1.2s" repeatCount="indefinite" />
+              <path d="M8,0 Q11,-2 8,4" fill="none" stroke="#4CAF50" strokeWidth="0.4" opacity={reducedMotion ? 0.25 : 0.4}>
+                {!reducedMotion && <animate attributeName="opacity" values="0.4;0.1;0.4" dur="1.2s" repeatCount="indefinite" />}
               </path>
             </g>
           )}
@@ -1591,9 +1589,12 @@ export default function PixelOffice({ animationQuality = 'full', mode = 'full' }
 
   if (isPanel) {
     return (
-      <div ref={containerRef} style={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
-        {svgElement}
-      </div>
+      <>
+        {firstRunHint}
+        <div ref={containerRef} tabIndex={-1} className="outline-none" style={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
+          {svgElement}
+        </div>
+      </>
     )
   }
 
@@ -1607,10 +1608,18 @@ export default function PixelOffice({ animationQuality = 'full', mode = 'full' }
     </div>
   ) : (
     <>
-      <div ref={containerRef} className="w-full flex-1 overflow-hidden min-h-0 flex items-center justify-center">
+      {firstRunHint}
+      <div ref={containerRef} tabIndex={-1} className="outline-none w-full flex-1 overflow-hidden min-h-0 flex items-center justify-center">
         {svgElement}
       </div>
-      {cardInput && <CozyCardPreview input={cardInput} onClose={closeSceneCard} reducedMotion={reducedMotion} />}
+      {cardInput && (
+        <ErrorBoundary resetKey={cardInput} fallback={overlayFallback({
+          titleKey: 'cozy.cardError', title: 'The postcard could not be made. Please try again.',
+          onClose: closeSceneCard, userOpened: true,
+        })}>
+          <CozyCardPreview input={cardInput} onClose={closeSceneCard} reducedMotion={reducedMotion} />
+        </ErrorBoundary>
+      )}
     </>
   )
 }

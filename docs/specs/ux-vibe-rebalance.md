@@ -29,7 +29,8 @@ glance-L1; exact technical detail stays reachable on-demand (click-to-inspect / 
 3. **AVO-128** — Character name tags are not rendered at rest for idle agents. A name appears when the
    agent is non-idle (working/blocked/planning/done) OR on hover, and disappears when it returns to idle.
    Role identity at rest rides on sprite + color + desk position. The worktree session badge and the
-   status icon badge are unaffected.
+   status icon badge are unaffected. *(changed 2026-12-23: the badge floated a row above empty space)*
+   While the name is hidden, the worktree badge takes its place on the agent; with a name it sits above.
 4. **AVO-129** — The ✓N/✗M done/blocked counter no longer renders in the persistent ControlPanel bar
    (full or panel). The ledger data path is unchanged; the counts are surfaced on-demand in the "?"
    info popover with the existing i18n + sr-only mirror.

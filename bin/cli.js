@@ -31,15 +31,15 @@ function printHelp() {
     --port=PORT    Port number (default: 5174)
     --lang=LANG    Language: en, zh-TW (default: auto-detect)
     --no-open      Don't open browser automatically
-    --no-host      Dev mode only: don't expose to LAN (dev server binds 0.0.0.0 by
-                   default; serve mode is loopback-only by default, so --no-host is
-                   a no-op there)
+    --host         Let other devices on your network open the office (default: this
+                   computer only). Set OFFICE_API_TOKEN to protect writes
+    --no-host      This computer only (the default); wins over --host
     --help, -h     Show this help
     --version, -v  Show the version
 
   Quick start:
     npx github:KbWen/agent-virtual-office setup   # one-time: install hooks
-    npx github:KbWen/agent-virtual-office --no-host  # start locally (dev mode)
+    npx github:KbWen/agent-virtual-office        # start locally (dev mode)
 
   Production / static deploy (needs a clone; the GitHub install has no built bundle):
     npm run build                    # build to dist/
@@ -114,6 +114,26 @@ function resolveWriteTarget(p) {
     if (fs.lstatSync(p).isSymbolicLink()) return fs.realpathSync(p)
   } catch { /* doesn't exist yet, or lstat failed — write to the path as given */ }
   return p
+}
+
+// What link reports on filesystems without hard links (Windows FAT/exFAT says EISDIR).
+const NO_HARD_LINK = new Set(['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EISDIR'])
+
+// Moves a finished temp file to `destination`, failing with EEXIST rather than replacing a file.
+// Without hard links: claim the name with an exclusive create, then rename over our own claim.
+function moveNoClobber(temp, destination) {
+  try {
+    fs.linkSync(temp, destination)
+  } catch (error) {
+    if (!error || !NO_HARD_LINK.has(error.code)) throw error
+    fs.closeSync(fs.openSync(destination, 'wx', 0o600))
+    try { fs.renameSync(temp, destination) } catch (renameError) {
+      try { fs.unlinkSync(destination) } catch {} // our empty claim; the rename error is reported
+      throw renameError
+    }
+    return
+  }
+  fs.unlinkSync(temp)
 }
 
 // Shared atomic-write helper for both `setup` and `uninstall`'s settings.json rewrite.
@@ -330,8 +350,24 @@ const CODEX_EVENTS = ['UserPromptSubmit', 'PreToolUse', 'PermissionRequest', 'Po
 const CODEX_HOOK_TIMEOUT_SECONDS = 2
 const CLAUDE_EVENTS = ['PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'SubagentStart', 'SubagentStop', 'UserPromptSubmit', 'Stop', 'PermissionDenied', 'StopFailure', 'PermissionRequest', 'SessionEnd']
 
+// Ordinary paths keep the earlier `node "<path>"` bytes. A path the shell would rewrite inside double
+// quotes is single-quoted instead. On Windows the hook may run in Git Bash or PowerShell: single
+// quotes are literal in both, but the two escape an apostrophe differently, so that case stays as is.
+function claudeHookCommand(hookDest) {
+  if (process.platform === 'win32') {
+    const scriptPath = hookDest.replace(/\\/g, '/')
+    return /[$`]/.test(scriptPath) && !scriptPath.includes("'")
+      ? `node ${shellQuotePowerShell(scriptPath)}`
+      : `node "${scriptPath}"`
+  }
+  // A backslash is part of a POSIX file name, so it must not be turned into a separator.
+  return /["$`\\]/.test(hookDest) ? `node ${shellQuotePosix(hookDest)}` : `node "${hookDest}"`
+}
+
+// Also matches what earlier versions registered, so setup upgrades it and uninstall removes it.
 function exactClaudeCommand(command, hookDest) {
   if (typeof command !== 'string') return false
+  if (command === claudeHookCommand(hookDest)) return true
   const normalized = command.replace(/\\/g, '/')
   const normalizedPath = hookDest.replace(/\\/g, '/')
   const current = `node "${normalizedPath}"`
@@ -622,12 +658,15 @@ function stageCodexFile(destination, contents) {
 
 function commitCodexFile(temp, destination, replace) {
   if (replace) fs.renameSync(temp, destination)
-  else {
-    // linkSync is an atomic no-clobber commit on the same filesystem.
-    fs.linkSync(temp, destination)
-    fs.unlinkSync(temp)
-  }
+  else moveNoClobber(temp, destination)
   return true
+}
+
+function isEmptyFile(file) {
+  try {
+    const stat = fs.lstatSync(file)
+    return stat.isFile() && stat.size === 0
+  } catch { return false } // missing or unreadable: the regular checks report it
 }
 
 function readCodexOwnership(manifestPath) {
@@ -692,8 +731,15 @@ function runCodexProjectCommand(action) {
   }
   const destinations = [hookDest, helperDest]
   const names = ['office-status-codex-hook.js', 'office-status-codex.js']
+  // Empty files are what an interrupted claim leaves (see moveNoClobber): setup treats them as
+  // absent, and any complete script beside them as its own.
+  const leftovers = action === 'setup' ? [...destinations, ownershipPath].filter(isEmptyFile) : []
   let ownership
-  try { ownership = readCodexOwnership(ownershipPath) } catch {
+  try {
+    ownership = leftovers.includes(ownershipPath)
+      ? { exists: false, parsed: { version: 1, files: {} }, bytes: null }
+      : readCodexOwnership(ownershipPath)
+  } catch {
     console.error('  Error: Codex ownership metadata is invalid or unsafe; no project files were changed.')
     process.exit(1)
   }
@@ -701,12 +747,17 @@ function runCodexProjectCommand(action) {
   const priorBytes = []
   const owned = []
   for (let i = 0; i < destinations.length; i++) {
+    if (leftovers.includes(destinations[i])) {
+      existed[i] = false
+      continue
+    }
     try {
       const stat = fs.lstatSync(destinations[i])
       if (stat.isSymbolicLink() || !stat.isFile()) throw new Error('unsafe hook path')
       existed[i] = true
       priorBytes[i] = fs.readFileSync(destinations[i])
-      owned[i] = ownership.parsed.files[names[i]] === codexHash(priorBytes[i])
+      owned[i] = ownership.parsed.files[names[i]] === codexHash(priorBytes[i]) ||
+        (leftovers.length > 0 && priorBytes[i].equals(sources[i]))
       if (action === 'setup' && !priorBytes[i].equals(sources[i]) && !owned[i]) {
         console.error('  Error: An installed Codex hook differs from its recorded owned version; it was preserved.')
         process.exit(1)
@@ -801,6 +852,8 @@ function runCodexProjectCommand(action) {
         createdBackup = true
         if (!fs.readFileSync(settingsBackup).equals(oldBytes)) throw new Error('Codex settings backup verification failed')
       }
+      // Removed only now, so a setup that fails earlier can still recognise the interrupted one.
+      for (const file of leftovers) if (isEmptyFile(file)) fs.unlinkSync(file)
       for (let i = 0; i < destinations.length; i++) if (staged[i]) {
         commitCodexFile(staged[i], destinations[i], Boolean(existed[i]))
         staged[i] = null
@@ -844,7 +897,7 @@ function runCodexProjectCommand(action) {
       try {
         // The adapter loads the helper, so a registered adapter keeps both.
         const referenced = places[i].length > 0 || (i === 1 && places[0].length > 0)
-        if (!referenced && existed[i] && owned[i]) {
+        if (!referenced && existed[i] && (owned[i] || priorBytes[i].length === 0)) {
           fs.unlinkSync(destinations[i])
           delete retained[names[i]]
         }
@@ -883,6 +936,17 @@ function runCodexProjectCommand(action) {
   process.exit(0)
 }
 
+// SHA-256 of the LF-normalised content of every earlier released Gemini hook. Such a file is ours
+// and unedited: setup may update it and uninstall may remove it.
+const GEMINI_EARLIER_HOOK_HASHES = [
+  'da727fa1544ddd612abd0cdbe6bc50089708cc964ef1d60eeee4f8a0e1827470', // AVO-198 (cd0c193)
+]
+
+function isEarlierGeminiHook(bytes) {
+  const text = bytes.toString('utf8').replace(/\r\n/g, '\n')
+  return GEMINI_EARLIER_HOOK_HASHES.includes(require('node:crypto').createHash('sha256').update(text).digest('hex'))
+}
+
 function runGeminiProjectCommand(action) {
   const projectRoot = process.cwd()
   const geminiDir = path.join(projectRoot, '.gemini')
@@ -918,6 +982,7 @@ function runGeminiProjectCommand(action) {
     process.exit(1)
   }
   let scriptExists = false
+  let earlierBytes = null
   try {
     const st = fs.lstatSync(hookDest)
     scriptExists = true
@@ -926,10 +991,16 @@ function runGeminiProjectCommand(action) {
         console.error('  Error: Refusing to replace a non-regular Gemini hook path: ' + hookDest)
         process.exit(1)
       }
-    } else if (action === 'setup' && !fs.readFileSync(hookDest).equals(sourceBytes)) {
-      console.error('  Error: Existing Gemini hook differs from the package source: ' + hookDest)
-      console.error('  Preserve or move the file manually before retrying setup.')
-      process.exit(1)
+    } else if (action === 'setup') {
+      const installed = fs.readFileSync(hookDest)
+      if (!installed.equals(sourceBytes)) {
+        if (!isEarlierGeminiHook(installed)) {
+          console.error('  Error: Existing Gemini hook differs from the package source: ' + hookDest)
+          console.error('  Preserve or move the file manually before retrying setup.')
+          process.exit(1)
+        }
+        earlierBytes = installed
+      }
     }
   } catch (error) {
     if (!error || error.code !== 'ENOENT') {
@@ -971,7 +1042,7 @@ function runGeminiProjectCommand(action) {
       fs.mkdirSync(hooksDir, { recursive: true })
       createdGeminiDir = !hadGeminiDir
       createdHooksDir = !hadHooksDir
-      if (!scriptExists) {
+      if (!scriptExists || earlierBytes) {
         const stagedScript = hookDest + '.tmp.' + process.pid + '.' + Math.random().toString(36).slice(2, 8)
         fs.writeFileSync(stagedScript, sourceBytes)
         try { fs.renameSync(stagedScript, hookDest) } catch (error) {
@@ -979,11 +1050,28 @@ function runGeminiProjectCommand(action) {
           throw error
         }
         installedScript = true
+        if (earlierBytes) console.log('  Updated: ' + hookDest)
       }
 
+      // An empty backup is what an interrupted claim leaves (see moveNoClobber); it holds nothing.
+      try {
+        const st = fs.lstatSync(backupPath)
+        if (parsed.exists && settingsChanged && st.isFile() && st.size === 0) fs.unlinkSync(backupPath)
+      } catch {} // no backup yet; any other problem surfaces in the backup step below
       if (parsed.exists && settingsChanged && !fs.existsSync(backupPath)) {
         // Keep the settings target present while preserving the exact pre-install inode.
-        fs.linkSync(settingsTarget, backupPath)
+        try {
+          fs.linkSync(settingsTarget, backupPath)
+        } catch (error) {
+          if (!error || !NO_HARD_LINK.has(error.code)) throw error
+          const temp = `${backupPath}.tmp.${process.pid}.${Math.random().toString(36).slice(2, 8)}`
+          try {
+            fs.copyFileSync(settingsTarget, temp, fs.constants.COPYFILE_EXCL) // keeps the file mode
+            moveNoClobber(temp, backupPath)
+          } finally {
+            try { fs.unlinkSync(temp) } catch {} // already moved on success
+          }
+        }
         createdBackup = true
       }
       if (settingsChanged && !atomicWriteGeminiSettings(settingsTarget, settingsContents)) {
@@ -997,7 +1085,10 @@ function runGeminiProjectCommand(action) {
   } catch (error) {
     if (installedScript) {
       try {
-        if (fs.readFileSync(hookDest).equals(sourceBytes)) fs.unlinkSync(hookDest)
+        if (fs.readFileSync(hookDest).equals(sourceBytes)) {
+          if (earlierBytes) fs.writeFileSync(hookDest, earlierBytes)
+          else fs.unlinkSync(hookDest)
+        }
       } catch {}
     }
     if (createdBackup) {
@@ -1021,9 +1112,13 @@ function runGeminiProjectCommand(action) {
       try {
         sourceBytes = fs.readFileSync(hookSrc)
         const st = fs.lstatSync(hookDest)
-        if (st.isFile() && !st.isSymbolicLink() && fs.readFileSync(hookDest).equals(sourceBytes)) {
+        const regular = st.isFile() && !st.isSymbolicLink()
+        const installed = regular ? fs.readFileSync(hookDest) : null
+        if (regular && (installed.equals(sourceBytes) || isEarlierGeminiHook(installed))) {
           fs.unlinkSync(hookDest)
           console.log('  Removed: ' + hookDest)
+        } else {
+          console.log('\n  Kept on purpose:\n    ' + hookDest + ' (not recognized as an unedited Virtual Office hook)')
         }
       } catch {
         failures.push(hookDest)
@@ -1125,8 +1220,7 @@ if (command === 'setup') {
   }
 
   // Build hook command (node works on all platforms, no jq/bash dependency)
-  const hookCmd = `node "${hookDest.replace(/\\/g, '/')}"`
-  const hookEntry = { type: 'command', command: hookCmd }
+  const hookEntry = { type: 'command', command: claudeHookCommand(hookDest) }
 
   // Add hooks for all relevant events
   // Register only lifecycle events that can support an honest office state.
@@ -1141,7 +1235,8 @@ if (command === 'setup') {
       const retained = group.hooks.filter(hook => !(isPlainObject(hook) && hook.type === 'command' && exactClaudeCommand(hook.command, hookDest)))
       const hadOwned = retained.length !== group.hooks.length
       if (hadOwned && !inserted) { retained.push(hookEntry); inserted = true }
-      if (retained.length) merged.push(retained.length === group.hooks.length ? group : { ...group, hooks: retained })
+      // Not a length check: swapping one owned hook for the new entry leaves the length unchanged.
+      if (retained.length) merged.push(hadOwned ? { ...group, hooks: retained } : group)
     }
     if (!inserted) merged.push({ hooks: [hookEntry] })
     settings.hooks[event] = merged
@@ -1178,7 +1273,7 @@ if (command === 'setup') {
   Settings updated: ${settingsPath}
 
   Now run:
-    npx github:KbWen/agent-virtual-office --no-host
+    npx github:KbWen/agent-virtual-office
 
   Requires: Claude Code (https://claude.ai/code) must be installed.
   Then use Claude Code in any project — the office will light up automatically.
@@ -1197,8 +1292,8 @@ const CLAUDE_OWNED_FILES = [
   /^office-hook-capture(\.jsonl(\.1)?)?$/,
   /^office-status-hook\.js\.tmp\.\d+\.[a-z0-9]+$/,
   /^\.office-status-codex-hook-[0-9a-f]{24}\.(state(\.tmp\.\d+\.[0-9a-f]{12})?|lock(\.stale\.\d+\.[0-9a-f]{12})?)$/,
-  /^office-status-gemini-[0-9a-f]{24}\.json(\.lock|\.\d+\.[0-9a-f]{16}\.tmp)$/,
-  /^office-status-antigravity-[0-9a-f]{24}\.json(\.antigravity-lock|\.tmp-[0-9a-f-]{36})$/,
+  /^office-status-gemini-[0-9a-f]{24}\.json(\.lock(\.reclaim-[0-9a-f]{16}-\d+)?|\.\d+\.[0-9a-f]{16}\.tmp)$/,
+  /^office-status-antigravity-[0-9a-f]{24}\.json(\.antigravity-lock(\.reclaim-[0-9a-f]{16}-\d+)?|\.tmp-[0-9a-f-]{36})$/,
 ]
 // The Claude hook's write lock is a directory holding one `owner` file.
 const CLAUDE_LOCK_DIR = /^office-status(-[^.]+)?\.json\.lock(\.stale\.\d+\.\d+\.[a-z0-9]+)?$/
@@ -1294,7 +1389,12 @@ if (command === 'uninstall') {
   const failures = []
 
   // Remove only a byte-identical current hook or a recognizable installed AVO hook.
-  if (!isRegistered(hookDest) && fs.existsSync(hookDest)) {
+  let hookStat = null
+  try { hookStat = fs.lstatSync(hookDest) } catch {} // missing, or unreadable: the read below reports it
+  if (!isRegistered(hookDest) && hookStat && hookStat.isSymbolicLink()) {
+    // setup never creates a link, so this one is the user's.
+    kept.push(hookDest + ' (symbolic link, so it was skipped)')
+  } else if (!isRegistered(hookDest) && fs.existsSync(hookDest)) {
     try {
       const contents = fs.readFileSync(hookDest)
       if ((currentHookSource && contents.equals(currentHookSource)) || claudeHookIdentity(contents)) {
@@ -1372,6 +1472,32 @@ if (command === 'uninstall') {
   process.exit(0)
 }
 
+// Forwards SIGINT/SIGTERM to a server child; the caller's child.on('close') does the exiting.
+// Returns whether a stop was requested. After 12s (server.mjs drains for 10s) the child is killed.
+function forwardStopSignals(child) {
+  let stopping = false
+  function forwardSignal(sig) {
+    if (stopping) return
+    stopping = true
+    if (process.platform === 'win32') {
+      if (child.exitCode === null && child.signalCode === null) {
+        // Silent: the child may be gone already, and the timer below covers a failed taskkill.
+        try { execSync(`taskkill /T /F /PID ${child.pid}`, { stdio: 'ignore' }) } catch {}
+      }
+    } else {
+      try { child.kill(sig) } catch {} // already gone: 'close' follows
+    }
+    // no .unref() — this timer must keep the process alive so it can force-exit a stuck child
+    setTimeout(() => {
+      try { child.kill('SIGKILL') } catch {} // already gone
+      process.exit(1)
+    }, 12000)
+  }
+  process.on('SIGINT',  () => forwardSignal('SIGINT'))
+  process.on('SIGTERM', () => forwardSignal('SIGTERM'))
+  return () => stopping
+}
+
 // ─── serve: production static server ───────────────────────────────────────
 if (command === 'serve') {
   const serverScript = path.join(root, 'server.mjs')
@@ -1400,32 +1526,13 @@ if (command === 'serve') {
     console.error(`\n  Failed to start production server: ${err.message}\n`)
     process.exit(1)
   })
-  let _hardTimer = null
   child.on('close', (code, signal) => {
-    if (_hardTimer) clearTimeout(_hardTimer)
     // SIGINT/SIGTERM = user-initiated clean stop → exit 0
     // SIGKILL/crash signal = abnormal → exit 1 so supervisors restart
     const cleanSignal = signal === 'SIGINT' || signal === 'SIGTERM'
     process.exit(cleanSignal ? 0 : (signal ? 1 : (code || 0)))
   })
-  // Forward signals to the child; child.on('close') handles actual exit.
-  // Hard-exit after 12s in case server.mjs's 10s drain timer never fires.
-  let _forwarding = false
-  function forwardSignal(sig) {
-    if (_forwarding) return
-    _forwarding = true
-    if (process.platform === 'win32') {
-      if (child.exitCode === null && child.signalCode === null) {
-        try { execSync(`taskkill /T /F /PID ${child.pid}`, { stdio: 'ignore' }) } catch {}
-      }
-    } else {
-      try { child.kill(sig) } catch {}
-    }
-    _hardTimer = setTimeout(() => process.exit(1), 12000)
-    // no .unref() — this timer must keep the process alive so it can force-exit a stuck child
-  }
-  process.on('SIGINT',  () => forwardSignal('SIGINT'))
-  process.on('SIGTERM', () => forwardSignal('SIGTERM'))
+  forwardStopSignals(child)
   // Don't fall through to dev server
   return
 }
@@ -1462,22 +1569,26 @@ function resolveViteBin() {
   }
 }
 
+// A clone ships a lockfile, so install exactly what it pins; the npm package has none.
+const installCommand = ['package-lock.json', 'npm-shrinkwrap.json']
+  .some(name => fs.existsSync(path.join(root, name))) ? 'ci' : 'install'
+
 // Install deps only if Vite genuinely can't be resolved from here.
 let viteBinJs = resolveViteBin()
 if (!viteBinJs) {
   console.log('Installing dependencies...')
   try {
-    execSync('npm install --prefer-offline --no-audit --no-fund', { cwd: root, stdio: 'inherit' })
+    execSync(`npm ${installCommand} --prefer-offline --no-audit --no-fund`, { cwd: root, stdio: 'inherit' })
   } catch {
     console.error('  Failed to install dependencies. Try running manually:')
-    console.error(`    cd "${root}" && npm install`)
+    console.error(`    cd "${root}" && npm ${installCommand}`)
     process.exit(1)
   }
   viteBinJs = resolveViteBin()
 }
 if (!viteBinJs) {
   console.error('  Could not locate Vite even after install.')
-  console.error(`  Try running manually: cd "${root}" && npm install`)
+  console.error(`  Try running manually: cd "${root}" && npm ${installCommand}`)
   process.exit(1)
 }
 
@@ -1485,7 +1596,8 @@ if (!viteBinJs) {
 const url = `http://localhost:${port}${lang ? `?lang=${lang}` : ''}`
 
 // Start vite dev server
-const host = !args.includes('--no-host')
+// Local only unless asked (AVO-273): status names, tasks and branches, and reads need no token.
+const host = args.includes('--host') && !args.includes('--no-host')
 
 console.log(`
   Starting Agent Virtual Office...
@@ -1496,25 +1608,27 @@ console.log(`
 
 if (host) {
   console.log(`  Network mode enabled (--host). LAN devices can access the office.`)
-  console.log(`  To restrict to localhost only, use: --no-host`)
+  console.log(`  To restrict to localhost only, drop --host`)
   if (process.platform === 'win32') {
     console.log(`  Note: Windows Firewall may prompt you to allow access.`)
   }
   console.log()
-  // Parity with server.mjs's production warning (server.mjs ~L540-543): the dev server binds
-  // to the LAN by default just like --host in production, so it deserves the same warning.
+  // Parity with server.mjs's production warning: the same --host, so the same warning.
   if (!process.env.OFFICE_API_TOKEN?.trim()) {
     console.warn('  WARNING: --host is set but OFFICE_API_TOKEN is not.')
     console.warn('  Anyone on the network can write to /api/status without authentication.')
     console.warn('  Set OFFICE_API_TOKEN=<secret> to require a token for writes.\n')
   }
+} else {
+  console.log(`  This computer only. To open it from another device, add --host\n`)
 }
 
 // Run Vite's CLI entry directly with this Node binary. Avoids depending on
 // the `.bin/vite` shim (which also moves under hoisting) and the per-platform
 // shell-quoting dance — `process.execPath` + the resolved JS path is portable.
 const viteFlags = ['--port', port]
-if (host) viteFlags.push('--host')
+// Passed both ways so the launcher does not depend on the config file for where it listens.
+viteFlags.push('--host', ...(host ? [] : ['127.0.0.1']))
 const vite = spawn(process.execPath, [viteBinJs, ...viteFlags], {
   cwd: root,
   env: childEnv(),
@@ -1546,16 +1660,12 @@ if (open) {
   }, 2000)
 }
 
+const isStopping = forwardStopSignals(vite)
 vite.on('close', (code) => {
+  if (isStopping()) process.exit(0) // a requested stop: Vite's own signal exit code is not an error
   if (code) {
     console.error(`\n  Vite exited with code ${code}. If port ${port} is in use, try:`)
     console.error(`    npx github:KbWen/agent-virtual-office --port=${parseInt(port) + 1}\n`)
   }
   process.exit(code || 0)
 })
-function killVite() {
-  try { vite.kill() } catch {}
-  process.exit(0)
-}
-process.on('SIGINT', killVite)
-process.on('SIGTERM', killVite)

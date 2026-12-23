@@ -87,7 +87,7 @@ Add a step to any workflow to light up the office on CI events:
       -d "{\"event\":\"$EVENT\"}"
 ```
 
-Set `OFFICE_URL` (e.g. `http://office.internal:5174`) as a repository variable and `OFFICE_API_TOKEN` as a secret. For self-hosted runners on the same LAN the server is reachable without any extra tunneling. `-fsS` (fail on HTTP errors, silent otherwise but still print errors) replaces a bare `-s`, so a `403`/`401`/etc. fails the step loudly instead of the workflow silently reporting success with nothing delivered.
+Set `OFFICE_URL` (e.g. `http://office.internal:5174`) as a repository variable and `OFFICE_API_TOKEN` as a secret. For self-hosted runners on the same LAN the server is reachable without any extra tunneling when it was started with `--host` (by default it listens on its own machine only). `-fsS` (fail on HTTP errors, silent otherwise but still print errors) replaces a bare `-s`, so a `403`/`401`/etc. fails the step loudly instead of the workflow silently reporting success with nothing delivered.
 
 **Note on `OFFICE_ALLOWED_HOSTS`**: this example already sends a matching `X-Office-Token`, and a request with a *valid* token is exempt from the Host-header check (see [DEPLOYMENT.md](deployment/DEPLOYMENT.md#environment-variables)) — a DNS-rebinding browser can send any `Host` it likes, but it cannot know your token, so proof of the token is proof this isn't one. That means `OFFICE_URL`'s hostname does **not** need to be added to `OFFICE_ALLOWED_HOSTS` for this specific call. It still would need to be, though, for any *unauthenticated* request to that same hostname (e.g. hitting `/api/health` from a monitoring job without a token) or if you drop `OFFICE_API_TOKEN` from the workflow.
 
@@ -155,8 +155,17 @@ The hook auto-detects the current git branch slug, writes `~/.claude/office-stat
 
 When the file `~/.claude/office-hook-capture` exists, the Claude hook appends every raw event —
 prompts, tool input and tool output included — to `~/.claude/office-hook-capture.jsonl`, rotating
-once to `office-hook-capture.jsonl.1`. Delete the marker to stop capturing. `uninstall` removes the
+once to `office-hook-capture.jsonl.1`. The log is readable by your user only on macOS and Linux, and
+events over 8 MiB are stored with long values cut. Delete the marker to stop capturing. `uninstall` removes the
 marker and both capture files. See [capture mode](../README.md#opt-in-capture-mode-avo-153).
+
+### Where the Claude hook keeps files
+
+| File | Location | Moved by |
+|---|---|---|
+| Status | `~/.claude/office-status-{slug}.json` | `OFFICE_STATUS_FILE` (one exact file). The Claude hook does not read `OFFICE_STATUS_DIR`. |
+| Session-launch records | `~/.claude/office-session-launch/` | follows the folder of `OFFICE_STATUS_FILE` |
+| Language, skill context, capture marker and log | `~/.claude/` | nothing: they belong to the user, not to one office |
 
 ### Uninstall
 
@@ -166,7 +175,7 @@ npx github:KbWen/agent-virtual-office uninstall
 
 The hook registrations are removed from `~/.claude/settings.json` first, then the hook script and
 the files the office created under `~/.claude` (status, capture and session-launch files). Hook
-backups are kept and listed. If the settings file cannot be read or written, or a remaining hook entry
+backups are kept and listed, and so is a hook script path that you replaced with a symbolic link. If the settings file cannot be read or written, or a remaining hook entry
 still names the script, the script is kept, the output says what is left, and the command exits
 non-zero. It also exits non-zero when a file cannot be removed. The `--platform codex` and
 `--platform gemini` uninstalls follow the same two rules.
@@ -239,10 +248,9 @@ native event input, keeps only fixed sanitized status metadata, and writes a sta
 `~/.claude/office-status-codex-hook-<digest>.json`; it does not retain raw prompts, tool arguments, or
 outputs and does not execute commands from the event payload. The office serves status through
 its HTTP API, so who can reach that metadata depends on server binding and LAN configuration. The
-GitHub dev launcher binds to all interfaces by default; use `--no-host` for
-localhost-only access. Direct `npm run dev` uses Vite's localhost default unless `--host` is set.
-Production `serve` binds to `127.0.0.1` by default; `--host` opts into LAN. `OFFICE_API_TOKEN`
-protects API writes, not status reads or SSE. Do not expose `--host` to a network where active
+GitHub dev launcher, direct `npm run dev` and production `serve` all listen on this computer only by
+default; `--host` opts into LAN. `OFFICE_API_TOKEN`
+protects API writes, not status reads or SSE. Do not use `--host` on a network where active
 status should remain private.
 
 Approval is still a local code-execution trust decision. Review both copied scripts and the exact
@@ -269,7 +277,7 @@ Codex session; this adapter does not report child agents as separate roles or wo
 
 #### Explicit normalized status helper
 
-Codex CLI can use the same file-backed runtime path as Claude by writing a normalized `office-status` payload with the helper script:
+Codex CLI can use the same file-backed runtime path as Claude by writing a normalized `office-status` payload with the helper script. It writes to `~/.claude`, or to `OFFICE_STATUS_DIR` when that is set (use the same value as the server), and accepts up to 1 MiB on stdin:
 
 ```bash
 node public/hooks/office-status-codex.js '{"dev":"working","workflow":"Build Feature"}'
@@ -305,6 +313,13 @@ If Codex App can run or embed browser JavaScript, use the built-in bridge:
 ```
 
 You can also open [bridge.html](http://localhost:5174/bridge.html) and send `codex-app` updates through the UI.
+A query such as `bridge.html?dev=working&workflow=Sprint` only fills the form; press **Send** to
+broadcast it. The page's buttons are disabled when another site puts it in a frame.
+
+Browser messages (`bridge.js`, `postMessage`, `BroadcastChannel`, `window.__office_status__`, URL
+parameters) cannot use a local producer's source name (`claude-cli`, `codex-cli`, `gemini-cli`,
+`antigravity`, `multi-session`, `file-watcher`); the office replaces it. `bridge.js` posts to a
+parent frame only when the parent has the same origin, and never uses `'*'`.
 
 The native project-local Codex hook setup above observes supported CLI lifecycle events when
 the project is trusted and the session reloads. It does not bypass trust, and its availability
@@ -341,7 +356,9 @@ Or use the generic LLM bridge for file-watching mode:
 node node_modules/agent-virtual-office/public/hooks/generic-llm-bridge.js --port=5174
 ```
 
-This watches for file changes and automatically updates the office.
+This watches for file changes and automatically updates the office. It reports only edits made while it runs, and stays quiet while a Claude Code session is writing status for the same project.
+
+If the server was started with `OFFICE_API_TOKEN`, start the bridge with the same variable; it sends it as `X-Office-Token`. The bridge connects only to `localhost`.
 
 ---
 

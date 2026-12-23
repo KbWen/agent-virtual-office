@@ -73,6 +73,10 @@ No queue UI, waiting marker, door animation, or new staging tile is introduced.
 13. **Visual confirmation**: before ship, the owner cold-watches forced bidirectional contention at
     every door plus at least ten minutes of natural activity, confirming no shimmy, snapback, hidden
     Agent, unexplained idle-door blocking, or mechanical burst release.
+14. **Spot claims** (changed 2026-12-23: two walkers could be sent to one spot): the destination of a
+    queued request counts as taken for every other agent's choice of spot, and is let go with the
+    request. An agent told to stay where it is drops its queued or running walk. A newly spawned
+    worktree agent takes no overflow spot that another agent stands on, is walking to, or has queued for.
 
 ## Data contract
 

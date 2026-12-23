@@ -32,6 +32,15 @@ monospace `✓N / ✗M` chip in both Full and Panel modes with tooltip,
 sr-only mirror, and i18n in en + zh-TW. No `eventKey` dedup — `blocked`
 has no PostToolUse-style anchor to key on.
 
+Several tabs of one office share one daily tally (changed 2026-12-23: tabs overwrote each other):
+
+- An event that two tabs see counts once; an event only one tab sees is not lost.
+- A tab that is still on yesterday, a corrupt store or a full store does not wipe today's tally.
+- A finish or block that is still showing when the page is reloaded or reopened is not counted
+  again; a new one after a reload or a closed tab is counted (changed 2026-12-23: it was missed).
+- Counts for one agent within 45 s from tabs open together are one event (5 min when a tab meets the
+  status for the first time). There is no cross-tab lock.
+
 ## Files
 
 - `src/systems/store.js` — `createDailyBlockedLedger`,

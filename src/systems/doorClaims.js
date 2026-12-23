@@ -31,6 +31,7 @@ export function requestDoorClaims(state, {
   agentId,
   journeyId,
   doorIds,
+  destination = null,
   now = Date.now(),
   leaseMs = DOOR_CLAIM_LEASE_MS,
 }) {
@@ -49,6 +50,7 @@ export function requestDoorClaims(state, {
     enqueuedAt: now,
     deadlineAt: null,
     lastProgressAt: null,
+    ...(destination ? { destination: { x: destination.x, y: destination.y } } : {}),
   }
   const withRequest = existing ? state : {
     ...state,
@@ -75,6 +77,17 @@ export function requestDoorClaims(state, {
       ownerByDoor,
     },
   }
+}
+
+// A queued walker has published no journey yet (ADR-010), but its destination is already chosen.
+// Pickers treat it as taken; it is let go with the request itself.
+export function queuedDestinations(state, excludeIds) {
+  const spots = []
+  for (const request of Object.values(state?.requests || {})) {
+    if (request.state !== 'queued' || !request.destination || excludeIds.has(request.agentId)) continue
+    spots.push(request.destination)
+  }
+  return spots
 }
 
 export function releaseDoorClaims(state, { agentId, journeyId }) {

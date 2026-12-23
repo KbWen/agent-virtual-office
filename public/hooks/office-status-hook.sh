@@ -1,6 +1,9 @@
 #!/bin/bash
 # Agent Virtual Office — Claude Code Hook
 #
+# DEPRECATED since v2.0.0, removed in a later minor version. `setup` installs office-status-hook.js,
+# which shows more and is the only Claude hook that gets fixes. Run `setup` to replace this one.
+#
 # Writes ~/.claude/office-status.json when skills/tools execute.
 # The office polls /api/status (served by vite middleware) to pick up changes.
 #
@@ -194,7 +197,8 @@ esac
 # Read existing status to merge (keep other agents' states)
 EXISTING="[]"
 if [ -f "$STATUS_FILE" ]; then
-  EXISTING=$(jq -r '.agents // []' "$STATUS_FILE" 2>/dev/null || echo "[]")
+  # -s: a file holding two documents (an older shared-temp-file race) yields one list.
+  EXISTING=$(jq -s -c '.[0].agents // []' "$STATUS_FILE" 2>/dev/null || echo "[]")
 fi
 
 # Update: replace agent with same role, or add new
@@ -218,8 +222,10 @@ if [ -n "$AGENT_TYPE" ]; then
   WORKFLOW="$AGENT_TYPE"
 fi
 
-# Write status file atomically
-TMPFILE="${STATUS_FILE}.tmp"
+# Write status file atomically. One temp file per run: a shared name lets concurrent hooks
+# write into and rename each other's file. Created by redirect, so the umask still applies.
+TMPFILE="${STATUS_FILE}.tmp.$$.${RANDOM}"
+trap 'rm -f "$TMPFILE"' EXIT
 jq -n \
   --arg seq "$SEQ" \
   --arg source "claude-cli" \
@@ -233,6 +239,6 @@ jq -n \
     activeCount: $count,
     workflow: (if $workflow == "" then null else $workflow end),
     source: $source
-  }' > "$TMPFILE" && mv "$TMPFILE" "$STATUS_FILE"
+  }' > "$TMPFILE" && mv -f "$TMPFILE" "$STATUS_FILE"
 
 exit 0
