@@ -231,7 +231,7 @@ decision. Two things were deliberately narrowed rather than fixed in full:
 - [DECISION] `GET /api/status` stays unauthenticated. What it and the SSE stream may show is an
   allowlist (`src/server/publicStatus.mjs`, both servers): `_seq`, `type`, `source`, `sessionCount`,
   `activeCount`, `workflow`, `mood`, `moodDuration`, `effort`, `_hint`, `tokens` (`ctx`, `out`, `model`),
-  `helpers` (`id`, `parentRole`, `label`), `observedActivity` (`state`, `expiresAt`) and per agent `role`,
+  `helpers` (`id`, `parentRole`, `parentId`, `label`), `observedActivity` (`state`, `expiresAt`) and per agent `role`,
   `status`, `session`, `task`, `label`, `hint`, `reasonCode`, `skill`, `activeFile` (base name only) and
   `activeFileKey`. `_cwd` and every other field stay on disk. In the text fields, absolute paths under
   well-known local roots (home folders, `/tmp`, `/var`, `/opt`, `/workspace`, drive and UNC paths, `~/`)
