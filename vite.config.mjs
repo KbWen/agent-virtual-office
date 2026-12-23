@@ -9,7 +9,7 @@ import { normalizePost, nextSeq, VALID_ROLES, VALID_STATUSES } from './src/utils
 import { scanAndMerge, getSessionStats, resolveProjectRoot, readPackagedHookVersion, readRegularFile, STALE_MS, projectMatcher, latestHookSeq } from './src/server/scanSessions.mjs'
 import { SSE_HEARTBEAT_MS, maxSseClients, closeUnreadRequest } from './src/server/transport.mjs'
 import { startStatusSweep } from './src/server/sweepStatusDir.mjs'
-import { startAntigravityWatcher } from './src/server/antigravityWatcher.mjs'
+import { startAntigravityWatcher, safeRoleForFile } from './src/server/antigravityWatcher.mjs'
 import { publicStatusJson } from './src/server/publicStatus.mjs'
 import { parseAllowedHostsEnv } from './src/utils/hostAllowlist.mjs'
 
@@ -749,17 +749,6 @@ function fileWatcherFallbackPlugin() {
   const recentEdits = new Map()  // role → { file, time }
   const matchesProject = projectMatcher(PROJECT_ROOT)
 
-  // Map file path/extension to agent roles (test/spec checked first)
-  function fileToRole(file) {
-    if (/\.(test|spec)\./i.test(file)) return 'qa'
-    if (/tests?[/\\]/i.test(file)) return 'qa'
-    if (/\.(jsx?|tsx?|vue|svelte)$/i.test(file)) return 'dev'
-    if (/\.(css|scss|less|tailwind)/i.test(file)) return 'dev'
-    if (/\.(json|ya?ml|toml|env)/i.test(file)) return 'ops'
-    if (/\.(md|txt|doc)/i.test(file)) return 'res'
-    return 'dev'
-  }
-
   function shortName(filePath) {
     return path.basename(filePath)
   }
@@ -870,7 +859,8 @@ function fileWatcherFallbackPlugin() {
         if (isUnderStatusDir(file)) return
         if (hasIgnoredSegment(path.resolve(file))) return
         if (file.includes('office-status')) return
-        const role = fileToRole(file)
+        // An edit, routed like the Claude hook's; a folder above the project does not decide.
+        const role = safeRoleForFile(`/${path.relative(projectRoot, path.resolve(file))}`) || 'dev'
         writeStatus(role, file)
       }
       // Listening only: `vitest --watch` also reports project edits, and must not publish them.

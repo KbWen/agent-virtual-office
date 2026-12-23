@@ -63,19 +63,18 @@ function parseArgs(argv) {
 
 // ─── File-to-role mapping ─────────────────────────────────────────────────────
 
+// The Claude hook's rules (office-status-hook.js), so an edit lights up the same character whoever
+// reports it. A copy because this script runs on its own; tests/roleListParity.test.js compares them.
 function fileToRole(filePath) {
   if (!filePath) return 'dev'
   const f = filePath.replace(/\\/g, '/').toLowerCase()
-  const base = path.basename(f)
-
-  if (/\.(test|spec)\./i.test(base)) return 'qa'
-  if (/\/(tests?|__tests?)\//i.test(f)) return 'qa'
-  if (/^dockerfile/i.test(base) || /docker-compose/i.test(base)) return 'ops'
-  if (/\/(\.github|\.gitlab)\//i.test(f)) return 'ops'
-  if (/\.(ya?ml|toml)$/i.test(base) && !/^package/i.test(base)) return 'ops'
-  if (/\.(md|txt|rst)$/i.test(base)) return 'res'
-  if (/\.(css|scss|less|svg|png|jpe?g)$/i.test(base)) return 'designer'
-  if (/\/(adr|architecture)\//i.test(f)) return 'arch'
+  const base = path.posix.basename(f)
+  if (/\.(test|spec)\.(js|ts|jsx|tsx|py|rb|go|java|cjs|mjs)$/.test(base) || /\/(tests?|__tests?|specs?)\//.test(f)) return 'qa'
+  if (/^dockerfile/.test(base) || /docker-compose/.test(base) || /\/(\.github|\.gitlab|\.circleci|\.buildkite|\.drone)\//.test(f)) return 'ops'
+  if (/\.(ya?ml|toml)$/.test(base) && !/^package/.test(base)) return 'ops'
+  if (/\.(md|mdx|txt|rst|adoc)$/.test(base) || /\/(docs?|wiki|notes?)\//.test(f)) return 'res'
+  if (/\/(adr|architecture)\//.test(f) || /\.(puml|drawio)$/.test(base)) return 'arch'
+  if (/\.(css|scss|less|sass|svg|figma|sketch|xd|ai|png|jpe?g|gif|webp|ico)$/.test(base) || /\/(design|ui|ux|styles?|themes?|assets?)\//.test(f)) return 'designer'
   return 'dev'
 }
 
@@ -96,11 +95,10 @@ function detectHookLang() {
 
 const LANG = detectHookLang()
 
-function workingLabel(filePath) {
+function workingLabel(filePath, role) {
   const base = path.basename(filePath || '')
   // With a filename the label is already language-neutral (emoji + the file's own name).
   if (!base) return LANG === 'en' ? '✏️ Editing code' : '✏️ 改 code 中'
-  const role = fileToRole(filePath)
   if (role === 'qa') return `🧪 ${base}`
   if (role === 'res') return `📝 ${base}`
   return `✏️ ${base}`
@@ -217,7 +215,7 @@ function buildAgents() {
     agents.push({
       role: role,
       status: 'working',
-      label: workingLabel(entry.file),
+      label: workingLabel(entry.file, role),
       task: 'Edit',
     })
   }
@@ -263,7 +261,8 @@ function resetIdleTimer(port, source, watchDir) {
 }
 
 function onFileChange(filePath, port, source, watchDir) {
-  const role = fileToRole(filePath)
+  // The path inside the project: a folder above it must not decide.
+  const role = fileToRole(`/${path.relative(watchDir, filePath)}`)
 
   // A new edit supersedes a pending "done"; the roles it covered are already posted idle.
   if (doneTimer) {

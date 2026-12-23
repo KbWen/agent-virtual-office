@@ -58,27 +58,16 @@ const PATHS = [
   'a.css', 'a.scss', 'a.less', 'a.sass', 'a.svg', 'a.figma', 'a.sketch', 'a.xd', 'a.ai',
   'design/a.js', 'ui/a.js', 'assets/a.js', 'styles/a.js', 'themes/a.js',
   'a.png', 'a.jpg', 'a.gif', 'a.webp', 'a.ico',
+  'db/schema.sql', 'scripts/build.sh', 'vite.config.mjs', 'README.MD', 'Docs/A.JS',
+  'src\\theme.css', 'x\\tests\\a.js', '.github\\workflows\\ci.yml',
 ].map((name) => `/repo/${name}`)
 
 const hook = require('../public/hooks/office-status-hook.js')
 const route = (fn) => Object.fromEntries(PATHS.map((p) => [p.slice(6), fn(p)]))
 const canonical = route(hook.fileToRole)
 
-// The vite fallback is nested inside its plugin and not exported.
-function viteFileToRole() {
-  const found = read('vite.config.mjs').match(/^([ \t]*)function fileToRole\([^]*?\n\1\}/m)
-  return new Function(`return (${found[0]})`)()
-}
-
-// Where a copy answers differently from the hook today. null from the hook means "use the tool's
-// role", which is 'dev' for an edit. A change on either side fails here and must be decided.
-function differences(fn) {
-  const out = {}
-  for (const [p, role] of Object.entries(route(fn))) if (role !== (canonical[p] || 'dev')) out[p] = role
-  return out
-}
-
-const each = (role, ...paths) => Object.fromEntries(paths.map((p) => [p, role]))
+// What an edit of the file lights up with the Claude hook: null means "the tool's role".
+const edited = Object.fromEntries(Object.entries(canonical).map(([p, role]) => [p, role || 'dev']))
 
 describe('file-to-role copies', () => {
   it('the Gemini hook routes exactly like the Claude hook', () => {
@@ -89,24 +78,15 @@ describe('file-to-role copies', () => {
     expect(route(safeRoleForFile)).toEqual(canonical)
   })
 
-  it('the generic LLM bridge differs only in the recorded paths', () => {
-    expect(differences(require('../public/hooks/generic-llm-bridge.js').fileToRole)).toEqual({
-      'x/a.test.json': 'qa',
-      ...each('dev', 'specs/a.js', '.circleci/config', 'a.mdx', 'a.adoc', 'docs/a.js', 'wiki/a.js', 'notes/a.js',
-        'a.puml', 'a.drawio', 'a.sass', 'a.figma', 'a.sketch', 'a.xd', 'a.ai', 'design/a.js', 'ui/a.js',
-        'assets/a.js', 'styles/a.js', 'themes/a.js', 'a.gif', 'a.webp', 'a.ico'),
-    })
+  it('the generic LLM bridge answers like the hook for an edit', () => {
+    expect(route(require('../public/hooks/generic-llm-bridge.js').fileToRole)).toEqual(edited)
   })
 
-  it('the dev-server file watcher differs only in the recorded paths', () => {
-    expect(differences(viteFileToRole())).toEqual({
-      ...each('qa', 'x/a.test.json', 'mytests/a.js'),
-      ...each('ops', 'package.yaml', 'package.json', 'tsconfig.json', '.env'),
-      'a.doc': 'res',
-      ...each('dev', 'specs/a.js', 'Dockerfile', '.github/x.js', '.gitlab/x.js', '.circleci/config', 'a.rst',
-        'a.adoc', 'docs/a.js', 'wiki/a.js', 'notes/a.js', 'adr/a.js', 'architecture/a.js', 'a.puml', 'a.drawio',
-        'a.css', 'a.scss', 'a.less', 'a.sass', 'a.svg', 'a.figma', 'a.sketch', 'a.xd', 'a.ai', 'design/a.js',
-        'ui/a.js', 'assets/a.js', 'styles/a.js', 'themes/a.js', 'a.png', 'a.jpg', 'a.gif', 'a.webp', 'a.ico'),
-    })
+  // The dev-server fallback can import, so it must not carry rules of its own
+  // (its behaviour is covered in viteDevServerParity.test.js).
+  it('the dev-server file watcher uses the shared rules', () => {
+    const config = read('vite.config.mjs')
+    expect(config).not.toMatch(/function fileToRole/)
+    expect(config).toMatch(/safeRoleForFile\(.*\) \|\| 'dev'/)
   })
 })

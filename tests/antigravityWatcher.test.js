@@ -13,13 +13,13 @@ import { startAntigravityWatcher } from '../src/server/antigravityWatcher.mjs'
 
 const roots = []
 const observedWatchers = new Set()
-async function makeRoots() {
+async function makeRoots(project = 'project') {
   const base = await fs.mkdtemp(path.join(os.tmpdir(), 'avo-antigravity-'))
   roots.push(base)
-  const projectRoot = path.join(base, 'project')
+  const projectRoot = path.join(base, project)
   const dataRoot = path.join(base, 'data')
   const statusDir = path.join(base, 'status')
-  await fs.mkdir(projectRoot)
+  await fs.mkdir(projectRoot, { recursive: true })
   await fs.mkdir(path.join(dataRoot, 'brain', 'session-a', '.system_generated', 'logs'), { recursive: true })
   await fs.mkdir(statusDir)
   return { base, projectRoot, dataRoot, statusDir, transcript: path.join(dataRoot, 'brain', 'session-a', '.system_generated', 'logs', 'transcript.jsonl') }
@@ -723,7 +723,8 @@ describe('Antigravity passive watcher', () => {
   it('mirrors the established file-role precedence and limits activeFile to write tools', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(Date.now())
-    const dirs = await makeRoots()
+    // The project lies under a folder named `docs`, which must not decide the role.
+    const dirs = await makeRoots(path.join('docs', 'project'))
     await fs.writeFile(dirs.transcript, '')
     const watcher = observedWatcher({ ...dirs, mode: 'auto' })
     await flushTicks()
@@ -734,6 +735,11 @@ describe('Antigravity passive watcher', () => {
       ['docs/readme.md', 'res'],
       ['architecture/overview.puml', 'arch'],
       ['src/theme.css', 'designer'],
+      // Folder rules apply to a top-level folder of the project too.
+      ['tests/helpers.js', 'qa'],
+      ['docs/build.js', 'res'],
+      ['.github/scripts/label.js', 'ops'],
+      ['src/app.js', 'dev'],
     ]
     for (let index = 0; index < cases.length; index += 1) {
       const [relative, role] = cases[index]
