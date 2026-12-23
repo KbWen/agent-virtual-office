@@ -9,15 +9,18 @@ import { spawn } from 'child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync, renameSync, readdirSync } from 'fs'
 import { tmpdir } from 'os'
 import path from 'path'
+import { createIsolatedServerEnv, exitOnSignals, resolvePort } from './isolatedServerEnv.mjs'
 
 const arg = (n, f) => { const i = process.argv.indexOf(n); return i > -1 ? process.argv[i + 1] : f }
 const OUT = arg('--out', '.pet-shots/visitors')
 const APPEARANCE = arg('--appearance', 'pixel')
-const PORT = Number(arg('--port', '5196'))
+const PORT = await resolvePort(arg('--port'), '--port')
 mkdirSync(OUT, { recursive: true })
-const statusDir = mkdtempSync(path.join(tmpdir(), 'avo-visitor-'))
-const server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--port', String(PORT), '--strictPort'], { env: { ...process.env, OFFICE_STATUS_DIR: statusDir, OFFICE_DISABLE_FILE_WATCHER: '1' }, stdio: 'ignore' })
-const base = `http://localhost:${PORT}`
+const isolated = createIsolatedServerEnv()
+exitOnSignals()
+const server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', String(PORT), '--strictPort'], { env: isolated.env, stdio: 'ignore' })
+process.once('exit', () => server.kill())
+const base = `http://127.0.0.1:${PORT}`
 for (let up = false, end = Date.now() + 40000; !up;) {
   if (Date.now() > end) { console.error('dev server did not start'); process.exit(1) }
   try { up = (await fetch(base + '/')).ok } catch { await new Promise(r => setTimeout(r, 400)) }
@@ -85,5 +88,5 @@ for (const [visitor, eventId, ms] of [['boss', 'boss-visit', 10500], ['dog', 'do
   console.log(`${ok ? 'PASS' : 'FAIL'} ${visitor}: ${JSON.stringify(summary[visitor])}`)
 }
 writeFileSync(path.join(OUT, `visitor-checks-${APPEARANCE}.json`), JSON.stringify({ when: new Date().toISOString(), appearance: APPEARANCE, summary }, null, 2))
-await browser.close(); server.kill(); rmSync(statusDir, { recursive: true, force: true })
+await browser.close(); server.kill(); isolated.cleanup()
 process.exit(failed ? 1 : 0)

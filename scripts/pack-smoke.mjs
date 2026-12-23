@@ -3,14 +3,16 @@
  * pack-smoke.mjs — npm-pack install smoke harness (AVO-151)
  *
  * Packs the repo into a tarball, installs it in a fresh temp project, then
- * asserts five contract properties of the published artifact:
+ * asserts these contract properties of the published artifact, all under a throwaway HOME:
  *
  *   Assertion 1: setup exits 0; all configured Claude hook events are registered; hook file exists.
  *   Assertion 2: setup is idempotent — a second run adds no duplicate entries.
  *   Assertion 3: packed Codex setup installs both scripts and writes a project-scoped status.
  *   Assertion 4: the installed Claude hook runs standalone — pipe a __noop__ event → exit 0,
  *                no non-benign stderr (mirrors hookWriteLock.test.js filter).
- *   Assertion 5: Quick-Start boot — dev mode serves HTML at / within 120s.
+ *   Assertion 5: packed Gemini setup registers its events and the copied hook runs.
+ *   Assertion 6: uninstall removes the registrations and scripts for Claude, Codex and Gemini.
+ *   Assertion 7: Quick-Start boot — dev mode serves HTML at / within 120s.
  *
  * Dev-mode readiness note (discovered in cli.js lines 280-375):
  *   The default launch (`node bin/cli.js`) starts Vite dev server, NOT server.mjs.
@@ -34,6 +36,7 @@ import { createServer } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { exitOnSignals } from './isolatedServerEnv.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(__dirname, '..')
@@ -43,6 +46,7 @@ const ROOT = path.resolve(__dirname, '..')
 const HOOK_EVENTS = Object.keys(JSON.parse(readFileSync(
   path.join(ROOT, 'public', 'hooks', 'hooks-config.json'), 'utf8',
 )).hooks)
+const GEMINI_EVENTS = ['BeforeAgent', 'BeforeTool', 'AfterTool', 'AfterAgent', 'Notification', 'SessionEnd']
 const CODEX_HOOK_EVENTS = [
   'UserPromptSubmit', 'PreToolUse', 'PermissionRequest', 'PostToolUse', 'Stop', 'SessionEnd',
 ]
@@ -120,6 +124,7 @@ process.on('exit', () => {
 })
 
 // ── Main ───────────────────────────────────────────────────────────────────────
+exitOnSignals()
 
 let port
 try {
@@ -193,8 +198,10 @@ try {
   const fakeHome = path.join(tmpDir, 'fake-home')
   const fakeClaudeDir = path.join(fakeHome, '.claude')
   // cli.js reads os.homedir() — we override via HOME (POSIX) / USERPROFILE (Windows)
+  // The operator's OFFICE_* settings (status dir, token, ...) must not steer the packed CLI.
+  const baseEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^OFFICE_/i.test(k)))
   const homeEnv = {
-    ...process.env,
+    ...baseEnv,
     HOME: fakeHome,
     USERPROFILE: fakeHome,
     // Prevent npm from reading/writing the real user config during the child runs
@@ -361,6 +368,7 @@ try {
 
   await new Promise((resolve, reject) => {
     const hookChild = spawn(process.execPath, [hookDest], {
+      env: homeEnv,
       stdio: ['pipe', 'pipe', 'pipe'],
     })
     let stderrBuf = ''
@@ -387,28 +395,68 @@ try {
       }
       resolve()
     })
-  }).catch(e => fail('assertion-3-hook', e.message))
+  }).catch(e => fail('assertion-4-hook', e.message))
 
   console.log('[pack-smoke]   Hook exited 0, no non-benign stderr.')
   console.log('[pack-smoke] Assertion 4: PASS')
 
-  // ── Assertion 5: Quick-Start boot — dev mode serves HTML at / ─────────────────
+  // ── Assertion 5: packed Gemini project setup installs and the hook runs ─────
+  console.log('[pack-smoke] Assertion 5: packed Gemini hook setup...')
+  const geminiProject = path.join(tmpDir, 'gemini-project')
+  mkdirSync(geminiProject, { recursive: true })
+  const geminiEnv = { ...homeEnv, OFFICE_STATUS_DIR: path.join(tmpDir, 'gemini-status') }
+  const runCli = (label, cliArgs, cwd, env) => {
+    try {
+      execSync(`node "${cliPath}" ${cliArgs}`, { cwd, env, encoding: 'utf-8', stdio: 'pipe' })
+    } catch (e) {
+      fail(label, `\`${cliArgs}\` exited non-zero: ${e.message}`, `stdout: ${e.stdout}`, `stderr: ${e.stderr}`)
+    }
+  }
+  runCli('assertion-5-gemini-setup', 'setup --platform gemini', geminiProject, geminiEnv)
+  const geminiSettingsPath = path.join(geminiProject, '.gemini', 'settings.json')
+  const geminiHookPath = path.join(geminiProject, '.gemini', 'hooks', 'office-status-gemini.js')
+  const readText = (file) => readFileSync(file, 'utf8')
+  const geminiSettings = JSON.parse(readText(geminiSettingsPath))
+  const unregistered = GEMINI_EVENTS.filter(ev => !JSON.stringify(geminiSettings.hooks?.[ev] || []).includes('office-status-gemini'))
+  if (unregistered.length) fail('assertion-5-gemini-events', `Missing Gemini registrations: ${unregistered.join(', ')}`)
+  if (!existsSync(geminiHookPath)) fail('assertion-5-gemini-file', `Gemini hook not copied to ${geminiHookPath}`)
+  try {
+    execSync(`node "${geminiHookPath}"`, {
+      cwd: geminiProject, env: geminiEnv, stdio: 'pipe',
+      input: JSON.stringify({ hook_event_name: 'BeforeAgent', cwd: geminiProject, session_id: 'pack-smoke' }),
+    })
+  } catch (e) {
+    fail('assertion-5-gemini-hook', `Packed Gemini hook exited non-zero: ${e.message}`)
+  }
+  console.log('[pack-smoke] Assertion 5: PASS')
+
+  // ── Assertion 6: uninstall removes registrations and scripts, all platforms ─
+  console.log('[pack-smoke] Assertion 6: uninstall for Claude, Codex and Gemini...')
+  runCli('assertion-6-claude', 'uninstall', tmpDir, homeEnv)
+  runCli('assertion-6-codex', 'uninstall --platform codex', codexProject, codexEnv)
+  runCli('assertion-6-gemini', 'uninstall --platform gemini', geminiProject, geminiEnv)
+  for (const settingsFile of [settingsPath, codexSettingsPath, geminiSettingsPath]) {
+    if (existsSync(settingsFile) && readText(settingsFile).includes('office-status')) {
+      fail('assertion-6-registrations', `Uninstall left a registration in ${settingsFile}`)
+    }
+  }
+  const leftScripts = [hookDest, codexHookPath, codexHelperPath, geminiHookPath].filter(f => existsSync(f))
+  if (leftScripts.length) fail('assertion-6-scripts', 'Uninstall left scripts behind:', ...leftScripts)
+  console.log('[pack-smoke] Assertion 6: PASS')
+
+  // ── Assertion 7: Quick-Start boot — dev mode serves HTML at / ─────────────────
   // Dev mode readiness design:
   //   cli.js default mode spawns Vite (not server.mjs). Vite does NOT expose
   //   /api/health — only server.mjs (serve command) does. We poll GET / for
   //   HTTP 200 + '<div id="root"' (index.html mount, confirmed in index.html:24).
   //   Budget: 120s (first run may npm-install dev deps via npm install if Vite
   //   can't be resolved; in practice deps are in node_modules already so it skips).
-  console.log(`[pack-smoke] Assertion 5: Quick-Start boot on port ${port}...`)
+  console.log(`[pack-smoke] Assertion 7: Quick-Start boot on port ${port}...`)
   console.log('[pack-smoke]   (polls GET / for 200+HTML; dev mode has no /api/health)')
 
   devChild = spawn(process.execPath, [cliPath, `--port=${port}`, '--no-open'], {
     cwd: tmpDir,
-    env: {
-      ...process.env,
-      HOME: fakeHome,
-      USERPROFILE: fakeHome,
-    },
+    env: { ...homeEnv, OFFICE_ANTIGRAVITY_MODE: 'off', OFFICE_DISABLE_FILE_WATCHER: '1' },
     stdio: ['ignore', 'pipe', 'pipe'],
   })
 
@@ -417,7 +465,7 @@ try {
   devChild.stdout.on('data', d => { devStdout += d.toString() })
   devChild.stderr.on('data', d => { devStderr += d.toString() })
   devChild.on('error', err => {
-    fail('assertion-5-spawn', `Failed to spawn dev server: ${err.message}`)
+    fail('assertion-7-spawn', `Failed to spawn dev server: ${err.message}`)
   })
 
   // Check if child died early
@@ -447,7 +495,7 @@ try {
     const reason = devExited
       ? `Dev server exited prematurely with code ${devExitCode}`
       : `Dev server did not respond within ${BOOT_TIMEOUT_MS}ms`
-    fail('assertion-5-boot',
+    fail('assertion-7-boot',
       reason,
       `stdout (tail): ${devStdout.slice(-600)}`,
       `stderr (tail): ${devStderr.slice(-600)}`
@@ -459,22 +507,22 @@ try {
   try {
     const res = await fetch(`http://127.0.0.1:${port}/`)
     if (!res.ok) {
-      fail('assertion-5-root', `GET / returned ${res.status} (expected 200)`)
+      fail('assertion-7-root', `GET / returned ${res.status} (expected 200)`)
     }
     rootBody = await res.text()
   } catch (e) {
-    fail('assertion-5-root', `GET / threw: ${e.message}`)
+    fail('assertion-7-root', `GET / threw: ${e.message}`)
   }
 
   if (!rootBody.includes('<div id="root"')) {
-    fail('assertion-5-root-content',
+    fail('assertion-7-root-content',
       `GET / body does not contain '<div id="root"'`,
       `body snippet: ${rootBody.slice(0, 300)}`
     )
   }
 
   console.log('[pack-smoke]   Dev server responded with HTML containing app mount.')
-  console.log('[pack-smoke] Assertion 5: PASS')
+  console.log('[pack-smoke] Assertion 7: PASS')
 
   console.log('\n[pack-smoke] ALL ASSERTIONS PASSED\n')
 
