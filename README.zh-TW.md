@@ -187,6 +187,10 @@ http://localhost:5174?mode=panel     # IDE 側邊欄用的精簡面板
 http://localhost:5174?lang=zh-TW     # 強制繁體中文
 ```
 
+用 `<iframe>` 嵌入辦公室只適用於開發伺服器（預設的 `npx` 指令或 `npm run dev`）。
+正式版伺服器（`serve`）與 [Nginx 範例](docs/deployment/nginx.conf) 會送出 `frame-ancestors 'none'`，
+瀏覽器會拒絕嵌入；這種情況請改用獨立分頁或視窗開啟。
+
 預設英文；繁體中文可透過 `?lang=zh-TW`、應用內 **EN/中** 切換、`--lang` 旗標，或瀏覽器自動偵測（`zh-TW` / `zh-Hant`）啟用。
 
 ## 命名與換色角色
@@ -209,6 +213,8 @@ window.__office_config__ = {
 ```
 
 `?agents=` 只改**名字**；`window.__office_config__` 可改**名字 + 顏色**。這是改既有角色「是誰」，不是改它們的像素外觀——自訂 sprite 美術（帽子、服裝、配件）是另一條**尚未實作**的軌道（見 `docs/SPRITE_REQUIREMENTS.md`）。
+
+兩邊都替同一個角色命名時，以網址的名字為準，config 的顏色仍會套用。名字超過 40 個字元會以 `…` 截短。
 
 ---
 

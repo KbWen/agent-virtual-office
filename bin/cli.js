@@ -330,8 +330,24 @@ const CODEX_EVENTS = ['UserPromptSubmit', 'PreToolUse', 'PermissionRequest', 'Po
 const CODEX_HOOK_TIMEOUT_SECONDS = 2
 const CLAUDE_EVENTS = ['PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'SubagentStart', 'SubagentStop', 'UserPromptSubmit', 'Stop', 'PermissionDenied', 'StopFailure', 'PermissionRequest', 'SessionEnd']
 
+// Ordinary paths keep the earlier `node "<path>"` bytes. A path the shell would rewrite inside double
+// quotes is single-quoted instead. On Windows the hook may run in Git Bash or PowerShell: single
+// quotes are literal in both, but the two escape an apostrophe differently, so that case stays as is.
+function claudeHookCommand(hookDest) {
+  if (process.platform === 'win32') {
+    const scriptPath = hookDest.replace(/\\/g, '/')
+    return /[$`]/.test(scriptPath) && !scriptPath.includes("'")
+      ? `node ${shellQuotePowerShell(scriptPath)}`
+      : `node "${scriptPath}"`
+  }
+  // A backslash is part of a POSIX file name, so it must not be turned into a separator.
+  return /["$`\\]/.test(hookDest) ? `node ${shellQuotePosix(hookDest)}` : `node "${hookDest}"`
+}
+
+// Also matches what earlier versions registered, so setup upgrades it and uninstall removes it.
 function exactClaudeCommand(command, hookDest) {
   if (typeof command !== 'string') return false
+  if (command === claudeHookCommand(hookDest)) return true
   const normalized = command.replace(/\\/g, '/')
   const normalizedPath = hookDest.replace(/\\/g, '/')
   const current = `node "${normalizedPath}"`
@@ -883,6 +899,17 @@ function runCodexProjectCommand(action) {
   process.exit(0)
 }
 
+// SHA-256 of the LF-normalised content of every earlier released Gemini hook. Such a file is ours
+// and unedited: setup may update it and uninstall may remove it.
+const GEMINI_EARLIER_HOOK_HASHES = [
+  'da727fa1544ddd612abd0cdbe6bc50089708cc964ef1d60eeee4f8a0e1827470', // AVO-198 (cd0c193)
+]
+
+function isEarlierGeminiHook(bytes) {
+  const text = bytes.toString('utf8').replace(/\r\n/g, '\n')
+  return GEMINI_EARLIER_HOOK_HASHES.includes(require('node:crypto').createHash('sha256').update(text).digest('hex'))
+}
+
 function runGeminiProjectCommand(action) {
   const projectRoot = process.cwd()
   const geminiDir = path.join(projectRoot, '.gemini')
@@ -918,6 +945,7 @@ function runGeminiProjectCommand(action) {
     process.exit(1)
   }
   let scriptExists = false
+  let earlierBytes = null
   try {
     const st = fs.lstatSync(hookDest)
     scriptExists = true
@@ -926,10 +954,16 @@ function runGeminiProjectCommand(action) {
         console.error('  Error: Refusing to replace a non-regular Gemini hook path: ' + hookDest)
         process.exit(1)
       }
-    } else if (action === 'setup' && !fs.readFileSync(hookDest).equals(sourceBytes)) {
-      console.error('  Error: Existing Gemini hook differs from the package source: ' + hookDest)
-      console.error('  Preserve or move the file manually before retrying setup.')
-      process.exit(1)
+    } else if (action === 'setup') {
+      const installed = fs.readFileSync(hookDest)
+      if (!installed.equals(sourceBytes)) {
+        if (!isEarlierGeminiHook(installed)) {
+          console.error('  Error: Existing Gemini hook differs from the package source: ' + hookDest)
+          console.error('  Preserve or move the file manually before retrying setup.')
+          process.exit(1)
+        }
+        earlierBytes = installed
+      }
     }
   } catch (error) {
     if (!error || error.code !== 'ENOENT') {
@@ -971,7 +1005,7 @@ function runGeminiProjectCommand(action) {
       fs.mkdirSync(hooksDir, { recursive: true })
       createdGeminiDir = !hadGeminiDir
       createdHooksDir = !hadHooksDir
-      if (!scriptExists) {
+      if (!scriptExists || earlierBytes) {
         const stagedScript = hookDest + '.tmp.' + process.pid + '.' + Math.random().toString(36).slice(2, 8)
         fs.writeFileSync(stagedScript, sourceBytes)
         try { fs.renameSync(stagedScript, hookDest) } catch (error) {
@@ -979,6 +1013,7 @@ function runGeminiProjectCommand(action) {
           throw error
         }
         installedScript = true
+        if (earlierBytes) console.log('  Updated: ' + hookDest)
       }
 
       if (parsed.exists && settingsChanged && !fs.existsSync(backupPath)) {
@@ -997,7 +1032,10 @@ function runGeminiProjectCommand(action) {
   } catch (error) {
     if (installedScript) {
       try {
-        if (fs.readFileSync(hookDest).equals(sourceBytes)) fs.unlinkSync(hookDest)
+        if (fs.readFileSync(hookDest).equals(sourceBytes)) {
+          if (earlierBytes) fs.writeFileSync(hookDest, earlierBytes)
+          else fs.unlinkSync(hookDest)
+        }
       } catch {}
     }
     if (createdBackup) {
@@ -1021,9 +1059,13 @@ function runGeminiProjectCommand(action) {
       try {
         sourceBytes = fs.readFileSync(hookSrc)
         const st = fs.lstatSync(hookDest)
-        if (st.isFile() && !st.isSymbolicLink() && fs.readFileSync(hookDest).equals(sourceBytes)) {
+        const regular = st.isFile() && !st.isSymbolicLink()
+        const installed = regular ? fs.readFileSync(hookDest) : null
+        if (regular && (installed.equals(sourceBytes) || isEarlierGeminiHook(installed))) {
           fs.unlinkSync(hookDest)
           console.log('  Removed: ' + hookDest)
+        } else {
+          console.log('\n  Kept on purpose:\n    ' + hookDest + ' (not recognized as an unedited Virtual Office hook)')
         }
       } catch {
         failures.push(hookDest)
@@ -1125,8 +1167,7 @@ if (command === 'setup') {
   }
 
   // Build hook command (node works on all platforms, no jq/bash dependency)
-  const hookCmd = `node "${hookDest.replace(/\\/g, '/')}"`
-  const hookEntry = { type: 'command', command: hookCmd }
+  const hookEntry = { type: 'command', command: claudeHookCommand(hookDest) }
 
   // Add hooks for all relevant events
   // Register only lifecycle events that can support an honest office state.
@@ -1141,7 +1182,8 @@ if (command === 'setup') {
       const retained = group.hooks.filter(hook => !(isPlainObject(hook) && hook.type === 'command' && exactClaudeCommand(hook.command, hookDest)))
       const hadOwned = retained.length !== group.hooks.length
       if (hadOwned && !inserted) { retained.push(hookEntry); inserted = true }
-      if (retained.length) merged.push(retained.length === group.hooks.length ? group : { ...group, hooks: retained })
+      // Not a length check: swapping one owned hook for the new entry leaves the length unchanged.
+      if (retained.length) merged.push(hadOwned ? { ...group, hooks: retained } : group)
     }
     if (!inserted) merged.push({ hooks: [hookEntry] })
     settings.hooks[event] = merged
@@ -1197,8 +1239,8 @@ const CLAUDE_OWNED_FILES = [
   /^office-hook-capture(\.jsonl(\.1)?)?$/,
   /^office-status-hook\.js\.tmp\.\d+\.[a-z0-9]+$/,
   /^\.office-status-codex-hook-[0-9a-f]{24}\.(state(\.tmp\.\d+\.[0-9a-f]{12})?|lock(\.stale\.\d+\.[0-9a-f]{12})?)$/,
-  /^office-status-gemini-[0-9a-f]{24}\.json(\.lock|\.\d+\.[0-9a-f]{16}\.tmp)$/,
-  /^office-status-antigravity-[0-9a-f]{24}\.json(\.antigravity-lock|\.tmp-[0-9a-f-]{36})$/,
+  /^office-status-gemini-[0-9a-f]{24}\.json(\.lock(\.reclaim-[0-9a-f]{16}-\d+)?|\.\d+\.[0-9a-f]{16}\.tmp)$/,
+  /^office-status-antigravity-[0-9a-f]{24}\.json(\.antigravity-lock(\.reclaim-[0-9a-f]{16}-\d+)?|\.tmp-[0-9a-f-]{36})$/,
 ]
 // The Claude hook's write lock is a directory holding one `owner` file.
 const CLAUDE_LOCK_DIR = /^office-status(-[^.]+)?\.json\.lock(\.stale\.\d+\.\d+\.[a-z0-9]+)?$/

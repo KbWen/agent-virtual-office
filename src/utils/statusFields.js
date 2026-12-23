@@ -12,6 +12,7 @@
  *   role    — allowlist per site (VALID_ROLES); no safe fallback for unknowns
  *   status  — enum + coerce-to-idle (#52) logic differs per site
  *   session — slug-capped, multi-worktree identity field
+ *   activeFileKey — minted by the server only (AVO-255); accepted from API transport, never POSTs
  *
  * Data-path map (all whitelist sites):
  *   SITE 1  public/hooks/office-status-hook.js  ~line 948  payload-build
@@ -21,6 +22,7 @@
  *   SITE 5  src/inference/inferStatus.js   ~line 63   sanitizeAgent
  *   SITE 6  src/inference/agentRouter.js   ~line 122  routeExternalAgents push
  *   SITE 7  src/server/scanSessions.mjs    (spread-through, self-updating — document only)
+ *           src/server/publicStatus.mjs    public allowlist (iterates AGENT_CARRY_FIELDS)
  *   SITE 8  src/systems/store.js           ~line 811  applyExternalStatus ext write
  *   SITE 9  src/utils/statusContract.mjs   THE single source of truth (was an inlined mirror in
  *           normalizePost.mjs; #122 collapsed it — bare Node imports this .mjs directly)
