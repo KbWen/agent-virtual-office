@@ -228,3 +228,18 @@ PR259 dependency audit identified the unchanged Vite8.2.1 baseline as affected b
 Implementation checkpoint: 63ade0cd160614f602c4afb35876cd1638a4ae47. Verification: npm audit0vulnerabilities; full2897PASS/3existing skips; build/budget, render/panel smoke and7-view45-capture local browser pipeline pass. Detailed evidence: .agentcortex/context/archive/codex-codex-avo-199-all-quiet-ci-security-20261021.md. This maintenance change adds no application behavior and does not replace the original AVO199 review/visual acceptance.
 
 Official patch: https://github.com/vitejs/vite/releases/tag/v8.2.4; advisories are linked from the CI report.
+
+
+## Container and reverse-proxy deployment (2026-12-23)
+
+- The runtime image ships the packaged Claude Code hook file, so `/api/health` reports
+  `hook.packaged` in a container as it does natively.
+- `docker-compose.yml` forwards `OFFICE_PROJECT_ROOT` with an empty default. Unset, the project is
+  the container's `/app` and host hook files stay skipped: project isolation is never turned off
+  by a default. `docs/deployment/DEPLOYMENT.md` states the step and the limits (exact path match;
+  linked worktrees need their git metadata mounted read-only at the same paths).
+- The `docker-smoke` CI job starts the image through `docker-compose.yml` and checks health, status,
+  a sprite asset, and that a matching fixture shows while a foreign one does not.
+- The sample `nginx.conf` serves `/api/status/stream` from an exact location: HTTP/1.1, no
+  buffering, 1 h read timeout, the same rate limit, and no `add_header` of its own.
+- `DEPLOYMENT.md` lists every `OFFICE_*` variable the code reads, with its default.

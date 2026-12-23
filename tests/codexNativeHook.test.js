@@ -412,3 +412,126 @@ describe('native Codex lifecycle adapter', () => {
     expect(fs.readFileSync(lockPath, 'utf8')).toBe('successor-owner')
   })
 })
+
+// Windows AV/indexers hold handles for a moment, so rename/unlink/open can fail once or twice.
+describe('native Codex adapter file-contention and input safety', () => {
+  const fail = code => Object.assign(new Error(code), { code })
+  const prompt = box => ({ hook_event_name: 'UserPromptSubmit', session_id: 'root-1', cwd: box.cwd, turn_id: 'turn-1' })
+
+  function inProcess(box, fn) {
+    const prior = process.env.OFFICE_STATUS_DIR
+    process.env.OFFICE_STATUS_DIR = box.statusDir
+    try { return fn() } finally {
+      vi.restoreAllMocks()
+      if (prior === undefined) delete process.env.OFFICE_STATUS_DIR
+      else process.env.OFFICE_STATUS_DIR = prior
+    }
+  }
+  const leftovers = box => fs.readdirSync(box.statusDir).filter(name => /\.(tmp|rollback|stale)\b|\.lock$/.test(name))
+
+  it.each(['EBUSY', 'EPERM', 'EACCES'])('retries a transient %s rename and publishes', code => {
+    const box = setup()
+    inProcess(box, () => {
+      const real = fs.renameSync
+      let failures = 2
+      vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+        if (failures-- > 0) throw fail(code)
+        return real(from, to)
+      })
+      expect(nativeHook.writeEvent(prompt(box))).toBe(true)
+    })
+    expect(roleStatus(box, 'pm').status).toBe('working')
+    expect(leftovers(box)).toEqual([])
+  })
+
+  it('gives up on a rename that keeps failing, well inside the hook deadline', () => {
+    const box = setup()
+    let calls = 0
+    const started = Date.now()
+    inProcess(box, () => {
+      vi.spyOn(fs, 'renameSync').mockImplementation(() => { calls++; throw fail('EPERM') })
+      expect(() => nativeHook.writeEvent(prompt(box))).toThrow('EPERM')
+    })
+    expect(calls).toBeGreaterThan(1)
+    expect(calls).toBeLessThan(10)
+    expect(Date.now() - started).toBeLessThan(1000)
+    expect(files(box)).toEqual([])
+    expect(leftovers(box)).toEqual([])
+  })
+
+  it('closes the descriptor and removes the lock when writing the owner token fails', () => {
+    const box = setup()
+    const lockPath = path.join(box.statusDir, 'test.lock')
+    const closed = []
+    const realClose = fs.closeSync
+    vi.spyOn(fs, 'writeSync').mockImplementation(() => { throw fail('ENOSPC') })
+    vi.spyOn(fs, 'closeSync').mockImplementation(fd => { closed.push(fd); return realClose(fd) })
+    try {
+      expect(() => nativeHook.waitForLock(lockPath)).toThrow('ENOSPC')
+    } finally { vi.restoreAllMocks() }
+    expect(closed).toHaveLength(1)
+    expect(fs.existsSync(lockPath)).toBe(false)
+  })
+
+  it('waits out a transient open error instead of dropping the event', () => {
+    const box = setup()
+    const real = fs.openSync
+    let failures = 2
+    vi.spyOn(fs, 'openSync').mockImplementation((file, ...rest) => {
+      if (String(file).endsWith('.lock') && failures-- > 0) throw fail('EPERM')
+      return real(file, ...rest)
+    })
+    try {
+      const release = nativeHook.waitForLock(path.join(box.statusDir, 'test.lock'))
+      expect(typeof release).toBe('function')
+      release()
+    } finally { vi.restoreAllMocks() }
+  })
+
+  it('removes old displaced lock files and keeps recent ones', () => {
+    const box = setup()
+    const name = suffix => `.office-status-codex-hook-${'a'.repeat(24)}.lock.stale.1.${suffix}`
+    const old = path.join(box.statusDir, name('0'.repeat(12)))
+    const recent = path.join(box.statusDir, name('1'.repeat(12)))
+    const foreign = path.join(box.statusDir, 'mine.lock.stale.1.' + '0'.repeat(12))
+    for (const file of [old, recent, foreign]) fs.writeFileSync(file, 'x')
+    const past = new Date(Date.now() - 60_000)
+    fs.utimesSync(old, past, past)
+    fs.utimesSync(foreign, past, past)
+    expect(invoke(box, { hook_event_name: 'UserPromptSubmit' }).status).toBe(0)
+    expect([old, recent, foreign].map(file => fs.existsSync(file))).toEqual([false, true, true])
+  })
+
+  it('treats a truncated state and status record as missing', () => {
+    const box = setup()
+    invoke(box, { hook_event_name: 'UserPromptSubmit' })
+    for (const file of fs.readdirSync(box.statusDir)) fs.writeFileSync(path.join(box.statusDir, file), '{"clo')
+    expect(invoke(box, { hook_event_name: 'UserPromptSubmit' }).status).toBe(0)
+    expect(roleStatus(box, 'pm').status).toBe('working')
+  })
+
+  const usage = JSON.stringify({ type: 'event_msg', payload: { type: 'token_count', info: { last_token_usage: { input_tokens: 5, output_tokens: 1 } } } })
+
+  it('reads a transcript only from an absolute local path', () => {
+    const box = setup()
+    const file = path.join(box.base, 'rollout.jsonl')
+    fs.writeFileSync(file, usage + '\n')
+    expect(nativeHook.readLatestCodexTokenUsage(file)).toMatchObject({ ctx: 5 })
+    // From inside the folder, so that the name resolves; path.relative() stays absolute across Windows drives.
+    const cwd = process.cwd()
+    process.chdir(box.base)
+    try { expect(nativeHook.readLatestCodexTokenUsage(path.basename(file))).toBeNull() } finally { process.chdir(cwd) }
+    // A double-slash prefix is how UNC and device paths start.
+    expect(nativeHook.readLatestCodexTokenUsage(process.platform === 'win32' ? `\\\\?\\${file}` : `/${file}`)).toBeNull()
+  })
+
+  it.skipIf(process.platform === 'win32')('does not hang on a FIFO transcript', () => {
+    const box = setup()
+    const fifo = path.join(box.base, 'fifo')
+    expect(spawnSync('mkfifo', [fifo]).status).toBe(0)
+    const result = invoke(box, { hook_event_name: 'UserPromptSubmit', transcript_path: fifo })
+    expect(result.signal).toBeNull()
+    expect(result.status).toBe(0)
+    expect(roleStatus(box, 'pm').status).toBe('working')
+  })
+})

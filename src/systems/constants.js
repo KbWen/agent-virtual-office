@@ -58,6 +58,18 @@ export function keepsOwnBehavior(agent) {
   return !!agent && (Boolean(agent.inGroupEvent) || agent.status === 'awaiting-approval')
 }
 
+// A write the scheduler queues for later must find the agent's real status as it left it:
+// `changedAt` moves on every real status or task change.
+export function realStatusStamp(state, agentId) {
+  const entry = state.externalStatus[agentId]
+  return `${state.agents[agentId]?.status}|${entry?.status ?? ''}|${entry?.changedAt ?? ''}`
+}
+
+// Only such an agent may be given an ambient pose by another agent's action.
+export function isUntrackedIdle(state, agentId) {
+  return state.agents[agentId]?.status === 'idle' && (state.externalStatus[agentId]?.status ?? 'idle') === 'idle'
+}
+
 // Movement
 // AVO-184: MIN_AGENT_DIST (circular 35px) removed — dead since the separation contract moved to the
 // visual ellipse (rx32/ry44, PR #105); it was exported but imported nowhere (only stale comments).

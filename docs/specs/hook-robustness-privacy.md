@@ -161,6 +161,13 @@ and what was deliberately left out.
      new label strings needed.
    - `extractContext()` `Agent` case drops the `input.prompt.slice(0, 40)` fallback; only
      `input.description` is used (`null` when absent, same generic-fallback path as above).
+   - No bubble carries raw free text or a path (changed 2026-12-23: the earlier rule still let
+     free text through). `WebFetch` shows the host name only. `Grep` and `AskUserQuestion` give
+     no context, so their labels are generic. An `Agent` description loses a leading `<path>:`
+     (POSIX, Windows, UNC or `~`); when a path would still show, there is no context. A description
+     that starts with a path and has no `<path>: ` label gives context only after a slash command
+     such as `/review`, and only if no slash is left: the words may belong to a folder name with
+     spaces (changed 2026-12-23: parts of folder names leaked).
    - Capture file (`~/.claude/office-hook-capture.jsonl`) rotates to a single `.1` generation once
      it exceeds 10 MB (checked before each append) — bounds total on-disk size to ~2× the cap
      without adding a dependency or a background timer.
@@ -177,9 +184,17 @@ and what was deliberately left out.
    and `parseShorthand()` — a caller-supplied `_seq` (including one arriving via URL params) is
    never forwarded.
 5. **Generic bridge** (`public/hooks/generic-llm-bridge.js`):
-   - `onFileChange()` now takes `watchDir` as a parameter (threaded through from the two
-     `startWatcher()` call sites, which already close over it); `getGitChangedFiles(watchDir)`
-     replaces `getGitChangedFiles(process.cwd())`.
+   - Only watched file events count as activity; the bridge runs no `git diff`
+     (changed 2026-12-23: uncommitted history showed as new work, and the synchronous call could
+     block for 3 s).
+   - With `OFFICE_API_TOKEN` set, every POST carries it as `X-Office-Token`; the bridge connects
+     only to `localhost`, so the token stays on the machine and is never logged
+     (changed 2026-12-23: a token-protected server rejected every update).
+   - A Claude hook write suppresses the bridge only when its `_cwd` is the watched directory, or
+     one lies inside the other; a file without `_cwd` still suppresses
+     (changed 2026-12-23: any project's Claude session silenced the bridge).
+   - A new edit cancels a pending delayed "done", and a finished burst is forgotten
+     (changed 2026-12-23: the delayed clear wiped newer edits).
    - `IGNORE_RE` split into a path-segment-anchored directory check
      (`/(^|[\\/])(node_modules|\.git|dist|\.next|\.nuxt|\.turbo)([\\/]|$)/` — matches `.git/` and
      `dist/` as whole path segments, not substrings) plus a basename-only check for
@@ -211,6 +226,35 @@ and what was deliberately left out.
      longer aborts cleanup of the rest.
    - `uninstall`'s `settings.json` rewrite is now atomic (tmp + rename, same symlink-aware target
      resolution as `setup`) instead of a bare `fs.writeFileSync`.
+
+### Added 2026-12-23 (PR #289 review)
+
+- **Codex native hook**: rename, lock open and lock removal retry `EBUSY`/`EPERM`/`EACCES` a
+  bounded number of times (3 × 15 ms; the hook timeout is 2 s). A failed owner-token write closes
+  and removes its lock. Displaced `.lock.stale.*` files older than the 10 s stale window are removed
+  on the next prompt. A transcript is read only from an absolute, non-UNC path whose opened handle
+  is a regular file.
+- **Manual Codex helper**: writes under `OFFICE_STATUS_DIR` (default `~/.claude`), names the file
+  from its `cwd` argument, and rejects stdin over 1 MiB without writing.
+- **Legacy shell hook**: one temp file per run, removed on exit; a status file holding two
+  documents or nothing is rebuilt. Concurrent runs can still lose each other's merge (no lock).
+
+## Input and file boundaries (added 2026-12-23)
+
+- The Claude hook buffers stdin up to 8 MiB. A larger event is read with every string clipped to
+  64 KiB and then handled as usual, so it still updates the office; a clipped command gets the
+  reason `blocked-unknown`. If the clipped text is still over 8 MiB, nothing is written, the hook
+  prints a fixed message and exits 0.
+- Owner-only on POSIX: the capture log (and its `.1`), session-launch records (0600, directory
+  0700) and skill-context files. An older open capture log or launch directory is tightened.
+  Status files keep the default mode, because a container or another local reader may run under
+  a different user id (`docs/deployment/DEPLOYMENT.md`, Docker).
+- `transcript_path` is read only when it is an absolute local path (no `//` or `\\` prefix, no
+  NUL) and the opened file is a regular file.
+- A launch-record directory this user cannot enter (made by another user, e.g. under `sudo`)
+  counts as no record: the event is published under `process.cwd()` (added 2026-12-23).
+- A session-launch record left broken by a crash, or naming a deleted checkout, is replaced
+  instead of hiding the session (rules: `desktop-worktree-launch-identity.md`).
 
 ## What was dropped
 

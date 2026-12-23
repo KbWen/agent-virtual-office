@@ -6,6 +6,7 @@ vi.setConfig({ testTimeout: 60_000 })
 import { execFileSync, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
+import { createHash } from 'node:crypto'
 import path from 'node:path'
 
 const cliSource = path.resolve('bin/cli.js')
@@ -298,5 +299,85 @@ describe('Gemini project hook setup', () => {
     expect(result.status, result.stderr).toBe(0)
     expect(fs.existsSync(path.join(home, '.claude', 'office-status-hook.js'))).toBe(true)
     expect(fs.existsSync(path.join(home, '.gemini'))).toBe(false)
+  })
+
+  // Every released script must stay recognisable, or its users cannot update or uninstall (AVO-252).
+  const PACKAGED_HOOK_HASH = 'c8f418baf0e3dc6542ff8a4491d57af774194075f366f69767d34b3556172701'
+  const earlierHook = () => fs.readFileSync(path.resolve('tests/fixtures/google-adapters/gemini-hook-cd0c193.js.txt'), 'utf8')
+  const lfHash = (text) => createHash('sha256').update(text.replace(/\r\n/g, '\n')).digest('hex')
+
+  function installed({ script, ...packageOptions } = {}) {
+    const packageRoot = makePackageRoot(packageOptions)
+    const projectRoot = makeProjectDir()
+    const home = makeTempDir('avo-gemini-home-')
+    const run = (action, root = packageRoot) => runCli(root, projectRoot, [action, '--platform', 'gemini'], home)
+    expect(run('setup', makePackageRoot()).status).toBe(0)
+    const scriptPath = path.join(projectRoot, '.gemini', 'hooks', 'office-status-gemini.js')
+    if (script !== undefined) fs.writeFileSync(scriptPath, script)
+    return { run, scriptPath, projectRoot, packaged: path.join(packageRoot, 'public', 'hooks', 'office-status-gemini.js') }
+  }
+
+  it('records the previous hash whenever the packaged hook changes', () => {
+    const current = lfHash(fs.readFileSync(path.resolve('public/hooks/office-status-gemini.js'), 'utf8'))
+    expect(current, `office-status-gemini.js changed: add ${PACKAGED_HOOK_HASH} (if it was released) to GEMINI_EARLIER_HOOK_HASHES in bin/cli.js, then pin the new hash here`).toBe(PACKAGED_HOOK_HASH)
+    const cli = fs.readFileSync(cliSource, 'utf8')
+    expect(cli).toContain(lfHash(earlierHook()))
+    expect(cli).not.toContain(current)
+  })
+
+  it.each([['LF', (text) => text], ['CRLF', (text) => text.replace(/\n/g, '\r\n')]])('setup updates an earlier released script (%s)', (_name, convert) => {
+    const { run, scriptPath, packaged } = installed({ script: convert(earlierHook().replace(/\r\n/g, '\n')) })
+    const result = run('setup')
+    expect(result.status, result.stderr).toBe(0)
+    expect(result.stdout).toContain('Updated: ' + scriptPath)
+    expect(fs.readFileSync(scriptPath)).toEqual(fs.readFileSync(packaged))
+    expect(fs.readdirSync(path.dirname(scriptPath))).toEqual(['office-status-gemini.js'])
+  })
+
+  it('puts the earlier script back when setup fails after updating it', () => {
+    const { run, scriptPath, projectRoot } = installed({ script: earlierHook(), failGeminiSettingsWrite: true })
+    fs.writeFileSync(path.join(projectRoot, '.gemini', 'settings.json'), '{}')
+    expect(run('setup').status).toBe(1)
+    expect(fs.readFileSync(scriptPath, 'utf8')).toBe(earlierHook())
+  })
+
+  it('setup still refuses an edited earlier script and leaves it unchanged', () => {
+    const edited = earlierHook() + '// mine\n'
+    const { run, scriptPath } = installed({ script: edited })
+    const result = run('setup')
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('Existing Gemini hook differs from the package source')
+    expect(fs.readFileSync(scriptPath, 'utf8')).toBe(edited)
+  })
+
+  it('uninstall removes an earlier released script', () => {
+    const { run, scriptPath } = installed({ script: earlierHook() })
+    const result = run('uninstall')
+    expect(result.status, result.stderr).toBe(0)
+    expect(fs.existsSync(scriptPath)).toBe(false)
+  })
+
+  it('uninstall says which edited script it kept', () => {
+    const { run, scriptPath } = installed({ script: earlierHook() + '// mine\n' })
+    const result = run('uninstall')
+    expect(result.status, result.stderr).toBe(0)
+    expect(result.stdout).toContain('Kept on purpose:')
+    expect(result.stdout).toContain(scriptPath + ' (not recognized as an unedited Virtual Office hook)')
+    expect(fs.existsSync(scriptPath)).toBe(true)
+  })
+
+  it.runIf(process.platform !== 'win32')('leaves a symlinked script, even one pointing at an earlier version', () => {
+    const { run, scriptPath, projectRoot } = installed()
+    const target = path.join(projectRoot, 'elsewhere.js')
+    fs.writeFileSync(target, earlierHook())
+    fs.rmSync(scriptPath)
+    fs.symlinkSync(target, scriptPath)
+    const setup = run('setup')
+    expect(setup.status).toBe(1)
+    expect(setup.stderr).toContain('non-regular')
+    const uninstall = run('uninstall')
+    expect(uninstall.stdout).toContain('Kept on purpose:')
+    expect(fs.lstatSync(scriptPath).isSymbolicLink()).toBe(true)
+    expect(fs.readFileSync(target, 'utf8')).toBe(earlierHook())
   })
 })
