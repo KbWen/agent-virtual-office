@@ -78,7 +78,9 @@ First run, update and uninstall
   script; if a registration cannot be removed it keeps the script, says what is left and where, and
   exits non-zero. A settings file with a UTF-8 byte-order mark is accepted by setup and uninstall.
   A successful uninstall removes the capture log and its marker, the launch records, the Codex state
-  and lock files and the legacy `.sh` hook, and lists anything it keeps on purpose.
+  and lock files and the legacy `.sh` hook, and lists anything it keeps on purpose. A hook script
+  path that is a symbolic link is kept and listed, and its target is not touched (changed
+  2026-12-23: setup never creates a link, so it is the user's).
 - **AC-13 (AVO-227)** `HOOK_VERSION` is `1.2.0`; every status file the Claude hook writes carries
   `_hookVersion`. A test pins the hook file's content hash to its version, so a hook change without
   a version change fails.
