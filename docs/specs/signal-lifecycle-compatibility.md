@@ -3,7 +3,7 @@ status: shipped
 title: Signal lifecycle compatibility for Claude Code and Codex
 source: internal
 created: 2026-10-29
-updated: 2026-10-30
+updated: 2026-12-23
 primary_domain: hook-integration
 secondary_domains: []
 ---
@@ -22,6 +22,7 @@ Restore honest observation of real agent work, failure and waiting states after 
 - AC-6: Project-local Codex setup/uninstall merges only identifiable owned hooks/scripts, is idempotent, preserves all unrelated JSON/TOML settings and the existing notify command, rejects ambiguous/malformed/unsafe paths without partial settings writes, and explains native trust/reload requirements without bypassing them. An empty regular hook script or ownership file is treated as an interrupted install: setup replaces it, and uninstall removes an empty hook script that no registration names (changed 2026-12-23: without hard links a power cut can leave one).
 - AC-7: Claude installation refreshes the owned installed script/event list and resolves the proven old/global plus repository/local duplicate while preserving unrelated hook handlers/settings. Modified foreign content is retained; upgrade/rollback has verifiable backups/ownership evidence. Hook identity/version evidence distinguishes stale copies.
 - AC-8: Tests exercise actual current event shapes, error paths, boundaries, source isolation, concurrent/late callbacks, installer repeat/uninstall preservation and privacy. Existing full tests/build/pack checks pass. Server/SSE/rendered-state acceptance covers owner-triggered Claude failure and normal completion, plus actual Codex delivery once its native hook trust is satisfied. Unavailable live paths remain explicitly unproven.
+- AC-9 (added 2026-12-23: a watcher file outlived the five-minute expiry and showed "working" over an unanswered permission wait): The dev server's zero-config file watcher is a last resort, never a successor to a hook session of the same project (linked worktrees included). It writes nothing while such a session is inside the five-minute stale window, and a watcher status written before that window ends never surfaces afterwards. An edit made after it ends does surface; until then, hand edits after a closed or quiet session are not shown. Other projects' sessions neither block nor suppress it.
 
 ## Constraints
 - ADR-003: one normalized transport and existing UI; retain explicit office-status-codex.js input format.

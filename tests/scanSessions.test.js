@@ -1027,3 +1027,79 @@ describe('getSessionStats health fields', () => {
     expect(readPackagedHookVersion(path.join(dir, 'missing.js'))).toBeNull()
   })
 })
+
+// ─── a watcher file must not outlive the hook session that hid it (AVO-250) ───
+
+describe('file-watcher fallback after a hook session expires', () => {
+  let dir
+  let project
+  const T0 = Date.UTC(2026, 0, 1)
+  beforeEach(() => {
+    dir = tmpDir()
+    project = path.join(dir, 'project')
+    fs.mkdirSync(project)
+    vi.useFakeTimers({ toFake: ['Date'] })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+
+  // Both the _seq and the mtime carry the event time, as on a real disk.
+  function writeAt(file, seconds, data) {
+    const at = T0 + seconds * 1000
+    writeSession(dir, file, { type: 'office-status', _seq: String(at), ...data })
+    fs.utimesSync(path.join(dir, file), at / 1000, at / 1000)
+  }
+  const wait = (cwd) => ({ source: 'claude-cli', _cwd: cwd, agents: [{ role: 'dev', status: 'awaiting-approval' }] })
+  const edit = () => ({ source: 'file-watcher', agents: [{ role: 'dev', status: 'working', task: 'Edit' }] })
+  function readAt(seconds) {
+    vi.setSystemTime(T0 + seconds * 1000)
+    const result = scanAndMerge(dir, project)
+    return result && `${result.source}:${result.agents.map(a => a.status).join(',')}`
+  }
+  const table = () => [299, 301, 310, 321].map(readAt)
+  const expired = ['claude-cli:awaiting-approval', null, null, null]
+
+  it('does not show a watched edit made while the wait was current', () => {
+    writeAt('office-status-main.json', 0, wait(project))
+    writeAt('office-status.json', 20, edit())
+    expect(table()).toEqual(expired)
+  })
+
+  it('shows the same table without a watched edit', () => {
+    writeAt('office-status-main.json', 0, wait(project))
+    expect(table()).toEqual(expired)
+  })
+
+  it('does not show an edit written just before the session expired', () => {
+    writeAt('office-status-main.json', 0, wait(project))
+    writeAt('office-status.json', 300, edit())
+    expect([readAt(301), readAt(321)]).toEqual([null, null])
+  })
+
+  it('shows an edit made after the session expired', () => {
+    writeAt('office-status-main.json', 0, wait(project))
+    writeAt('office-status.json', 305, edit())
+    expect([readAt(310), readAt(321)]).toEqual(['file-watcher:working', 'file-watcher:working'])
+    expect(scanAndMerge(dir, project)._hint).toBe('no-hooks')
+  })
+
+  it('is not affected by another project, fresh or expired', () => {
+    const other = path.join(dir, 'other')
+    fs.mkdirSync(other)
+    writeAt('office-status-other.json', 10, wait(other))
+    writeAt('office-status.json', 20, edit())
+    // The other project's session is current at 100 s and expired at 315 s.
+    expect([readAt(100), readAt(315)]).toEqual(['file-watcher:working', 'file-watcher:working'])
+    writeAt('office-status-main.json', 0, wait(project))
+    writeAt('office-status-other.json', 310, wait(other))
+    expect(readAt(315)).toBeNull()
+  })
+
+  it('ignores a session file with no project, as the live pass does', () => {
+    writeAt('office-status-old.json', 30, { source: 'claude-cli', agents: [{ role: 'qa', status: 'working' }] })
+    writeAt('office-status.json', 20, edit())
+    expect(readAt(315)).toBe('file-watcher:working')
+  })
+})

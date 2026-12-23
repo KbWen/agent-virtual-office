@@ -131,6 +131,7 @@ export function routeExternalAgents(agents) {
         status: VALID_STATUSES.includes(entry.status) ? entry.status : 'working',
         session: entry.session || null,
         ...carry,
+        ...(entry.activeFileKey ? { activeFileKey: entry.activeFileKey } : {}),
       })
     }
   }
