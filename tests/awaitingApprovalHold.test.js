@@ -44,7 +44,8 @@ describe('the organic scheduler does not take over an agent that waits for appro
   })
 
   it('leaves every other status on its organic path', () => {
-    for (const status of ['idle', 'working', 'done', 'blocked', 'planning']) {
+    // planning has its own hold since AC-R1a (tests/dialogueHonesty.test.jsx)
+    for (const status of ['idle', 'working', 'done', 'blocked']) {
       const seen = new Set()
       for (let i = 0; i < 200; i++) seen.add(getNextBehavior('dev', status, 9, 'normal').behaviorId)
       expect(seen.has(WAITING), status).toBe(false)

@@ -77,6 +77,7 @@ export default function ActivityFeed({ mode = 'full' }) {
     <div ref={rootRef} className={`fixed top-3 right-3 z-50 select-none transition-all duration-200 ${collapsed ? 'w-10' : 'w-72 max-w-[calc(100vw-1.5rem)]'}`}>
       {/* Toggle button */}
       <button
+        data-activity-toggle
         ref={toggleRef}
         aria-expanded={!collapsed}
         onClick={() => setCollapsed(!collapsed)}

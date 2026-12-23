@@ -3,7 +3,7 @@ status: shipped
 title: Same-repository worktree visibility and token-meter continuity
 source: internal
 created: 2026-12-16
-updated: 2026-12-16
+updated: 2026-12-23
 primary_domain: hook-integration
 secondary_domains: [office-runtime]
 ---
@@ -47,6 +47,16 @@ see Out of scope.
 - AC-6: Tests cover each AC, including the rejection cases, and fail with the guarded behavior
   removed. The full suite, build, bundle budget and pack smoke pass.
 
+- AC-7 (added 2026-12-23: helpers were drawn and counted on another session's idle role): With two
+  or more sessions, each helper belongs to the lead of its own session. The merge adds
+  `parentId` (`<session>~<parentRole>`) to every helper and leaves `parentRole` as the base role.
+  The scene, the list count and the lead's "supervising" mark use `parentId` when present. When
+  that character is not in the office, the helper is drawn and counted nowhere. Between equally
+  urgent roles of one session, the one that leads helpers represents the session; a more urgent
+  role still wins. `parentId` comes only from the server merge: a value in a session file or a
+  browser message is ignored. With one session nothing changes. Cap, "+N" and heavy-load cue of
+  `subagent-helper-huddle.md` apply to each lead.
+
 (AC-1 and AC-2, the hook-side worktree identity, were withdrawn from this release; see below.)
 
 ## Domain Decisions
@@ -60,7 +70,8 @@ see Out of scope.
 - ADR-002 (amended 2026-12-16): project isolation is "same git repository", not "same path".
 - ADR-006: the token meter stays a context-size indicator. No cost, totals or history.
 - The hook remains a standalone CommonJS file with no new dependency.
-- No change to the office-status schema, roles, statuses or UI.
+- No change to the office-status schema, roles, statuses or UI. (changed 2026-12-23: AC-7 adds the
+  server-derived helper field `parentId`)
 
 ## Out of scope
 

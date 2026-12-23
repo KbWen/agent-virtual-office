@@ -4,7 +4,8 @@
  * Polls the store every 5 seconds. When an agent stays in `status === 'blocked'`
  * for at least 30 seconds AND the tab is not in the foreground AND the user
  * has granted Notification permission, fires a single browser Notification per
- * blocked episode (transitions out of blocked reset the dedupe key).
+ * blocked episode (the recurring-failure notice counts as that one; transitions out of
+ * blocked reset the dedupe key).
  *
  * Design constraints:
  *   1. Permission UX: modern browsers reject `Notification.requestPermission()`
@@ -33,6 +34,7 @@ const POLL_INTERVAL_MS = 5_000
 
 // Per-agent dedupe state. Module-scope so reload-style remounts share continuity.
 const blockedSince = new Map()  // agentId → timestamp when first observed in blocked state
+// AVO-170: an entry means this episode already notified (either notice) — one episode, one popup.
 const notifiedFor  = new Map()  // agentId → blocked-since timestamp we already fired for
 // AVO-117: recurring-failure dedupe — agentId → reasonCode we already fired a recurring notice for.
 // Reset on leaving the blocked family so a fresh recurrence (after recovery) can re-fire once.
@@ -128,8 +130,11 @@ function pruneEvictedAgents(currentAgents) {
   for (const agentId of blockedSince.keys()) {
     if (!(agentId in currentAgents)) {
       blockedSince.delete(agentId)
-      notifiedFor.delete(agentId)
     }
+  }
+  // A recurring notice can mark an episode that never set blockedSince, so prune by own keys.
+  for (const agentId of notifiedFor.keys()) {
+    if (!(agentId in currentAgents)) notifiedFor.delete(agentId)
   }
   // AVO-172: recurringNotifiedFor can hold keys that blockedSince does NOT (an episode entering
   // via the awaiting-approval branch never sets blockedSince), so prune it by its OWN keys.
@@ -161,19 +166,20 @@ function tick(store, opts, now = Date.now) {
       // 'blocked' signal re-asserts for the same unanswered prompt.
       if (a?.status === 'blocked' && !blockedSince.has(id)) blockedSince.set(id, t0)
       // AVO-117: recurring-failure notice — fire ONCE per recurring (agent, reason) while in the
-      // blocked family. Independent of the 30s-duration notice above (a recurrence is its own signal).
-      if (canFire) {
+      // blocked family. It takes the place of the 30s notice for this episode, and vice versa.
+      if (canFire && !notifiedFor.has(id)) {
         const st = store.getState()
         const rc = st.externalStatus?.[id]?.reasonCode
         if (recurringInfo(st.recurringFailureLog, { agentId: id, reasonCode: rc, now: t0 }).recurring
             && recurringNotifiedFor.get(id) !== rc) {
           fireRecurringNotification(id, rc)
           recurringNotifiedFor.set(id, rc)
+          notifiedFor.set(id, blockedSince.get(id))
         }
       }
       if (!canFire || !blockedSince.has(id)) continue
       const since = blockedSince.get(id)
-      if (t0 - since >= opts.thresholdMs && notifiedFor.get(id) !== since) {
+      if (t0 - since >= opts.thresholdMs && !notifiedFor.has(id)) {
         fireNotification(id)
         notifiedFor.set(id, since)  // dedupe — same episode keyed by start-time
       }

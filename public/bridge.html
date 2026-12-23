@@ -52,7 +52,7 @@
 </head>
 <body>
   <h1>Office Bridge <span style="font-size:11px;color:#64748b;font-weight:normal">— Debug & Test Tool</span></h1>
-  <p class="subtitle">Send status to the Virtual Office running in another tab. Open office at <a href="/?mode=panel" style="color:#3b82f6" target="_blank">panel mode</a> or <a href="/" style="color:#3b82f6" target="_blank">full mode</a></p>
+  <p class="subtitle">Send status to the Virtual Office running in another tab. Open office at <a href="/?mode=panel" style="color:#3b82f6" target="_blank" rel="noopener noreferrer">panel mode</a> or <a href="/" style="color:#3b82f6" target="_blank" rel="noopener noreferrer">full mode</a></p>
 
   <div class="connection-status">
     <span class="status-dot dot-connected" id="statusDot"></span>
@@ -101,7 +101,7 @@ http://localhost:5174?mode=panel</code>
       </div>
       <div class="platform-card">
         <h3>Claude Desktop</h3>
-        <p>Embed as iframe. Passive title detection, no setup</p>
+        <p>Embed as iframe from the dev server. The production server refuses to be framed.</p>
         <code>&lt;iframe src="http://localhost:5174?mode=panel"&gt;</code>
       </div>
       <div class="platform-card">
@@ -121,7 +121,7 @@ officeBridge.send({
       </div>
       <div class="platform-card">
         <h3>Antigravity Panel</h3>
-        <p>Embed panel mode, push via global variable</p>
+        <p>Embed panel mode (dev server only), push via global variable</p>
         <code>&lt;iframe src="?mode=panel"&gt;
 window.__office_status__ = {
   _seq: Date.now(),
@@ -131,11 +131,11 @@ window.__office_status__ = {
       </div>
       <div class="platform-card">
         <h3>Any iframe / Artifact</h3>
-        <p>postMessage from parent frame</p>
+        <p>postMessage from the parent frame (dev server only). Name the office's origin, not '*'.</p>
         <code>iframe.contentWindow.postMessage({
   type: 'office-status',
   agents: [{role:'dev', status:'working'}]
-}, '*')</code>
+}, 'http://localhost:5174')</code>
       </div>
     </div>
   </div>

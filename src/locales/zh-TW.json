@@ -323,6 +323,8 @@
   "errors": {
     "title": "發生錯誤",
     "unknown": "未知錯誤",
+    "inspectorFailed": "無法顯示角色詳情",
+    "feedFailed": "無法顯示活動記錄",
     "retry": "重試",
     "reload": "重新載入頁面"
   },
@@ -355,6 +357,7 @@
     "close": "關閉資訊卡"
   },
   "settings": {
+    "langNotSaved": "只有這個瀏覽器換了語言，Hook 訊息仍維持原本的語言。",
     "weather": "天氣動畫",
     "lighting": "時段光線",
     "soundscape": "環境音",

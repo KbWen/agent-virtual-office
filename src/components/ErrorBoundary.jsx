@@ -36,8 +36,18 @@ export default class ErrorBoundary extends React.Component {
     console.error('[ErrorBoundary]', error, info.componentStack)
   }
 
+  // A changed resetKey (another selection, a toggle) is a fresh attempt.
+  componentDidUpdate(prevProps) {
+    if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) this.reset()
+  }
+
+  reset = () => this.setState({ hasError: false, error: null })
+
   render() {
     if (this.state.hasError) {
+      // Overlays pass their own fallback (null = render nothing) so the office stays up.
+      const { fallback } = this.props
+      if (fallback !== undefined) return typeof fallback === 'function' ? fallback({ retry: this.reset }) : fallback
       return (
         <div role="alert" style={{
           display: 'flex', alignItems: 'center', justifyContent: 'center',
@@ -49,7 +59,7 @@ export default class ErrorBoundary extends React.Component {
             {this.state.error?.message || text('unknown')}
           </div>
           <div style={{ display: 'flex', gap: '8px' }}>
-            <button type="button" onClick={() => this.setState({ hasError: false, error: null })} style={BUTTON_STYLE}>
+            <button type="button" onClick={this.reset} style={BUTTON_STYLE}>
               {text('retry')}
             </button>
             <button type="button" onClick={() => window.location.reload()} style={BUTTON_STYLE}>

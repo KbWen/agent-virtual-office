@@ -323,6 +323,8 @@
   "errors": {
     "title": "Something went wrong",
     "unknown": "Unknown error",
+    "inspectorFailed": "The agent inspector could not be shown",
+    "feedFailed": "The activity feed could not be shown",
     "retry": "Retry",
     "reload": "Reload page"
   },
@@ -355,6 +357,7 @@
     "close": "Close inspector"
   },
   "settings": {
+    "langNotSaved": "Only this browser changed language. Hook messages keep theirs.",
     "weather": "Weather animations",
     "lighting": "Time-of-day lighting",
     "soundscape": "Ambient soundscape",
