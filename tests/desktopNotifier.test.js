@@ -20,6 +20,7 @@ import {
   _resetDesktopNotifierState,
   _recurringNotifiedKeys,
 } from '../src/inference/desktopNotifier.js'
+import { useOfficeStore } from '../src/systems/store.js'
 
 // Minimal store shim
 function makeStore(initialAgents = {}) {
@@ -434,5 +435,55 @@ describe('desktopNotifier — recurring-failure notice (AVO-117)', () => {
     state = { ...state, agents: {} }
     stop()
     expect(_recurringNotifiedKeys()).not.toContain('dev')
+  })
+})
+
+describe('desktopNotifier — one blocked episode notifies once (AVO-170)', () => {
+  const block = (reasonCode) => useOfficeStore.getState().applyExternalStatus(
+    [{ agentId: 'dev', status: 'blocked', reasonCode }], { source: 'claude' })
+  const recover = () => useOfficeStore.getState().applyExternalStatus(
+    [{ agentId: 'dev', status: 'working' }], { source: 'claude' })
+  const tags = () => MockNotification.lastFired.map((n) => n.tag)
+  const run = () => startDesktopNotifier(useOfficeStore, { intervalMs: 1000, thresholdMs: 30000 })
+  beforeEach(() => useOfficeStore.setState({ externalStatus: {}, recurringFailureLog: {} }))
+
+  it('the recurring notice stands in for the 30 s notice of the same episode', () => {
+    block('test-run-failed'); recover(); block('test-run-failed'); recover(); block('test-run-failed')
+    const stop = run()
+    vi.advanceTimersByTime(60000)
+    expect(tags()).toEqual(['office-recurring-dev-test-run-failed'])
+    // A later, separate episode still notifies.
+    recover(); vi.advanceTimersByTime(2000)
+    block('test-run-failed'); vi.advanceTimersByTime(60000)
+    expect(tags()).toHaveLength(2)
+    stop()
+  })
+
+  it('after the 30 s notice, a reason that turns recurring mid-episode stays quiet', () => {
+    block('build-failed'); recover(); block('build-failed'); recover()
+    block('test-run-failed')
+    const stop = run()
+    vi.advanceTimersByTime(31000)
+    block('build-failed')  // same stuck state, third build failure
+    vi.advanceTimersByTime(60000)
+    expect(tags()).toEqual(['office-blocked-dev'])
+    stop()
+  })
+
+  it('an evicted agent that only ever showed awaiting-approval does not mute its re-spawn', () => {
+    const now = Date.now()
+    let state = {
+      agents: { 'wt~dev': { status: 'awaiting-approval' } },
+      externalStatus: { 'wt~dev': { reasonCode: 'build-failed' } },
+      recurringFailureLog: { 'wt~dev': { 'build-failed': [now - 2, now - 1, now] } },
+    }
+    const stop = startDesktopNotifier({ getState: () => state }, { intervalMs: 1000, thresholdMs: 30000 })
+    expect(tags()).toHaveLength(1)
+    state = { ...state, agents: {} }
+    vi.advanceTimersByTime(2000)
+    state = { ...state, agents: { 'wt~dev': { status: 'blocked' } }, externalStatus: {} }
+    vi.advanceTimersByTime(40000)
+    expect(tags()).toEqual(['office-recurring-wt~dev-build-failed', 'office-blocked-wt~dev'])
+    stop()
   })
 })

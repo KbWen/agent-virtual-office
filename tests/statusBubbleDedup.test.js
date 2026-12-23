@@ -1,4 +1,5 @@
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { __setRng, resetRng } from '../src/systems/rng.js'
 import { useOfficeStore } from '../src/systems/store.js'
 
 // Regression: a speech bubble must fire on a REAL status/task change, not on every poll/heartbeat
@@ -7,7 +8,9 @@ import { useOfficeStore } from '../src/systems/store.js'
 // speaks for no reason / refresh feeling" the owner reported. (Same class as the changedAt 0s fix.)
 
 describe('status bubble fires on change, not on poll re-apply', () => {
+  afterEach(() => resetRng())
   beforeEach(() => {
+    __setRng(() => 0) // working lines are gated at 20% (AC-S1b); these cases need the line shown
     useOfficeStore.setState({ externalStatus: {} })
     useOfficeStore.setState((s) => {
       const agents = {}

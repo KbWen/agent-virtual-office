@@ -58,13 +58,13 @@ function nextSeq() {
   return String(_seqLast)
 }
 
-function getSessionSlug() {
-  const cwdHash = require('crypto').createHash('md5').update(process.cwd()).digest('hex').slice(0, 4)
+function getSessionSlug(cwd = process.cwd()) {
+  const cwdHash = require('crypto').createHash('md5').update(cwd).digest('hex').slice(0, 4)
   try {
     // Read .git/HEAD directly instead of spawning `git rev-parse` — a child process
     // adds ~10-30ms latency to every status write. Mirrors office-status-hook.js,
     // which was already optimized this way; the codex hook had been left on execSync.
-    const gitEntry = path.join(process.cwd(), '.git')
+    const gitEntry = path.join(cwd, '.git')
     let headContent = null
     if (fs.existsSync(gitEntry)) {
       const stat = fs.statSync(gitEntry)
@@ -94,7 +94,7 @@ function getSessionSlug() {
     }
   } catch {}
 
-  const cwdSlug = path.basename(process.cwd()).replace(/[^a-zA-Z0-9]/g, '-').replace(/-+/g, '-').slice(0, 28).replace(/^-+|-+$/g, '') || 'default'
+  const cwdSlug = path.basename(cwd).replace(/[^a-zA-Z0-9]/g, '-').replace(/-+/g, '-').slice(0, 28).replace(/^-+|-+$/g, '') || 'default'
   return `${cwdSlug}-${cwdHash}`
 }
 
@@ -175,7 +175,7 @@ function normalizeCodexStatusPayload(body, now = Date.now()) {
 }
 
 function writeCodexStatusFile(payload, cwd = process.cwd()) {
-  const sessionSlug = getSessionSlug()
+  const sessionSlug = getSessionSlug(cwd)
   // AVO audit remediation (2026-09-26, finding #1): Codex writes into its OWN filename
   // namespace (`office-status-codex-<slug>.json`) instead of sharing office-status-hook.js's
   // `office-status-<slug>.json` scheme. Before this fix, a Codex write with no lock and no
@@ -183,7 +183,8 @@ function writeCodexStatusFile(payload, cwd = process.cwd()) {
   // (_stopped/_stoppedAt/_promptId/helpers/other agents) whenever both wrote the same file
   // for the same checkout+branch. The `source: 'codex-cli'` field also now gates
   // office-status-hook.js's cleanupGhostAliases (belt + suspenders — see that file).
-  const statusFile = path.join(os.homedir(), '.claude', `office-status-codex-${sessionSlug}.json`)
+  const statusDir = path.resolve(process.env.OFFICE_STATUS_DIR || path.join(os.homedir(), '.claude'))
+  const statusFile = path.join(statusDir, `office-status-codex-${sessionSlug}.json`)
   const normalized = normalizeCodexStatusPayload(payload)
   const output = {
     ...normalized,
@@ -209,6 +210,9 @@ function writeCodexStatusFile(payload, cwd = process.cwd()) {
   return { statusFile, payload: output }
 }
 
+// A status payload is a few KB; anything this large is a mistake, not a status.
+const MAX_STDIN_BYTES = 1024 * 1024
+
 function readPayloadFromInput(argv, stdin) {
   const arg = argv[2]
   const raw = arg && arg !== '--stdin' ? arg : stdin.trim()
@@ -231,7 +235,12 @@ async function main() {
   let stdin = ''
   if (needsStdin && !process.stdin.isTTY) {
     process.stdin.setEncoding('utf-8')
-    for await (const chunk of process.stdin) stdin += chunk
+    let bytes = 0
+    for await (const chunk of process.stdin) {
+      bytes += Buffer.byteLength(chunk, 'utf8')
+      if (bytes > MAX_STDIN_BYTES) throw new Error('status input too large')
+      stdin += chunk
+    }
   }
 
   const payload = readPayloadFromInput(process.argv, stdin)

@@ -48,8 +48,9 @@ export default function CozyCardPreview({ input, onClose, reducedMotion = false 
       link.remove()
     }
   }
+  // tabIndex: a click on the card's padding keeps focus in it, so office shortcuts stay quiet.
   return (
-    <section role="dialog" aria-modal="false" aria-labelledby={titleId} className={cozyPopoverClass}
+    <section role="dialog" aria-modal="false" aria-labelledby={titleId} tabIndex={-1} className={cozyPopoverClass}
       style={{ width: 'min(480px, calc(100vw - 24px))', animation: reducedMotion ? 'none' : 'cozy-card-lift 180ms ease-out' }} data-cozy-card="true">
       <div className="flex items-center justify-between gap-3">
         <h2 id={titleId} className="text-sm font-semibold">{t('cozy.cardTitle', 'Your office postcard')}</h2>

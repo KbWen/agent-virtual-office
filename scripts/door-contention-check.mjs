@@ -42,7 +42,7 @@ try {
     const rooms = {
       entranceToMain: [{ x: 75, y: 85 }, { x: 150, y: 85 }],
       mainToMeeting: [{ x: 660, y: 205 }, { x: 700, y: 205 }],
-      mainToLounge: [{ x: 175, y: 490 }, { x: 315, y: 490 }],
+      mainToLounge: [{ x: 200, y: 490 }, { x: 315, y: 490 }],
       mainToResearch: [{ x: 620, y: 490 }, { x: 720, y: 490 }],
     }
     const main = [{ x: 300, y: 250 }, { x: 430, y: 250 }]
