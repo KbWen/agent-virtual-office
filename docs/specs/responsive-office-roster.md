@@ -1,6 +1,6 @@
 ---
 kind: feature
-status: draft
+status: shipped
 primary_domain: frontend
 parent_spec: docs/specs/ux-vibe-rebalance.md
 created: 2026-06-04
@@ -21,7 +21,11 @@ created: 2026-06-04
 > (only in the full window). Raising the cap is an owner call (trades readability for collision risk).
 > The Hybrid AC-1/2/3 below are HISTORICAL (not the as-built contract).
 >
-> **Status: DRAFT — the responsive behavior is SHIPPED (per As-Built above); the Hybrid text is retained for history.**
+> **Status: SHIPPED in v1.2.0 (PR #44, 2026-06-05).** The Hybrid text is kept for history.
+>
+> **Changed 2026-06-11 (PR #130):** the office no longer fills the width and clips. It shows the whole 800x560 scene
+> inside the pane (`preserveAspectRatio="xMidYMid meet"`): a wide pane has space left and right, a tall pane above and
+> below, and nothing is cropped. Limitation (a) above no longer applies.
 
 ## Problem
 
@@ -66,21 +70,21 @@ be the **reflowable content** (the presence rail + activity feed). Therefore:
 
 Verify over a sweep of NORMAL sizes — widths {360, 480, 640, 900, 1280} × heights {520, 700, 900, 1100} (20 combos):
 
-- **AC-1 (fills, every size):** at every swept size, total rendered content covers **≥ 92% of pane height** (office band + live panel), with **no empty band > 48px** anywhere. No "floating small thing in a big pane."
-- **AC-2 (office never cropped, never dominates a tall pane):** office scaled by width (centered, full art visible); office band height ≤ 55% pane height; office horizontally centered (`|leftMargin − rightMargin| ≤ 8px`).
-- **AC-3 (live panel fills remainder):** the presence+feed panel's height = pane height − office band − chrome, ± 8px; it scrolls internally if its content overflows (never overflows the pane).
-- **AC-4 (legibility, every size):** on-screen text never below — agent name **14px**, status/feed body **12px**, time **10px** — at ALL swept sizes (counter-scale if needed, like POINT 2).
-- **AC-5 (single column / no sparse grid):** the live panel is a single column at every width (centered max-width only as a readability cap, with the office filling the width above it — so the pane never looks half-empty).
+- *(not in force; changed 2026-06-04: owner rejected the Hybrid)* **AC-1 (fills, every size):** at every swept size, total rendered content covers **≥ 92% of pane height** (office band + live panel), with **no empty band > 48px** anywhere. No "floating small thing in a big pane."
+- *(not in force; changed 2026-06-04: owner rejected the Hybrid)* **AC-2 (office never cropped, never dominates a tall pane):** office scaled by width (centered, full art visible); office band height ≤ 55% pane height; office horizontally centered (`|leftMargin − rightMargin| ≤ 8px`).
+- *(not in force; changed 2026-06-04: owner rejected the Hybrid)* **AC-3 (live panel fills remainder):** the presence+feed panel's height = pane height − office band − chrome, ± 8px; it scrolls internally if its content overflows (never overflows the pane).
+- *(changed 2026-06-04: in a very narrow dock the agent name may be smaller than 14px, see limitation (b) above)* **AC-4 (legibility, every size):** on-screen text never below — agent name **14px**, status/feed body **12px**, time **10px** — at ALL swept sizes (counter-scale if needed, like POINT 2).
+- *(changed 2026-06-04: the list fills the pane width, with no max-width cap)* **AC-5 (single column / no sparse grid):** the live panel is a single column at every width (centered max-width only as a readability cap, with the office filling the width above it — so the pane never looks half-empty).
 - **AC-6 (no regression):** `movementSystem` + agent sprites byte-unchanged; the office's own scene rendering unchanged; wide full-window office still looks right.
 - **AC-7 (existing contract holds):** blocked pins top + only-blocked reorders; feed = real events only; team-status strip (blocked › workflow › active); times real/"now" never "0s"; reducedMotion + a11y intact.
 
 ## Domain Decisions
 
-- The office is a fixed **landscape** (800×560); it fills the pane **WIDTH** via `aspect-ratio: 800/560` + center + clip — no left/right whitespace, sides never cropped.
+- The office is a fixed **landscape** (800×560) and is always shown whole, centered in the pane (changed 2026-06-11: PR #130; before, it filled the pane width and clipped top and bottom).
 - The "Hybrid" (office band + roster panel stacked) was **rejected by the owner**; the roster is a manual ☰ toggle, not an auto-switch.
 - Agent labels counter-scale via `labelScale` (`LABEL_SCALE_MAX=1.5`) to hold ~12px on-screen down to office-scale 0.667; the cap is kept to avoid name-tag collision (POINT-2).
 - Top-row agents' speech bubbles flip BELOW when they would clip the office top edge.
-- Accepted limits: extreme wide-short ratios (≳1.8:1) clip top/bottom (~38% at 1280×560); very narrow docks shrink labels below AC-4's 14px floor.
+- Accepted limits: panes wider than the scene leave space left and right (changed 2026-06-11: PR #130); very narrow docks shrink labels below AC-4's 14px floor.
 - Verification: `getBoundingClientRect` measurement across sizes (preview screenshots broken) + owner visual confirm.
 
 ## Out of scope / non-goals
@@ -92,7 +96,7 @@ Verify over a sweep of NORMAL sizes — widths {360, 480, 640, 900, 1280} × hei
 measurement** (`getBoundingClientRect` via preview_eval, swept across the 20 sizes) + unit tests for
 the pure sizing math + the owner's visual confirmation. No "looks fine" without a measured number.
 
-## Open question for the owner (one quick confirm before /plan)
+## Open question for the owner (answered 2026-06-04: the Hybrid was rejected)
 Approve the **fluid Hybrid** (office band on top + live panel filling the rest, continuously, no
 thresholds)? Or do you want the office to be able to take MORE/LESS than ~55% of a tall pane (i.e.
 tune the office-vs-panel balance)? Once you confirm, I run `/plan → /implement → /review → /test`

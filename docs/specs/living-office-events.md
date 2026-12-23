@@ -1,6 +1,6 @@
 ---
 kind: feature
-status: draft
+status: shipped
 primary_domain: frontend
 parent_spec: docs/specs/ux-vibe-rebalance.md
 created: 2026-06-04
@@ -8,7 +8,7 @@ created: 2026-06-04
 
 # Spec: Living Office — Honest Team Liveliness & Event System
 
-> **Status: DRAFT — review-gate passed, awaiting owner approval before implementation.** Produced by
+> **Status: SHIPPED in v1.2.0 (PR #44, 2026-06-05).** Produced by
 > a 3-expert roundtable (game design / AI-behavior systems / calm-tech UX) + two code audits
 > (signal-vs-event driving; full signal & daily-life inventory), then **adversarially reviewed by the
 > same three experts** (2× CHANGES-NEEDED + 1× PASS) — all findings folded in (see Expert Review Gate

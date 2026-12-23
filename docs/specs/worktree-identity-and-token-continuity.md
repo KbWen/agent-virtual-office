@@ -1,5 +1,5 @@
 ---
-status: frozen
+status: shipped
 title: Same-repository worktree visibility and token-meter continuity
 source: internal
 created: 2026-12-16

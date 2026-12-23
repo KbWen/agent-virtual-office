@@ -1,5 +1,5 @@
 ---
-status: frozen
+status: shipped
 title: UX Vibe Rebalance (deletion/demotion core)
 source: external
 source_doc: _raw-intake.md (5-lens expert design panel, owner-approved "do all")
