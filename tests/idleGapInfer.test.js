@@ -109,6 +109,17 @@ describe('idleGapInfer — working → thinking inference', () => {
     stop()
   })
 
+  it('keeps the same-file key on an inferred update (AVO-255)', () => {
+    const prev = { task: 'Edit', activeFile: 'index.js', activeFileKey: '0123456789abcdef' }
+    const store = makeStore({ dev: { status: 'working' } })
+    const state = store.getState
+    store.getState = () => ({ ...state(), externalStatus: { dev: prev } })
+    const stop = startIdleGapInference(store, { intervalMs: 1000 })
+    vi.advanceTimersByTime(46000)
+    expect(store.applyExternalStatus.mock.calls[0][0][0]).toMatchObject(prev)
+    stop()
+  })
+
   it('configurable threshold respected', () => {
     const store = makeStore({ dev: { status: 'working', task: 'Bash' } })
     const stop = startIdleGapInference(store, { intervalMs: 500, workingGapMs: 5000 })

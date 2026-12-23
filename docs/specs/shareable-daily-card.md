@@ -115,8 +115,12 @@ no fabricated counts; ZONE 1/2 still render the real (calm) weather + scene.
 - **AC-2** All card + control strings render in **en and zh-TW with no clipped text**.
   Verify: canvas text-measurement is not available in the vitest env (no jsdom/canvas),
   so this is verified LIVE via headless Playwright (scripts/daily-card-shot.mjs) — both
-  locales rendered; `wrapText` (word-wrap + zh-TW char-wrap fallback) keeps copy inside
-  the card box (visually confirmed, multi-line caption wraps cleanly).
+  locales rendered; `wrapText` keeps copy inside
+  the card box: CJK breaks between characters, numbers and Latin words stay whole, the caption
+  takes at most two lines and the blocked tail one, each shortened with an ellipsis; no text
+  overlaps other text or the footer divider. Text contrast is at least 4.5:1, or 3:1 for large
+  text (24px+, or bold 18.7px+), on every sky (unit-tested). (changed 2026-12-23: storm and rain
+  mood words and the small grey text were hard to read, and long or two-line copy collided)
 - **AC-3** **Empty/slow day renders honestly** — zero done/blocked/events produces the
   quiet-day variant with NO fabricated numbers. Verify: unit test with empty ledgers
   asserts the prose contains no count and no highlight line.

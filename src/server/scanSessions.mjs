@@ -94,7 +94,7 @@ export function gitCommonDirOf(dir, now = Date.now()) {
 // Producers can stamp either the launch directory or its physical path. Resolve
 // only the configured project, never a path supplied by another session. A linked
 // worktree (or the main checkout) of the project's repository also matches.
-function projectMatcher(projectRoot) {
+export function projectMatcher(projectRoot) {
   const logical = path.resolve(projectRoot)
   let physical = logical
   try { physical = fs.realpathSync.native(logical) } catch { /* Keep literal matching for unavailable roots. */ }
@@ -245,6 +245,31 @@ function readSessionFileCached(fullPath) {
 }
 
 /**
+ * Newest `_seq` of this project's slugged session files (0 = none). A watcher file written
+ * before that session reaches STALE_MS was hidden by it, and must not surface afterwards
+ * (AVO-250). Only files changed within 2 x STALE_MS can matter: an older session expired
+ * before any watcher file that is still fresh was written.
+ */
+export function latestHookSeq(dir, matchesProject, now = Date.now()) {
+  let files
+  try { files = fs.readdirSync(dir) } catch { return 0 }  // no status dir: no sessions
+  let latest = 0
+  for (const file of files) {
+    if (file === 'office-status.json' || !STATUS_FILE_RE.test(file)) continue
+    try {
+      const fullPath = path.join(dir, file)
+      const stat = fs.statSync(fullPath)
+      if (!stat.isFile() || now - stat.mtimeMs > 2 * STALE_MS) continue  // reading a pipe would never return
+      const data = JSON.parse(fs.readFileSync(fullPath, 'utf-8'))
+      if (data.source === 'file-watcher' || !data._cwd || !matchesProject(data._cwd)) continue
+      const seq = parseInt(data._seq, 10)
+      if (seq > latest && seq <= now + FUTURE_MS) latest = seq
+    } catch { /* vanished or half-written: the live pass skips it too */ }
+  }
+  return latest
+}
+
+/**
  * Scan, dedup, and merge all active session files.
  *
  * @param {string} dir         - Directory to scan (usually ~/.claude/)
@@ -295,6 +320,14 @@ export function scanAndMerge(dir, projectRoot) {
   if (sessions.length === 0) {
     fromFallback = true
     scanDir(false)
+    // The strict pass is empty, so any session of this project has expired by now.
+    if (sessions.some(s => s.data.source === 'file-watcher')) {
+      const hookSeq = latestHookSeq(dir, matchesProject, now)
+      if (hookSeq) {
+        const hidden = s => s.data.source === 'file-watcher' && parseInt(s.data._seq, 10) <= hookSeq + STALE_MS
+        for (let i = sessions.length - 1; i >= 0; i--) if (hidden(sessions[i])) sessions.splice(i, 1)
+      }
+    }
   }
 
   if (sessions.length === 0) return null
@@ -476,6 +509,10 @@ function compareVersions(a, b) {
   return 0
 }
 
+// /home, /Users, one user's folder in them, or /root; optionally behind a drive letter or a UNC
+// share, under /var, /export or /data (Fedora Atomic), or under a WSL or Git Bash drive mount.
+const PROFILE_DIR_RE = /^(?:[A-Za-z]:|\\\\[^\\]+\\[^\\]+)?(?:[\\/](?:var|export|data)(?=[\\/]home)|(?:[\\/](?:mnt|cygdrive))?[\\/][a-z](?=[\\/]users))?[\\/](?:(?:home|users)(?:[\\/][^\\/]+)?|root|var[\\/]roothome)[\\/]*$/i
+
 // Folder name the health response may show, or null when the root is the home folder or above
 // it: that base name is the user name (or says nothing), and the response reaches the LAN.
 function watchedName(projectRoot) {
@@ -484,7 +521,13 @@ function watchedName(projectRoot) {
   }
   const fromRoot = path.relative(real(projectRoot), real(os.homedir()))
   const holdsHome = fromRoot !== '..' && !fromRoot.startsWith(`..${path.sep}`) && !path.isAbsolute(fromRoot)
-  return holdsHome ? null : path.basename(path.resolve(projectRoot))
+  if (holdsHome) return null
+  // In a container the root is a host path: os.homedir() cannot name the host's home, and a
+  // Windows path arrives joined onto the container cwd, where `/` basename keeps all of it.
+  const windows = projectRoot.match(/(?:^|\/)([A-Za-z]:(?:[\\/].*)?|\\\\[^\\/]+\\.*)$/)?.[1]
+  const shown = windows ?? path.resolve(projectRoot)
+  if (PROFILE_DIR_RE.test(shown)) return null
+  return (windows ? path.win32 : path).basename(shown) || null
 }
 
 /**

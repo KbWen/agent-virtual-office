@@ -8,7 +8,7 @@ import { recurringInfo } from '../systems/recurringFailure'
 import { selectVisibleBubbles, BUBBLE_VISIBLE_CAP } from '../systems/bubbleVisibility.js'
 import { queuedDestinations } from '../systems/doorClaims.js'
 import { stepWalkFrame } from '../systems/walkFrame.js'
-import { WALK_SPEED, WALK_FRAME_INTERVAL, BEHAVIOR_STUCK_RETRIES, BEHAVIOR_STUCK_RETRY_MS, WATCHDOG_INTERVAL, WATCHDOG_TIMEOUT, shouldSkipBehaviorWatchdog, keepsOwnBehavior, BLOCKED_FAMILY } from '../systems/constants.js'
+import { WALK_SPEED, WALK_FRAME_INTERVAL, BEHAVIOR_STUCK_RETRIES, BEHAVIOR_STUCK_RETRY_MS, WATCHDOG_INTERVAL, WATCHDOG_TIMEOUT, shouldSkipBehaviorWatchdog, keepsOwnBehavior, realStatusStamp, isUntrackedIdle, BLOCKED_FAMILY } from '../systems/constants.js'
 import BehaviorBubble, { shouldFlipBubbleBelow, isSpeakerOnScreen } from './BehaviorBubble'
 import OneShotSmil from './OneShotSmil.jsx'
 import { shouldShakeDesk } from '../systems/eventJuice.js'
@@ -1249,11 +1249,12 @@ function AgentCharacter({ agent }) {
         // had queued. officeLife owns behavior during group events; drop the pending one.
         // The same holds when the agent asked for approval mid-walk: the status update already
         // set the waiting behaviour, and the queued one would claim work that is not happening.
+        // Nor after any other real status or task change during the walk.
         if (!keepsOwnBehavior(store.agents[id])) {
-          store.setAgentBehavior(id, pending.behaviorId, pending.expression, pending.bubble)
-          // Clear bubble after a while
-          if (pending.bubble) {
-            clearBubbleLater(id, Math.min(pending.duration * 0.5, 4000))
+          if (realStatusStamp(store, id) === pending.stamp) {
+            store.setAgentBehavior(id, pending.behaviorId, pending.expression, pending.bubble)
+            // Clear bubble after a while
+            if (pending.bubble) clearBubbleLater(id, Math.min(pending.duration * 0.5, 4000))
           }
         }
       }
@@ -1425,7 +1426,7 @@ function AgentCharacter({ agent }) {
       // defer the behavior label until the character arrives at the destination.
       // This prevents "去泡咖啡" showing while still sitting at desk.
       if (willWalk && needsLocationChange(next.behaviorId)) {
-        pendingBehaviorRef.current = next
+        pendingBehaviorRef.current = { ...next, stamp: realStatusStamp(store, id) }
         // Don't change the displayed behavior yet — keep current one while walking
       } else {
         pendingBehaviorRef.current = null
@@ -1447,17 +1448,21 @@ function AgentCharacter({ agent }) {
 
       // Trigger handoff animation for pass-document
       if (next.behaviorId === 'pass-document') {
-        const others = Object.keys(store.agents).filter(oid => oid !== id)
-        if (others.length > 0) {
-          const targetId = others[Math.floor(Math.random() * others.length)]
+        // The document goes to the peer the walk goes to.
+        const targetId = socialPick?.targetId
+        if (targetId) {
           store.addHandoff(id, targetId)
+          const targetStamp = realStatusStamp(store, targetId)
           scheduleDeferred(() => {
             const s = useOfficeStore.getState()
             // Not for a target in a group event, nor for one stopped at an approval prompt: it
             // would show "reading" with a chatty line where the hourglass belongs.
+            // Nor for one with a real status, or whose status changed since the send.
             if (!keepsOwnBehavior(s.agents[targetId])) {
-              s.setAgentBehavior(targetId, 'reading-screen', 'normal', eventBubble('handoff-received'))
-              clearBubbleLater(targetId, 3000)
+              if (isUntrackedIdle(s, targetId) && realStatusStamp(s, targetId) === targetStamp) {
+                s.setAgentBehavior(targetId, 'reading-screen', 'normal', eventBubble('handoff-received'))
+                clearBubbleLater(targetId, 3000)
+              }
             }
           }, 1500)
         }

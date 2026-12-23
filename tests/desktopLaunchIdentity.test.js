@@ -229,7 +229,7 @@ describe('AC-5: fallbacks keep the pre-change identity', () => {
     expect(readJson(recordFile('sess-N'))).toEqual({ v: 1, dir: wt1 })
   })
 
-  it('an unreadable or invalid record is left as it is and the event writes nothing (never the main file)', () => {
+  it('a just-written unusable record is left as it is and the event writes nothing (never the main file)', () => {
     const bads = ['', '{not json', JSON.stringify({ v: 1, dir: 'relative' }), JSON.stringify({ v: 2, dir: wt1 }),
       JSON.stringify({ v: 1, dir: '\\\\server\\share\\repo' }), JSON.stringify({ v: 1, dir: '//server/share/repo' })]
     for (const bad of bads) {
@@ -376,5 +376,104 @@ describe('resolveLaunchDir (unit)', () => {
       expect(resolveLaunchDir('//server/share/repo', main)).toBe(main)
     } finally { fs.existsSync = orig }
     expect(spy.filter(p => /^[\\/]{2}/.test(p))).toEqual([])
+  })
+})
+
+describe('a record directory another user owns (mode 0700)', () => {
+  // Root bypasses file modes, so the denial is injected: nothing under the directory can be
+  // reached, and the directory itself cannot be entered.
+  const denied = () => {
+    const preload = path.join(home, 'denied.cjs')
+    fs.writeFileSync(preload, `
+      const fs = require('fs')
+      const dir = ${JSON.stringify(path.dirname(recordFile('x')))}
+      for (const name of ['statSync', 'readFileSync', 'writeFileSync', 'openSync', 'accessSync', 'chmodSync']) {
+        const real = fs[name]
+        fs[name] = (p, ...rest) => {
+          const inside = String(p).startsWith(dir + require('path').sep)
+          if (inside || (name === 'accessSync' && p === dir)) throw Object.assign(new Error('denied'), { code: 'EACCES' })
+          return real(p, ...rest)
+        }
+      }
+    `)
+    return preload
+  }
+
+  it.each([['the main checkout', () => main], ['a worktree', () => wt1]])(
+    'still publishes, under process.cwd(), for a session in %s', (_name, cwd) => {
+      fs.mkdirSync(path.dirname(recordFile('x')), { recursive: true })
+      const r = spawnSync(process.execPath, ['--require', denied(), HOOK],
+        { cwd: main, env: childEnv(), input: JSON.stringify(prompt('sess-D', cwd())), encoding: 'utf8', timeout: 15_000 })
+      expect(r.status).toBe(0)
+      expect(statusFiles()).toEqual([path.basename(mainFile())])
+    })
+})
+
+describe('AVO-221: a broken or outdated record does not hide the session', () => {
+  const aged = () => new Date(Date.now() - 60_000)
+  const put = (sid, content, old = true) => {
+    fs.mkdirSync(path.dirname(recordFile(sid)), { recursive: true })
+    fs.writeFileSync(recordFile(sid), content)
+    if (old) fs.utimesSync(recordFile(sid), aged(), aged())
+  }
+  // A filesystem without hard links.
+  const noLinks = (code) => {
+    const preload = path.join(home, `no-links-${code}.cjs`)
+    fs.writeFileSync(preload, `require('fs').linkSync = () => { throw Object.assign(new Error('no links'), { code: '${code}' }) }\n`)
+    return preload
+  }
+  const runWith = (preload, event) => {
+    const r = spawnSync(process.execPath, ['--require', preload, HOOK], { cwd: main, env: childEnv(), input: JSON.stringify(event), encoding: 'utf8', timeout: 15_000 })
+    expect(r.status).toBe(0)
+  }
+
+  it.each(['EPERM', 'ENOTSUP'])('replaces a truncated record left without hard links (%s)', (code) => {
+    put('sess-T', '{"v":1,"dir":"')
+    runWith(noLinks(code), prompt('sess-T', wt1))
+    expect(readJson(recordFile('sess-T'))).toEqual({ v: 1, dir: wt1 })
+    expect(statusFiles()).toEqual([path.basename(wt1File())])
+    expect(fs.readdirSync(path.dirname(recordFile('sess-T')))).toEqual([`${sha256('sess-T')}.json`])
+  })
+
+  it('leaves a just-created empty record alone: its writer may not have finished', () => {
+    put('sess-E', '', false)
+    run(prompt('sess-E', wt1))
+    expect(fs.readFileSync(recordFile('sess-E'), 'utf8')).toBe('')
+    expect(statusFiles()).toEqual([])
+  })
+
+  it('two events repairing one broken record agree on one checkout', async () => {
+    for (let i = 0; i < 6; i++) {
+      const sid = `repair-${i}`
+      put(sid, '')
+      await Promise.all([runAsync(prompt(sid, wt1)), runAsync(prompt(sid, wt2))])
+      const rec = readJson(recordFile(sid))
+      const owned = statusFiles().filter(f => readJson(path.join(claudeDir(), f))._sessionOwnerHash === sha256(sid))
+      expect(owned).toEqual([path.basename(rec.dir === wt1 ? wt1File() : wt2File())])
+      for (const f of statusFiles()) fs.rmSync(path.join(claudeDir(), f))
+    }
+  }, 60_000)
+
+  it('a repair claim left by a crash is cleared, and the next event repairs', () => {
+    put('sess-C2', '')
+    const claim = `${recordFile('sess-C2')}.0.0.tmp`
+    fs.writeFileSync(claim, '')
+    fs.utimesSync(claim, aged(), aged())
+    run(prompt('sess-C2', wt1))
+    expect(fs.existsSync(claim)).toBe(false)
+    run(prompt('sess-C2', wt1))
+    expect(readJson(recordFile('sess-C2'))).toEqual({ v: 1, dir: wt1 })
+  })
+
+  it('a session whose recorded worktree was deleted pins its current checkout and shows again', () => {
+    const gone = path.join(root, `wt-gone-${path.basename(home)}`)
+    git(main, 'worktree', 'add', '-q', '-b', `tmp/${path.basename(home)}`, gone)
+    run(prompt('sess-D', gone))
+    expect(readJson(recordFile('sess-D'))).toEqual({ v: 1, dir: gone })
+    git(main, 'worktree', 'remove', '--force', gone)
+    run(prompt('sess-D', main))
+    expect(readJson(recordFile('sess-D'))).toEqual({ v: 1, dir: main })
+    expect(readJson(mainFile())._cwd).toBe(main)
+    expect(readJson(mainFile())._sessionOwnerHash).toBe(sha256('sess-D'))
   })
 })

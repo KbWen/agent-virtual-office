@@ -16,6 +16,9 @@ const AGENT_CARRY_FIELDS = ['task', 'label', 'hint', 'reasonCode', 'activeFile',
 const MAX_STDIN_BYTES = 1024 * 1024
 const MAX_RUN_MS = 1000
 const LOCK_WAIT_MS = 180
+const WRITE_RESERVE_MS = 200
+const ORPHAN_LOCK_AGE_MS = 10 * 60_000
+const MAX_RECLAIMS = 8
 
 function isActiveStatus(status) {
   return status === 'working' || status === 'blocked' || status === 'planning' || status === 'awaiting-approval'
@@ -194,19 +197,124 @@ function validPayload(payload, options = {}) {
 
 function sleepSync(ms) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) }
 
+// ownerVerdict is mirrored in src/server/writerLock.mjs; keep them in step. This short-lived hook
+// removes a lock only on a true verdict: a lock it cannot check counts as held, and only the
+// long-running server may remove one, after watching it (see writerLock.mjs).
+function processStat(pid) {
+  if (process.platform !== 'linux') return null
+  try {
+    const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8')
+    const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ')
+    return { state: fields[0], start: fields[19] }
+  } catch { return null } // Hidden or gone: the caller treats the start time as unknown.
+}
+
+function lockOwner() {
+  let boot = null
+  let ns = null
+  if (process.platform === 'linux') {
+    try {
+      boot = fs.readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim()
+      ns = fs.readlinkSync('/proc/self/ns/pid')
+    } catch { /* Without both, a process id proves nothing and only the age rule applies. */ }
+  }
+  return { pid: process.pid, start: processStat(process.pid)?.start ?? null, host: os.hostname(), platform: process.platform, boot, ns }
+}
+
+/** true: the owner is verifiably gone. false: it is alive. null: it cannot be checked. */
+function ownerVerdict(record, mtimeMs) {
+  const owner = record && record.owner
+  const me = lockOwner()
+  const comparable = owner && Number.isSafeInteger(owner.pid) && owner.pid > 0 &&
+    owner.host === me.host && owner.platform === me.platform && owner.boot === me.boot && owner.ns === me.ns &&
+    (me.platform !== 'linux' || Boolean(me.boot && me.ns))
+  // Old version, half-written, other host or pid namespace.
+  if (!comparable) return null
+  // Any error but "no such process" (EPERM: another user's) means the process exists.
+  try { process.kill(owner.pid, 0) } catch (error) { if (error && error.code === 'ESRCH') return true }
+  const stat = processStat(owner.pid)
+  if (stat) return stat.state === 'Z' || (typeof owner.start === 'string' && stat.start !== owner.start)
+  // Without start times only a reboot proves that the process id was reused.
+  return me.platform !== 'linux' && Date.now() - mtimeMs > ORPHAN_LOCK_AGE_MS &&
+    mtimeMs < Date.now() - os.uptime() * 1000 - 60_000
+}
+
+/** null: no file. false: unreadable or not a regular file. */
+function inspectLock(lockPath, io) {
+  try {
+    const stat = io.lstatSync(lockPath)
+    if (!stat.isFile()) return false
+    const raw = io.readFileSync(lockPath, 'utf8')
+    let record = null
+    try { record = JSON.parse(raw) } catch { /* Old or half-written content has no owner. */ }
+    const generation = crypto.createHash('sha256').update(`${raw}\0${stat.ino}\0${stat.mtimeMs}`).digest('hex').slice(0, 16)
+    return { record, mtimeMs: stat.mtimeMs, generation }
+  } catch (error) { return error && error.code === 'ENOENT' ? null : false } // Unreadable: left alone.
+}
+
+/**
+ * Removes a lock whose writer is gone. One live recoverer at a time holds a claim file for this
+ * exact lock instance and judges it again under that claim, so a newer lock is never deleted.
+ * @returns {boolean} true when the lock path is free
+ */
+function recoverOrphanLock(lockPath, io = fs) {
+  const seen = inspectLock(lockPath, io)
+  if (seen === null) return true
+  if (!seen || ownerVerdict(seen.record, seen.mtimeMs) !== true) return false
+  const claims = []
+  for (let level = 0; level < MAX_RECLAIMS; level++) {
+    const claim = `${lockPath}.reclaim-${seen.generation}-${level}`
+    try {
+      io.writeFileSync(claim, JSON.stringify({ owner: lockOwner() }), { flag: 'wx', mode: 0o600 })
+    } catch (error) {
+      if (!error || error.code !== 'EEXIST') return false // The writer then reports the lock as busy.
+      const other = inspectLock(claim, io)
+      if (!other || ownerVerdict(other.record, other.mtimeMs) !== true) return false
+      claims.push(claim) // Its recoverer died too: claim the next level.
+      continue
+    }
+    claims.push(claim)
+    let free = false
+    try {
+      const again = inspectLock(lockPath, io)
+      if (again === null) free = true
+      else if (again && again.generation === seen.generation) { io.unlinkSync(lockPath); free = true }
+    } catch { /* Busy or already gone: the next writer or sweep decides. */ }
+    // Claims of dead recoverers may go only together with the lock they guarded.
+    for (const file of free ? claims : [claim]) {
+      try { io.unlinkSync(file) } catch { /* The sweep removes claims whose lock is gone. */ }
+    }
+    return free
+  }
+  return false
+}
+
 function acquireLock(lockPath, options = {}) {
   const io = options.io || fs
   const localDeadline = Date.now() + (options.waitMs ?? LOCK_WAIT_MS)
   const deadline = Number.isFinite(options.deadlineAt) ? Math.min(localDeadline, options.deadlineAt) : localDeadline
   const token = crypto.randomBytes(16).toString('hex')
+  const record = JSON.stringify({ token, owner: lockOwner() })
+  let nextRecoveryAt = 0
   while (Date.now() < deadline) {
+    let fd
     try {
-      const fd = io.openSync(lockPath, 'wx', 0o600)
-      io.writeFileSync(fd, JSON.stringify({ token }), 'utf8')
+      fd = io.openSync(lockPath, 'wx', 0o600)
+      io.writeFileSync(fd, record, 'utf8')
       io.closeSync(fd)
       return token
     } catch (error) {
-      if (!error || error.code !== 'EEXIST') return null
+      if (fd !== undefined) {
+        try { io.closeSync(fd) } catch { /* Already closed. */ }
+        try { io.unlinkSync(lockPath) } catch { /* Recovered later as an unowned lock. */ }
+        return null
+      }
+      // Windows reports a lock that is still being deleted as EPERM.
+      if (!error || !['EEXIST', 'EPERM', 'EBUSY'].includes(error.code)) return null
+      if (error.code === 'EEXIST' && Date.now() >= nextRecoveryAt) {
+        nextRecoveryAt = Date.now() + 100
+        if (recoverOrphanLock(lockPath, io)) continue
+      }
       if (Date.now() >= deadline) return null
       sleepSync(15)
     }
@@ -288,7 +396,10 @@ async function runHook(input, options = {}) {
   const lockPath = `${statusPath}.lock`
   try { io.mkdirSync(dir, { recursive: true }) } catch { diagnostic('io_failure'); return false }
   if (Date.now() >= deadlineAt) { diagnostic('deadline'); return false }
-  const waitMs = Math.max(0, Math.min(LOCK_WAIT_MS, options.lockWaitMs ?? LOCK_WAIT_MS, deadlineAt - Date.now()))
+  // A dropped idle edge has no successor event, so it may wait as long as the run budget allows.
+  const remaining = deadlineAt - Date.now()
+  const waitCap = mapped.status === 'idle' ? Math.max(LOCK_WAIT_MS, remaining - WRITE_RESERVE_MS) : LOCK_WAIT_MS
+  const waitMs = Math.max(0, Math.min(waitCap, options.lockWaitMs ?? waitCap, remaining))
   const token = acquireLock(lockPath, { io, waitMs, deadlineAt })
   if (!token) { diagnostic(Date.now() >= deadlineAt ? 'deadline' : 'lock_busy'); return false }
   try {
@@ -362,5 +473,5 @@ module.exports = {
   VALID_ROLES, VALID_STATUSES, VALID_MOODS, BLOCKED_REASONS, AGENT_CARRY_FIELDS,
   isActiveStatus, fileToRole, digestSession, canonicalRoot, isWithinRoot,
   safeRelativeFile, classifyShellCommand, mapTool, mapGeminiEvent, parseTimestamp,
-  validPayload, runHook, runMain,
+  validPayload, runHook, runMain, lockOwner, ownerVerdict, recoverOrphanLock,
 }
