@@ -19,6 +19,11 @@ services:
       # so "I set it in my .env" isn't enough on its own. Set it to your proxy's server_name,
       # e.g.: OFFICE_ALLOWED_HOSTS=office.example.com docker compose up -d
       OFFICE_ALLOWED_HOSTS: ${OFFICE_ALLOWED_HOSTS:-}
+      # The host project to watch, as an absolute path exactly as the hooks see it, e.g.:
+      #   OFFICE_PROJECT_ROOT="$PWD" docker compose -f /path/to/docker-compose.yml up -d
+      # Unset, the project is the container's /app, so status files from host hooks are
+      # skipped as another project (POST /api/status still works).
+      OFFICE_PROJECT_ROOT: ${OFFICE_PROJECT_ROOT:-}
       NODE_ENV: production
     volumes:
       # :rw so the server can write office-status.json (POST /api/status).
