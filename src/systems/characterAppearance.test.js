@@ -105,7 +105,7 @@ describe('appearance store (atomic pack switch)', () => {
 
   it('keeps the current complete pack when any required image fails', async () => {
     const warn = vi.fn()
-    const loadImage = vi.fn((url) => (url.endsWith('gate.png') ? Promise.reject(new Error('corrupt')) : Promise.resolve()))
+    const loadImage = vi.fn((url) => (url.includes('/gate.png') ? Promise.reject(new Error('corrupt')) : Promise.resolve()))
     const s = createAppearanceStore({ storage: memStorage(), loadImage, warn })
     await s.request('pixel')
     expect(s.getSnapshot()).toMatchObject({ active: 'classic', status: 'error' })
@@ -144,15 +144,23 @@ describe('appearance store (atomic pack switch)', () => {
   it('preload covers every front master and every reviewed view exactly once', () => {
     const urls = requiredPixelUrls()
     expect(new Set(urls).size).toBe(urls.length)
-    expect(urls.filter(u => /pixel-v1\/[a-z]+\.png$/.test(u))).toHaveLength(8)
+    expect(urls.filter(u => /pixel-v1\/[a-z]+\.png\?/.test(u))).toHaveLength(8)
     expect(urls.filter(u => u.includes('-back.png'))).toHaveLength(8)
     expect(urls.filter(u => u.includes('-walk-side-'))).toHaveLength(8 * 4) // AVO-207: every role has a reviewed cycle
     expect(urls).toHaveLength(8 + 8 + 8 + 8 * 4) // front + back + one signature action per role + 8 walk cycles
   })
 
   it('urls are same-origin relative paths under the pack folder', () => {
-    expect(pixelAssetUrl('dev')).toMatch(/\/assets\/characters\/pixel-v1\/dev\.png$/)
+    expect(pixelAssetUrl('dev')).toMatch(/\/assets\/characters\/pixel-v1\/dev\.png\?v=[0-9a-f]{8}$/)
     expect(pixelAssetUrl('dev')).not.toMatch(/^https?:/)
+  })
+
+  it('a replaced image gets a new url, so a browser cannot keep drawing the cached one', () => {
+    const dev = PIXEL_V1_PACK.roles.dev
+    expect(pixelAssetUrl('dev')).toContain(`?v=${dev.sha256.slice(0, 8)}`)
+    expect(pixelAssetUrl('dev', undefined, undefined, 'back')).toContain(`dev-back.png?v=${dev.views.back.sha256.slice(0, 8)}`)
+    const replaced = { ...PIXEL_V1_PACK, roles: { ...PIXEL_V1_PACK.roles, dev: { ...dev, sha256: 'f'.repeat(64) } } }
+    expect(pixelAssetUrl('dev', replaced)).not.toBe(pixelAssetUrl('dev'))
   })
 
   it('survives storage that throws on read and write (session-only)', async () => {
@@ -204,7 +212,7 @@ describe('pixelWalkView (AVO-207)', () => {
   it('walk frames are part of the atomic preload', () => {
     const urls = requiredPixelUrls()
     for (const role of ['res', 'arch', 'dev', 'pm', 'qa', 'ops', 'designer', 'gate']) {
-      for (let i = 0; i < 4; i++) expect(urls.some((u) => u.endsWith(`/${role}-walk-side-${i}.png`)), `${role} ${i}`).toBe(true)
+      for (let i = 0; i < 4; i++) expect(urls.some((u) => u.includes(`/${role}-walk-side-${i}.png?`)), `${role} ${i}`).toBe(true)
     }
   })
 })

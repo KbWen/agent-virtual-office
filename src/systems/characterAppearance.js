@@ -167,8 +167,10 @@ export function requiredPixelUrls(pack = PIXEL_V1_PACK, base = BASE_URL) {
   return urls
 }
 
+// The hash makes a changed image a new URL: servers and proxies may cache the old one for a year.
 export function pixelAssetUrl(role, pack = PIXEL_V1_PACK, base = BASE_URL, view = 'front') {
-  return `${base}${viewEntry(role, view, pack).file}`
+  const { file, sha256 } = viewEntry(role, view, pack)
+  return `${base}${file}?v=${sha256.slice(0, 8)}`
 }
 
 // "feat-x~dev" → "dev"; aliases resolved; unknown → fallbackRole (explicit, tested).
