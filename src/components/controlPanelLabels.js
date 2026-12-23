@@ -78,6 +78,20 @@ export function labelToneForStatus(status) {
 // Defined in systems/attentionRows.js (the tab title counts from it too); re-exported for the bar.
 export { attentionStripState }
 
+// The bar shows only these fields of an agent; movement and speech rewrite others many times.
+const BAR_AGENT_FIELDS = ['id', 'status', 'behavior', 'color']
+// Store selector that hands back the previous list until one of those fields, or the roster, changes.
+export function makeBarAgentsSelector() {
+  let prev = null
+  return (s) => {
+    const next = Object.values(s.agents)
+    if (prev && prev.length === next.length
+      && next.every((a, i) => BAR_AGENT_FIELDS.every((f) => a[f] === prev[i][f]))) return prev
+    prev = next
+    return next
+  }
+}
+
 // The strip is one line that scrolls sideways; a plain mouse only wheels vertically.
 export function wheelScrollStrip(e) {
   const el = e.currentTarget.querySelector('[data-strip-scroll]')
