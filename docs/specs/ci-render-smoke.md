@@ -48,6 +48,23 @@ the green-CI/dead-app failure class.
   the harness exits non-zero with a diagnostic message. Record the evidence (command + output) in
   the work log, then revert the injection. This MUST be demonstrated, not assumed.
 
+- **AC-7 Hermetic runs** (changed 2026-12-23: a run read the operator's real status) — every
+  `scripts/*.mjs` that starts a server gives it a throwaway HOME/USERPROFILE and status dir, with
+  the Antigravity and file-watcher observers off, and removes them afterwards; Playwright keeps the
+  real HOME. Without `SMOKE_PORT` a free port is used; a requested port that is taken is an error.
+- **AC-8 Nested checkouts** (added 2026-12-23) — Vitest does not collect tests under
+  `.claude/worktrees/` or `.worktrees/`.
+- **AC-9 Workflow limits** (added 2026-12-23) — CI, security and soak workflows read the repository
+  only; a newer push cancels superseded PR runs, never runs of pushes to `main`; the security scan
+  also runs weekly (secret detection stays per commit).
+- **AC-10 Windows hook job** (added 2026-12-23, AVO-211) — CI runs the hook, CLI and file-lock
+  suites and the build on Windows. Informational (does not fail the workflow) until it has passed
+  repeatedly on `main`.
+
+- **AC-11 Tests leave home alone** (added 2026-12-23, AVO-260) — the dev server's observers
+  (Antigravity, stale-file sweep, status-dir watch, file-watcher fallback) start only once it
+  listens, so a Vitest run neither reads nor writes the developer's home through them.
+
 ## Non-Goals
 
 - Screenshots / visual regression (pixel correctness stays owner-only per Protected Surfaces).

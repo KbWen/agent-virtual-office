@@ -10,7 +10,9 @@
  * USAGE:
  *   npm run build          # required first — harness asserts on dist/
  *   npm run smoke          # same as: node scripts/render-smoke.mjs
- *   SMOKE_PORT=5200 npm run smoke   # override port
+ *   SMOKE_PORT=5200 npm run smoke   # override port (default: a free one)
+ *
+ * The server runs with a throwaway HOME (isolatedServerEnv.mjs), never the operator's status.
  *
  * EXIT CODES:
  *   0  — all assertions passed (summary printed to stdout)
@@ -22,6 +24,7 @@ import { execSync, spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
+import { createIsolatedServerEnv, resolvePort } from './isolatedServerEnv.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(__dirname, '..')
@@ -34,7 +37,7 @@ if (!existsSync(path.join(DIST, 'index.html'))) {
 }
 
 // ── Config ─────────────────────────────────────────────────────────────────────
-const PORT = parseInt(process.env.SMOKE_PORT || '5199', 10)
+const PORT = await resolvePort(process.env.SMOKE_PORT, 'SMOKE_PORT')
 const BASE_URL = `http://127.0.0.1:${PORT}`
 const READY_TIMEOUT_MS = 20_000   // server readiness poll deadline
 const SVG_TIMEOUT_MS = 15_000     // AC-1: svg must appear within 15s
@@ -48,10 +51,11 @@ const VIEWPORTS = [
 ]
 
 // ── Spawn server ───────────────────────────────────────────────────────────────
+const isolated = createIsolatedServerEnv()
 const serverProc = spawn(
   process.execPath,
   ['server.mjs', `--port=${PORT}`, '--no-open'],
-  { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'] }
+  { cwd: ROOT, env: isolated.env, stdio: ['ignore', 'pipe', 'pipe'] }
 )
 
 let serverStdout = ''

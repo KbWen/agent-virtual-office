@@ -314,6 +314,13 @@ If Codex App can run or embed browser JavaScript, use the built-in bridge:
 ```
 
 You can also open [bridge.html](http://localhost:5174/bridge.html) and send `codex-app` updates through the UI.
+A query such as `bridge.html?dev=working&workflow=Sprint` only fills the form; press **Send** to
+broadcast it. The page's buttons are disabled when another site puts it in a frame.
+
+Browser messages (`bridge.js`, `postMessage`, `BroadcastChannel`, `window.__office_status__`, URL
+parameters) cannot use a local producer's source name (`claude-cli`, `codex-cli`, `gemini-cli`,
+`antigravity`, `multi-session`, `file-watcher`); the office replaces it. `bridge.js` posts to a
+parent frame only when the parent has the same origin, and never uses `'*'`.
 
 The native project-local Codex hook setup above observes supported CLI lifecycle events when
 the project is trusted and the session reloads. It does not bypass trust, and its availability

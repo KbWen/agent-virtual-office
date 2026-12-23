@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
 
 // Import CommonJS hook helpers
 import fs from 'node:fs'
@@ -559,6 +559,18 @@ describe('sanitizeId (path-traversal safety)', () => {
 })
 
 describe('skill context', () => {
+  // The sidecar lives under the home folder; keep it out of the developer's.
+  let home
+  beforeAll(() => {
+    home = fs.mkdtempSync(path.join(os.tmpdir(), 'avo-skill-home-'))
+    vi.stubEnv('HOME', home)
+    vi.stubEnv('USERPROFILE', home)
+  })
+  afterAll(() => {
+    vi.unstubAllEnvs()
+    fs.rmSync(home, { recursive: true, force: true })
+  })
+
   it('saves and reads skill context by agent_id', () => {
     const agentId = 'test-agent-123'
     saveSkillContext(agentId, 'qa', 'review')
