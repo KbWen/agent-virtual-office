@@ -88,7 +88,8 @@ one checkout.
   files. With no `session_id`, or a missing or relative payload `cwd`, the event uses
   `process.cwd()` and writes no record (real Claude payloads always carry both). When the record
   directory is not writable, a session whose checkout is `process.cwd()` keeps that identity, and
-  a session resolved to another checkout writes nothing for that event. A record that exists but cannot be read is re-read
+  a session resolved to another checkout writes nothing for that event. A record directory that
+  this user cannot enter is different: every event uses `process.cwd()` (added 2026-12-23). A record that exists but cannot be read is re-read
   up to three times (25 ms apart); if it is still unreadable, or unusable and written less than
   10 seconds ago, it is left as it is and the event writes nothing, so a pinned session never
   lands on the main checkout's file. An older unusable record counts as missing and is replaced

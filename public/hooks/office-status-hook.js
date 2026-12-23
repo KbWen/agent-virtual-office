@@ -328,7 +328,12 @@ const LAUNCH_RECORD_TMP_NAME = /^[0-9a-f]{64}\.json\.[0-9]+\.[0-9a-f]+\.tmp$/
 // this long after its last write will not be finished by anyone.
 const LAUNCH_RECORD_BROKEN_AGE_MS = 10_000
 
-// { state: 'missing' } | { state: 'unreadable' } | { state: 'broken', mtimeMs } | { state: 'ok', dir, mtimeMs }
+// True when `dir` itself cannot be entered, e.g. another user (sudo) created it with mode 0700.
+function _isClosedDir(dir) {
+  try { fs.accessSync(dir, fs.constants.X_OK); return false } catch (e) { return e.code === 'EACCES' }
+}
+
+// { state: 'closed' } | { state: 'missing' } | { state: 'unreadable' } | { state: 'broken', mtimeMs } | { state: 'ok', dir, mtimeMs }
 // 'unreadable' is a read error other than ENOENT (EBUSY/EPERM from an indexer or AV scan on
 // Windows) and passes; 'broken' is content that is empty or not a v1 record, and does not.
 function readLaunchRecord(file) {
@@ -337,6 +342,8 @@ function readLaunchRecord(file) {
     st = fs.statSync(file)
     raw = fs.readFileSync(file, 'utf-8')
   } catch (e) {
+    // No record of ours can ever be read or written there.
+    if (e && e.code === 'EACCES' && _isClosedDir(path.dirname(file))) return { state: 'closed' }
     // ENOTDIR (POSIX: a regular file sits where the record dir should be) means no record either.
     return { state: e && (e.code === 'ENOENT' || e.code === 'ENOTDIR') ? 'missing' : 'unreadable' }
   }
@@ -451,9 +458,9 @@ function readLaunchRecordSettled(file) {
 
 // The recorded checkout of this session, creating the record on its first event.
 //   { dir }            — the recorded checkout
-//   { dir: null }      — no record can exist (no session id, unusable payload cwd, or an
-//                        unwritable record dir while the session's checkout IS process.cwd()):
-//                        use process.cwd(), the pre-change identity
+//   { dir: null }      — no record can exist (no session id, unusable payload cwd, a record dir
+//                        this user cannot enter, or an unwritable one while the session's checkout
+//                        IS process.cwd()): use process.cwd(), the pre-change identity
 //   A broken record, or one naming a deleted checkout, is replaced from this event's cwd.
 //   { skip: true }     — a record exists but cannot be used yet: write NOTHING for this event. Falling
 //                        back to process.cwd() here would move a pinned session onto the main
@@ -462,6 +469,7 @@ function sessionLaunchDir(sessionOwnerHash, eventCwd) {
   if (typeof sessionOwnerHash !== 'string' || !/^[a-f0-9]{64}$/.test(sessionOwnerHash)) return { dir: null }
   const file = path.join(launchRecordDir(), `${sessionOwnerHash}.json`)
   let rec = readLaunchRecordSettled(file)
+  if (rec.state === 'closed') return { dir: null }  // every event of this user sees the same
   if (rec.state === 'missing') {
     const dir = resolveLaunchDir(eventCwd)
     if (!dir) return { dir: null }
@@ -1030,7 +1038,7 @@ function pickReason(status, reasonCode) {
 }
 
 // A sub-agent description with its leading "<path>:" removed, or null when a path would still
-// show. Windows, UNC and ~ forms included; a user name may contain spaces.
+// show. Windows, UNC and ~ forms included; folder names may contain spaces.
 function agentContext(description) {
   if (typeof description !== 'string' || !description) return null
   const root = /^(?:[A-Za-z]:(?=[\\/])|~(?=[\\/]))?[\\/]/
@@ -1039,8 +1047,11 @@ function agentContext(description) {
     const labelled = text.replace(/^(?:[A-Za-z]:|~)?[\\/][^:]*:\s+/, '')
     if (labelled !== text) text = labelled
     else {
-      text = text.replace(/^(?:[A-Za-z]:|~)?[\\/][^\s:]*[:\s]*/, '')
-      if (/^\S*[\\/]/.test(text)) return null  // the rest of a path that had a space in it
+      // Without a "<path>: " label, the words after a path may be the rest of a folder name that
+      // has a space. Keep them only after a colon or a slash command ("/review ...").
+      const head = /^(?:[A-Za-z]:|~)?[\\/][^\s:]*[:\s]*/.exec(text)[0]
+      text = text.slice(head.length)
+      if (!(/:\s*$/.test(head) || /^\/[a-z][a-z-]*\s+$/i.test(head)) || /[\\/]/.test(text)) return null
     }
   }
   if (/\\|(?:^|[^\w.])(?:[A-Za-z]:\/|~\/|\/[^\s/]+\/)/.test(text)) return null

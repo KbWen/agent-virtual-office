@@ -164,7 +164,10 @@ and what was deliberately left out.
    - No bubble carries raw free text or a path (changed 2026-12-23: the earlier rule still let
      free text through). `WebFetch` shows the host name only. `Grep` and `AskUserQuestion` give
      no context, so their labels are generic. An `Agent` description loses a leading `<path>:`
-     (POSIX, Windows, UNC or `~`); when a path would still show, there is no context.
+     (POSIX, Windows, UNC or `~`); when a path would still show, there is no context. A description
+     that starts with a path and has no `<path>: ` label gives context only after a slash command
+     such as `/review`, and only if no slash is left: the words may belong to a folder name with
+     spaces (changed 2026-12-23: parts of folder names leaked).
    - Capture file (`~/.claude/office-hook-capture.jsonl`) rotates to a single `.1` generation once
      it exceeds 10 MB (checked before each append) — bounds total on-disk size to ~2× the cap
      without adding a dependency or a background timer.
@@ -228,6 +231,8 @@ and what was deliberately left out.
   a different user id (`docs/deployment/DEPLOYMENT.md`, Docker).
 - `transcript_path` is read only when it is an absolute local path (no `//` or `\\` prefix, no
   NUL) and the opened file is a regular file.
+- A launch-record directory this user cannot enter (made by another user, e.g. under `sudo`)
+  counts as no record: the event is published under `process.cwd()` (added 2026-12-23).
 - A session-launch record left broken by a crash, or naming a deleted checkout, is replaced
   instead of hiding the session (rules: `desktop-worktree-launch-identity.md`).
 

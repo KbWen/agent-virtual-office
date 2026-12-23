@@ -379,6 +379,36 @@ describe('resolveLaunchDir (unit)', () => {
   })
 })
 
+describe('a record directory another user owns (mode 0700)', () => {
+  // Root bypasses file modes, so the denial is injected: nothing under the directory can be
+  // reached, and the directory itself cannot be entered.
+  const denied = () => {
+    const preload = path.join(home, 'denied.cjs')
+    fs.writeFileSync(preload, `
+      const fs = require('fs')
+      const dir = ${JSON.stringify(path.dirname(recordFile('x')))}
+      for (const name of ['statSync', 'readFileSync', 'writeFileSync', 'openSync', 'accessSync', 'chmodSync']) {
+        const real = fs[name]
+        fs[name] = (p, ...rest) => {
+          const inside = String(p).startsWith(dir + require('path').sep)
+          if (inside || (name === 'accessSync' && p === dir)) throw Object.assign(new Error('denied'), { code: 'EACCES' })
+          return real(p, ...rest)
+        }
+      }
+    `)
+    return preload
+  }
+
+  it.each([['the main checkout', () => main], ['a worktree', () => wt1]])(
+    'still publishes, under process.cwd(), for a session in %s', (_name, cwd) => {
+      fs.mkdirSync(path.dirname(recordFile('x')), { recursive: true })
+      const r = spawnSync(process.execPath, ['--require', denied(), HOOK],
+        { cwd: main, env: childEnv(), input: JSON.stringify(prompt('sess-D', cwd())), encoding: 'utf8', timeout: 15_000 })
+      expect(r.status).toBe(0)
+      expect(statusFiles()).toEqual([path.basename(mainFile())])
+    })
+})
+
 describe('AVO-221: a broken or outdated record does not hide the session', () => {
   const aged = () => new Date(Date.now() - 60_000)
   const put = (sid, content, old = true) => {

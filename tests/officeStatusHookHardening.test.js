@@ -106,6 +106,20 @@ describe('bubble text carries no raw free text or paths', () => {
     expect(extractContext('Agent', { description: 'C:\\Users\\wen\\proj: review auth' })).toBe('review auth')
     expect(extractContext('Agent', { description: 'fix tests/auth.test.js' })).toBe('fix tests/auth.test.js')
   })
+
+  it('Agent descriptions drop a spaced path whole, not only its first word', () => {
+    const cases = [
+      '/Users/John Smith Jr/proj', '/home/bob/Secret Client Name/x review', 'C:\\Users\\Mary Ann Lee\\app fix',
+      '/Users/John Smith', '/home/bob/Secret Client', '~/Secret Client', 'C:\\Users\\Mary Ann', '/review the src/x',
+    ]
+    for (const description of cases) {
+      expect(extractContext('Agent', { description }), description).toBeNull()
+    }
+    expect(extractContext('Agent', { description: '/review the auth' })).toBe('the auth')
+    for (const description of ['Fix src/app.js and tests', 'review the and/or logic']) {
+      expect(extractContext('Agent', { description })).toBe(description.slice(0, 30))
+    }
+  })
 })
 
 describe('stdin is bounded', () => {
