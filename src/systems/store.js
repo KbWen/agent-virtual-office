@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import characters from '../config/characters.json'
 import officeExperience from '../config/officeExperience.json'
-import { sanitizeObservedActivity } from '../utils/statusContract.mjs'
+import { sanitizeObservedActivity, VALID_ROLES as ROLE_IDS } from '../utils/statusContract.mjs'
 import { HOME_POSITIONS, OVERFLOW_POSITIONS, clampToFloor, avoidOverlap, visuallyOverlapping } from './movementSystem.js'
 import { randomBubble, setNameResolver, behaviorLabel, t as i18nT } from '../i18n'
 import { generateContextBubble } from './contextBubble'
@@ -469,8 +469,16 @@ const LOGGABLE_BEHAVIORS = new Set([
 ])
 
 // Valid base roles — used by setHelpers to reject unknown parentRole values.
-// Inline here to avoid a circular import with movementSystem (which imports store).
-const VALID_ROLES = new Set(['pm', 'arch', 'dev', 'qa', 'ops', 'res', 'gate', 'designer'])
+const VALID_ROLES = new Set(ROLE_IDS)
+
+// The office character a helper belongs to: the session-qualified lead when the server named
+// one, else the base role. Scene, list and lead marker must all read it through here.
+export const helperLeadId = (h) => h.parentId || h.parentRole
+export function helperCounts(helpers) {
+  const counts = {}
+  for (const h of helpers) counts[helperLeadId(h)] = (counts[helperLeadId(h)] || 0) + 1
+  return counts
+}
 
 // Static lookup tables for applyExternalStatus — hoisted to module scope so they
 // are NOT reallocated on every update inside the per-update loop. behaviorMap maps
@@ -869,7 +877,7 @@ export const useOfficeStore = create((set) => ({
   // desk never accumulates stale helpers. The authoritative list is re-sent by the hook each
   // poll (refreshing TTL), so a live SubagentStop removes the helper next tick regardless.
   setHelpers: (list, now = Date.now()) =>
-    set(() => {
+    set((s) => {
       // (a) reject entries with an invalid parentRole; (b) de-dupe by id (last wins)
       // so a doubled id never renders twice; (c) cap at 64 after dedup.
       const seen = new Map()
@@ -883,9 +891,12 @@ export const useOfficeStore = create((set) => ({
         .map(h => ({
           id: h.id,
           parentRole: h.parentRole,
+          ...(typeof h.parentId === 'string' ? { parentId: h.parentId } : {}),
           label: typeof h.label === 'string' ? h.label : null,
           expiresAt: now + 60_000,
         }))
+      // Most payloads carry an empty list: returning the same state wakes no subscriber.
+      if (!helpers.length && !s.helpers.length) return s
       return { helpers }
     }),
   pruneHelpers: (now = Date.now()) =>

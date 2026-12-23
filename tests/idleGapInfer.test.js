@@ -328,3 +328,44 @@ describe('idle-gap inference — a guess never extends expiry (AVO-244)', () => 
     expect(expiresAt()).toBe(Date.now() + 300_000)
   })
 })
+
+// BUG-23: the old `id:status:task;` string signature split on any ';' inside a task.
+describe('idleGapInfer — task text never changes how agents are told apart', () => {
+  it.each([';', '|', '=', '\n', ':'])('a task change after %j still resets the clock', (sep) => {
+    const store = makeStore({ dev: { status: 'working', task: `grep a${sep}b` } })
+    const stop = startIdleGapInference(store, { intervalMs: 1000 })
+    vi.advanceTimersByTime(30000)
+    store.setAgents({ dev: { status: 'working', task: `grep a${sep}c` } })
+    vi.advanceTimersByTime(30000)
+    expect(store.applyExternalStatus).not.toHaveBeenCalled()
+    stop()
+  })
+
+  it('a task that looks like another agent\'s signature does not hide that agent\'s changes', () => {
+    const store = makeStore({
+      qa: { status: 'working', task: 'Read' },
+      dev: { status: 'working', task: 'x;qa:working:y' },
+    })
+    const stop = startIdleGapInference(store, { intervalMs: 1000 })
+    vi.advanceTimersByTime(30000)
+    store.setAgents({ ...store.getState().agents, qa: { status: 'working', task: 'Edit' } })
+    vi.advanceTimersByTime(20000)
+    const inferred = store.applyExternalStatus.mock.calls.flatMap((c) => c[0].map((u) => u.agentId))
+    expect(inferred).toEqual(['dev'])
+    stop()
+  })
+
+  it('an id evicted and reused starts a fresh clock', () => {
+    const store = makeStore({ 'wt~dev': { status: 'working', task: 'Bash' } })
+    const stop = startIdleGapInference(store, { intervalMs: 1000 })
+    vi.advanceTimersByTime(40000)
+    store.setAgents({})
+    vi.advanceTimersByTime(100000)
+    store.setAgents({ 'wt~dev': { status: 'working', task: 'Bash' } })
+    vi.advanceTimersByTime(44000)
+    expect(store.applyExternalStatus).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(2000)
+    expect(store.applyExternalStatus).toHaveBeenCalledTimes(1)
+    stop()
+  })
+})

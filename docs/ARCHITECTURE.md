@@ -457,19 +457,20 @@ async function inferStatus(projectRoot: string): Promise<OfficeVibe> {
 
 ## 打包模式
 
-### 模式 1：單一 HTML 檔（最簡單）
+### 模式 1：靜態檔案（需要網頁伺服器）
 
 ```bash
 npm run build:single
-# 輸出 dist-single/index.html（inline 所有 CSS + JS + SVG）
-# 直接雙擊就能開
+# 輸出 dist-single/：index.html、一個 JS 檔、一個 CSS 檔、像素圖片與 public/ 的其他檔案
 ```
 
-用途：丟進任何專案、本地開啟、嵌入網頁。
+用途：放到任何靜態網站的**根目錄**，或以 iframe 嵌入。（2026-12-23 更正：這不是單一 HTML 檔。
+`index.html` 用 `/assets/...` 載入其他檔案，所以直接雙擊開啟會是空白頁；要放在子目錄，
+請自行加上 `--base` 重新建置。沒有伺服器就收不到 hook 狀態，但網址參數與 `postMessage` 仍然可用。）
 
 ### 模式 2：React 元件（規劃中，尚未實作）
 
-目前沒有 `build:lib` script。嵌入其他 React 應用請直接 import `src/` 元件（如 `PixelOffice`、`ControlPanel`），或先用模式 1 的單一 HTML 以 iframe 嵌入。一個正式的 library build（`import { VirtualOffice } from 'agent-virtual-office'`）尚未實作。
+目前沒有 `build:lib` script。嵌入其他 React 應用請直接 import `src/` 元件（如 `PixelOffice`、`ControlPanel`），或先用模式 1 的靜態檔案以 iframe 嵌入。一個正式的 library build（`import { VirtualOffice } from 'agent-virtual-office'`）尚未實作。
 
 ### 模式 3：Claude Desktop Artifact
 

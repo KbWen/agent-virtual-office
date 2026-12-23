@@ -47,7 +47,7 @@ function isActiveStatus(status) {
   return status === 'working' || status === 'blocked' || status === 'planning' || status === 'awaiting-approval'
 }
 
-function safeRoleForFile(filePath) {
+export function safeRoleForFile(filePath) {
   if (!filePath) return null
   const f = filePath.replace(/\\/g, '/').toLowerCase()
   const base = path.posix.basename(f)

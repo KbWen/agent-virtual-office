@@ -20,11 +20,11 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { OBSERVED_ACTIVITY_TTL_MS } from '../utils/statusContract.mjs'
+import { OBSERVED_ACTIVITY_TTL_MS, VALID_ROLES as ROLE_IDS } from '../utils/statusContract.mjs'
 
 const STATUS_FILE_RE = /^office-status(-[^.]+)?\.json$/
 const isWin = process.platform === 'win32'
-const VALID_ROLES = new Set(['pm', 'arch', 'dev', 'qa', 'ops', 'res', 'gate', 'designer'])
+const VALID_ROLES = new Set(ROLE_IDS)
 const VALID_SOURCE_STATUSES = new Set(['idle', 'working', 'thinking', 'blocked', 'done', 'planning', 'awaiting-approval'])
 
 // Shared TTL constants — keep in sync between scanAndMerge and getSessionStats.
@@ -64,12 +64,12 @@ function readGitCommonDir(dir) {
   if (st.isDirectory()) {
     common = dotGit
   } else if (st.isFile()) {
-    const m = fs.readFileSync(dotGit, 'utf-8').trim().match(/^gitdir:\s*(.+)$/)
+    const m = (readRegularFile(dotGit, MAX_GIT_POINTER_BYTES) ?? '').trim().match(/^gitdir:\s*(.+)$/)
     if (!m) return null
     const gitDir = path.resolve(dir, m[1].trim())
     if (!isLocalAbsolute(gitDir)) return null
     common = gitDir
-    try { common = path.resolve(gitDir, fs.readFileSync(path.join(gitDir, 'commondir'), 'utf-8').trim()) } catch { /* not a linked worktree */ }
+    try { common = path.resolve(gitDir, (readRegularFile(path.join(gitDir, 'commondir'), MAX_GIT_POINTER_BYTES) ?? '').trim()) } catch { /* not a linked worktree */ }
     if (!isLocalAbsolute(common)) return null
   } else {
     return null
@@ -188,6 +188,44 @@ function deriveObservedActivity(sessions, matchesProject, fromFallback, now) {
   }
 }
 
+// ─── bounded reads ────────────────────────────────────────────────────────
+// A FIFO blocks the event loop and a huge file bloats the server, so only regular files up to a
+// size cap are read. The largest status file a producer can write (8 roles and 64 helpers, every
+// 200-character field escaped) is about 150 KB; 1 MiB leaves room.
+export const MAX_STATUS_FILE_BYTES = 1024 * 1024
+const MAX_GIT_POINTER_BYTES = 8192
+// O_NONBLOCK: opening a FIFO that has no writer would otherwise block (absent on Windows).
+const READ_FLAGS = fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0)
+
+let skipLogged = false
+function logSkippedOnce() {
+  if (skipLogged) return
+  skipLogged = true
+  console.warn('  Skipped a status or git file that is not a regular file or is too large; further cases are not logged.')
+}
+
+/**
+ * The file's text, or null when it is not a regular file of at most maxBytes (checked on the
+ * opened handle, so a swapped path cannot get past). Links are followed. Throws like fs on I/O errors.
+ */
+export function readRegularFile(file, maxBytes = MAX_STATUS_FILE_BYTES) {
+  const fd = fs.openSync(file, READ_FLAGS)
+  try {
+    const st = fs.fstatSync(fd)
+    if (!st.isFile() || st.size > maxBytes) { logSkippedOnce(); return null }
+    const buffer = Buffer.alloc(st.size)
+    let length = 0
+    while (length < buffer.length) {
+      const read = fs.readSync(fd, buffer, length, buffer.length - length, null)
+      if (read === 0) break
+      length += read
+    }
+    return buffer.toString('utf-8', 0, length)
+  } finally {
+    fs.closeSync(fd)
+  }
+}
+
 // ─── mtime-based parse cache ──────────────────────────────────────────────
 // scanAndMerge runs on every GET /api/status poll, every SSE connect, and every
 // file-watcher debounce. It used to readFileSync + JSON.parse EVERY status file on
@@ -227,9 +265,15 @@ function readSessionFileCached(fullPath) {
   if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
     return cached.parsed
   }
+  // Not even opened: opening a device file can have side effects of its own.
+  if (!st.isFile() || st.size > MAX_STATUS_FILE_BYTES) {
+    logSkippedOnce()
+    _parseCache.delete(fullPath)
+    return null
+  }
   let parsed
   try {
-    parsed = JSON.parse(fs.readFileSync(fullPath, 'utf-8'))
+    parsed = JSON.parse(readRegularFile(fullPath))  // null (swapped since the stat) parses to null
   } catch {
     // Drop any stale cache entry for this path; a malformed file is re-read next call
     // (malformed files are the rare exception, not the hot path — not worth caching).
@@ -364,14 +408,25 @@ export function scanAndMerge(dir, projectRoot) {
   if (sessions.length === 1) {
     merged = { ...sessions[0].data }
     delete merged._cwd
+    // parentId is server-owned (multi-session only); never take it from a session file.
+    if (Array.isArray(merged.helpers)) {
+      merged.helpers = merged.helpers.map(h => {
+        if (!h || typeof h !== 'object') return h
+        const helper = { ...h }
+        delete helper.parentId
+        return helper
+      })
+    }
   } else {
     const LIVE_STATUSES = new Set(['blocked', 'awaiting-approval', 'working', 'planning'])
     const PRI = { blocked: 0, 'awaiting-approval': 1, working: 2, planning: 3, done: 4 }
     const allAgents = []
     let workflow = null
     for (const { slug, data } of sessions) {
-      // Pick the single most urgent agent from this session.
-      // Role is the tiebreaker so the sort is stable across calls (C1).
+      // Pick the single most urgent agent from this session. Between equally urgent ones the
+      // role that leads helpers wins, so they keep a lead on screen; then role, so the sort is
+      // stable across calls (C1).
+      const leads = new Set((Array.isArray(data.helpers) ? data.helpers : []).map(h => h?.parentRole))
       // `agents` is only validated to be JSON-parseable upstream, never schema-checked, so a
       // corrupt / old-hook-version / foreign-tool file can carry a truthy NON-ARRAY value
       // (string/number/object). `(data.agents || [])` let that through to `.filter` and threw
@@ -381,7 +436,7 @@ export function scanAndMerge(dir, projectRoot) {
         .filter(a => a && typeof a === 'object' && hasValidBaseRole(a.role) && typeof a.status === 'string' && Object.prototype.hasOwnProperty.call(PRI, a.status))
         .sort((a, b) => {
           const pd = (PRI[a.status] ?? 9) - (PRI[b.status] ?? 9)
-          return pd !== 0 ? pd : (a.role < b.role ? -1 : a.role > b.role ? 1 : 0)
+          return pd || leads.has(b.role) - leads.has(a.role) || (a.role < b.role ? -1 : a.role > b.role ? 1 : 0)
         })[0]
       if (pick && typeof pick.role === 'string') {
         // Terminal 'done' representatives render only for DONE_RENDER_MS (a brief "just
@@ -444,18 +499,19 @@ export function scanAndMerge(dir, projectRoot) {
     // AVO-helpers: concatenate helpers from all RECENT ACTIVE sessions, filter to well-formed
     // entries, de-dupe by id, and cap at 64. helpers are hook-produced (not POST-settable);
     // no restriction to activeSlugs — helpers may be emitted by any non-stale session.
-    const VALID_PARENT_ROLES = new Set(['pm','arch','dev','qa','ops','res','gate','designer'])
     const seenHelperIds = new Set()
     const allHelpers = []
-    for (const { data } of sessions) {
+    for (const { slug, data } of sessions) {
       if (!Array.isArray(data.helpers)) continue
       for (const h of data.helpers) {
         if (!h || typeof h !== 'object') continue
         if (typeof h.id !== 'string' || !h.id) continue
-        if (typeof h.parentRole !== 'string' || !VALID_PARENT_ROLES.has(h.parentRole)) continue
+        if (typeof h.parentRole !== 'string' || !VALID_ROLES.has(h.parentRole)) continue
         if (seenHelperIds.has(h.id)) continue
         seenHelperIds.add(h.id)
-        const entry = { id: h.id, parentRole: h.parentRole }
+        // parentId names this session's lead. If that character is not in the office, the
+        // client draws nothing rather than hang the helper on another session's role.
+        const entry = { id: h.id, parentRole: h.parentRole, parentId: `${slug}~${h.parentRole}` }
         if (typeof h.label === 'string') entry.label = h.label
         allHelpers.push(entry)
         if (allHelpers.length >= 64) break

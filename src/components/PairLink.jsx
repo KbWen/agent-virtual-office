@@ -2,6 +2,11 @@ import React from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { useOfficeStore } from '../systems/store.js'
 import { agentDisplayName, t, useLocale } from '../i18n'
+import { fitText, textMeasure } from '../utils/measureText'
+
+// AVO-225: a long file name is cut by width; the whole name stays in the link's aria-label.
+const FILE_LABEL_MAX = 130
+const measureFile = textMeasure(7, 'monospace')
 
 /**
  * AVO-106 — co-editing pair overlay (PURE presentational).
@@ -29,7 +34,7 @@ export function PairLink({ fromPos, toPos, file, ariaLabel }) {
         <text
           x={midX} y={midY} textAnchor="middle"
           fontSize="7" fontFamily="monospace" fill="#7F77DD" opacity="0.9"
-        >{`🔗 ${file}`}</text>
+        >{fitText(`🔗 ${file}`, FILE_LABEL_MAX, measureFile)}</text>
       )}
     </g>
   )

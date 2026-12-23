@@ -64,7 +64,7 @@ async function openPage({ failAsset = null, reducedMotion = false } = {}) {
   const errors = []
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()) })
   page.on('pageerror', e => errors.push('PAGEERROR: ' + e.message))
-  if (failAsset) await page.route(`**/assets/characters/pixel-v1/${failAsset}`, r => r.abort())
+  if (failAsset) await page.route(`**/assets/characters/pixel-v1/${failAsset}*`, r => r.abort())
   await page.addInitScript(() => { try { localStorage.setItem('office-onboarded', '1'); localStorage.removeItem('avo.office-appearance') } catch {} })
   await page.goto(`${base}/?lang=${LANG}`, { waitUntil: 'domcontentloaded' })
   await page.waitForSelector('[data-agent-id]', { timeout: 20000 })

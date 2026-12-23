@@ -175,7 +175,7 @@ npx github:KbWen/agent-virtual-office uninstall
 
 The hook registrations are removed from `~/.claude/settings.json` first, then the hook script and
 the files the office created under `~/.claude` (status, capture and session-launch files). Hook
-backups are kept and listed. If the settings file cannot be read or written, or a remaining hook entry
+backups are kept and listed, and so is a hook script path that you replaced with a symbolic link. If the settings file cannot be read or written, or a remaining hook entry
 still names the script, the script is kept, the output says what is left, and the command exits
 non-zero. It also exits non-zero when a file cannot be removed. The `--platform codex` and
 `--platform gemini` uninstalls follow the same two rules.

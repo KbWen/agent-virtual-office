@@ -1,6 +1,9 @@
 #!/bin/bash
 # Agent Virtual Office — Claude Code Hook
 #
+# DEPRECATED since v2.0.0, removed in a later minor version. `setup` installs office-status-hook.js,
+# which shows more and is the only Claude hook that gets fixes. Run `setup` to replace this one.
+#
 # Writes ~/.claude/office-status.json when skills/tools execute.
 # The office polls /api/status (served by vite middleware) to pick up changes.
 #

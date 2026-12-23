@@ -116,6 +116,26 @@ function resolveWriteTarget(p) {
   return p
 }
 
+// What link reports on filesystems without hard links (Windows FAT/exFAT says EISDIR).
+const NO_HARD_LINK = new Set(['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EISDIR'])
+
+// Moves a finished temp file to `destination`, failing with EEXIST rather than replacing a file.
+// Without hard links: claim the name with an exclusive create, then rename over our own claim.
+function moveNoClobber(temp, destination) {
+  try {
+    fs.linkSync(temp, destination)
+  } catch (error) {
+    if (!error || !NO_HARD_LINK.has(error.code)) throw error
+    fs.closeSync(fs.openSync(destination, 'wx', 0o600))
+    try { fs.renameSync(temp, destination) } catch (renameError) {
+      try { fs.unlinkSync(destination) } catch {} // our empty claim; the rename error is reported
+      throw renameError
+    }
+    return
+  }
+  fs.unlinkSync(temp)
+}
+
 // Shared atomic-write helper for both `setup` and `uninstall`'s settings.json rewrite.
 // Resolves a symlinked target first (see resolveWriteTarget), then tmp-write + rename, with a
 // direct-write fallback for the rare rename failure (e.g. Windows EBUSY). NEVER throws;
@@ -638,12 +658,15 @@ function stageCodexFile(destination, contents) {
 
 function commitCodexFile(temp, destination, replace) {
   if (replace) fs.renameSync(temp, destination)
-  else {
-    // linkSync is an atomic no-clobber commit on the same filesystem.
-    fs.linkSync(temp, destination)
-    fs.unlinkSync(temp)
-  }
+  else moveNoClobber(temp, destination)
   return true
+}
+
+function isEmptyFile(file) {
+  try {
+    const stat = fs.lstatSync(file)
+    return stat.isFile() && stat.size === 0
+  } catch { return false } // missing or unreadable: the regular checks report it
 }
 
 function readCodexOwnership(manifestPath) {
@@ -708,8 +731,15 @@ function runCodexProjectCommand(action) {
   }
   const destinations = [hookDest, helperDest]
   const names = ['office-status-codex-hook.js', 'office-status-codex.js']
+  // Empty files are what an interrupted claim leaves (see moveNoClobber): setup treats them as
+  // absent, and any complete script beside them as its own.
+  const leftovers = action === 'setup' ? [...destinations, ownershipPath].filter(isEmptyFile) : []
   let ownership
-  try { ownership = readCodexOwnership(ownershipPath) } catch {
+  try {
+    ownership = leftovers.includes(ownershipPath)
+      ? { exists: false, parsed: { version: 1, files: {} }, bytes: null }
+      : readCodexOwnership(ownershipPath)
+  } catch {
     console.error('  Error: Codex ownership metadata is invalid or unsafe; no project files were changed.')
     process.exit(1)
   }
@@ -717,12 +747,17 @@ function runCodexProjectCommand(action) {
   const priorBytes = []
   const owned = []
   for (let i = 0; i < destinations.length; i++) {
+    if (leftovers.includes(destinations[i])) {
+      existed[i] = false
+      continue
+    }
     try {
       const stat = fs.lstatSync(destinations[i])
       if (stat.isSymbolicLink() || !stat.isFile()) throw new Error('unsafe hook path')
       existed[i] = true
       priorBytes[i] = fs.readFileSync(destinations[i])
-      owned[i] = ownership.parsed.files[names[i]] === codexHash(priorBytes[i])
+      owned[i] = ownership.parsed.files[names[i]] === codexHash(priorBytes[i]) ||
+        (leftovers.length > 0 && priorBytes[i].equals(sources[i]))
       if (action === 'setup' && !priorBytes[i].equals(sources[i]) && !owned[i]) {
         console.error('  Error: An installed Codex hook differs from its recorded owned version; it was preserved.')
         process.exit(1)
@@ -817,6 +852,8 @@ function runCodexProjectCommand(action) {
         createdBackup = true
         if (!fs.readFileSync(settingsBackup).equals(oldBytes)) throw new Error('Codex settings backup verification failed')
       }
+      // Removed only now, so a setup that fails earlier can still recognise the interrupted one.
+      for (const file of leftovers) if (isEmptyFile(file)) fs.unlinkSync(file)
       for (let i = 0; i < destinations.length; i++) if (staged[i]) {
         commitCodexFile(staged[i], destinations[i], Boolean(existed[i]))
         staged[i] = null
@@ -860,7 +897,7 @@ function runCodexProjectCommand(action) {
       try {
         // The adapter loads the helper, so a registered adapter keeps both.
         const referenced = places[i].length > 0 || (i === 1 && places[0].length > 0)
-        if (!referenced && existed[i] && owned[i]) {
+        if (!referenced && existed[i] && (owned[i] || priorBytes[i].length === 0)) {
           fs.unlinkSync(destinations[i])
           delete retained[names[i]]
         }
@@ -1016,9 +1053,25 @@ function runGeminiProjectCommand(action) {
         if (earlierBytes) console.log('  Updated: ' + hookDest)
       }
 
+      // An empty backup is what an interrupted claim leaves (see moveNoClobber); it holds nothing.
+      try {
+        const st = fs.lstatSync(backupPath)
+        if (parsed.exists && settingsChanged && st.isFile() && st.size === 0) fs.unlinkSync(backupPath)
+      } catch {} // no backup yet; any other problem surfaces in the backup step below
       if (parsed.exists && settingsChanged && !fs.existsSync(backupPath)) {
         // Keep the settings target present while preserving the exact pre-install inode.
-        fs.linkSync(settingsTarget, backupPath)
+        try {
+          fs.linkSync(settingsTarget, backupPath)
+        } catch (error) {
+          if (!error || !NO_HARD_LINK.has(error.code)) throw error
+          const temp = `${backupPath}.tmp.${process.pid}.${Math.random().toString(36).slice(2, 8)}`
+          try {
+            fs.copyFileSync(settingsTarget, temp, fs.constants.COPYFILE_EXCL) // keeps the file mode
+            moveNoClobber(temp, backupPath)
+          } finally {
+            try { fs.unlinkSync(temp) } catch {} // already moved on success
+          }
+        }
         createdBackup = true
       }
       if (settingsChanged && !atomicWriteGeminiSettings(settingsTarget, settingsContents)) {
@@ -1336,7 +1389,12 @@ if (command === 'uninstall') {
   const failures = []
 
   // Remove only a byte-identical current hook or a recognizable installed AVO hook.
-  if (!isRegistered(hookDest) && fs.existsSync(hookDest)) {
+  let hookStat = null
+  try { hookStat = fs.lstatSync(hookDest) } catch {} // missing, or unreadable: the read below reports it
+  if (!isRegistered(hookDest) && hookStat && hookStat.isSymbolicLink()) {
+    // setup never creates a link, so this one is the user's.
+    kept.push(hookDest + ' (symbolic link, so it was skipped)')
+  } else if (!isRegistered(hookDest) && fs.existsSync(hookDest)) {
     try {
       const contents = fs.readFileSync(hookDest)
       if ((currentHookSource && contents.equals(currentHookSource)) || claudeHookIdentity(contents)) {
@@ -1414,6 +1472,32 @@ if (command === 'uninstall') {
   process.exit(0)
 }
 
+// Forwards SIGINT/SIGTERM to a server child; the caller's child.on('close') does the exiting.
+// Returns whether a stop was requested. After 12s (server.mjs drains for 10s) the child is killed.
+function forwardStopSignals(child) {
+  let stopping = false
+  function forwardSignal(sig) {
+    if (stopping) return
+    stopping = true
+    if (process.platform === 'win32') {
+      if (child.exitCode === null && child.signalCode === null) {
+        // Silent: the child may be gone already, and the timer below covers a failed taskkill.
+        try { execSync(`taskkill /T /F /PID ${child.pid}`, { stdio: 'ignore' }) } catch {}
+      }
+    } else {
+      try { child.kill(sig) } catch {} // already gone: 'close' follows
+    }
+    // no .unref() — this timer must keep the process alive so it can force-exit a stuck child
+    setTimeout(() => {
+      try { child.kill('SIGKILL') } catch {} // already gone
+      process.exit(1)
+    }, 12000)
+  }
+  process.on('SIGINT',  () => forwardSignal('SIGINT'))
+  process.on('SIGTERM', () => forwardSignal('SIGTERM'))
+  return () => stopping
+}
+
 // ─── serve: production static server ───────────────────────────────────────
 if (command === 'serve') {
   const serverScript = path.join(root, 'server.mjs')
@@ -1442,32 +1526,13 @@ if (command === 'serve') {
     console.error(`\n  Failed to start production server: ${err.message}\n`)
     process.exit(1)
   })
-  let _hardTimer = null
   child.on('close', (code, signal) => {
-    if (_hardTimer) clearTimeout(_hardTimer)
     // SIGINT/SIGTERM = user-initiated clean stop → exit 0
     // SIGKILL/crash signal = abnormal → exit 1 so supervisors restart
     const cleanSignal = signal === 'SIGINT' || signal === 'SIGTERM'
     process.exit(cleanSignal ? 0 : (signal ? 1 : (code || 0)))
   })
-  // Forward signals to the child; child.on('close') handles actual exit.
-  // Hard-exit after 12s in case server.mjs's 10s drain timer never fires.
-  let _forwarding = false
-  function forwardSignal(sig) {
-    if (_forwarding) return
-    _forwarding = true
-    if (process.platform === 'win32') {
-      if (child.exitCode === null && child.signalCode === null) {
-        try { execSync(`taskkill /T /F /PID ${child.pid}`, { stdio: 'ignore' }) } catch {}
-      }
-    } else {
-      try { child.kill(sig) } catch {}
-    }
-    _hardTimer = setTimeout(() => process.exit(1), 12000)
-    // no .unref() — this timer must keep the process alive so it can force-exit a stuck child
-  }
-  process.on('SIGINT',  () => forwardSignal('SIGINT'))
-  process.on('SIGTERM', () => forwardSignal('SIGTERM'))
+  forwardStopSignals(child)
   // Don't fall through to dev server
   return
 }
@@ -1504,22 +1569,26 @@ function resolveViteBin() {
   }
 }
 
+// A clone ships a lockfile, so install exactly what it pins; the npm package has none.
+const installCommand = ['package-lock.json', 'npm-shrinkwrap.json']
+  .some(name => fs.existsSync(path.join(root, name))) ? 'ci' : 'install'
+
 // Install deps only if Vite genuinely can't be resolved from here.
 let viteBinJs = resolveViteBin()
 if (!viteBinJs) {
   console.log('Installing dependencies...')
   try {
-    execSync('npm install --prefer-offline --no-audit --no-fund', { cwd: root, stdio: 'inherit' })
+    execSync(`npm ${installCommand} --prefer-offline --no-audit --no-fund`, { cwd: root, stdio: 'inherit' })
   } catch {
     console.error('  Failed to install dependencies. Try running manually:')
-    console.error(`    cd "${root}" && npm install`)
+    console.error(`    cd "${root}" && npm ${installCommand}`)
     process.exit(1)
   }
   viteBinJs = resolveViteBin()
 }
 if (!viteBinJs) {
   console.error('  Could not locate Vite even after install.')
-  console.error(`  Try running manually: cd "${root}" && npm install`)
+  console.error(`  Try running manually: cd "${root}" && npm ${installCommand}`)
   process.exit(1)
 }
 
@@ -1588,16 +1657,12 @@ if (open) {
   }, 2000)
 }
 
+const isStopping = forwardStopSignals(vite)
 vite.on('close', (code) => {
+  if (isStopping()) process.exit(0) // a requested stop: Vite's own signal exit code is not an error
   if (code) {
     console.error(`\n  Vite exited with code ${code}. If port ${port} is in use, try:`)
     console.error(`    npx github:KbWen/agent-virtual-office --port=${parseInt(port) + 1}\n`)
   }
   process.exit(code || 0)
 })
-function killVite() {
-  try { vite.kill() } catch {}
-  process.exit(0)
-}
-process.on('SIGINT', killVite)
-process.on('SIGTERM', killVite)

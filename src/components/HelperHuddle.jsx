@@ -1,6 +1,6 @@
 import React from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { useOfficeStore } from '../systems/store.js'
+import { useOfficeStore, helperCounts } from '../systems/store.js'
 import { resolveHelperLayout, HELPER_BADGE_OFFSET, HELPER_COLORS } from '../systems/movementSystem'
 
 // Stable empty ref — returning a fresh {} from the selector would itself loop useSyncExternalStore.
@@ -37,13 +37,13 @@ function HelperSprite({ x, y, color, opacity }) {
 //
 // Fix (AVO orphan): roles whose lead is absent from the active roster are skipped entirely —
 // in lightweight / non-agentcortex modes the roster may be planner/worker/checker while
-// helpers.parentRole carries a full-office role name. No lead → no huddle.
+// helpers.parentRole carries a full-office role name. No lead → no huddle. The same holds for a
+// session-qualified lead (helpers.parentId) that is not on screen.
 export default function HelperHuddles() {
   const flat = useOfficeStore(useShallow((s) => {
     const helpers = s.helpers
     if (!helpers || helpers.length === 0) return EMPTY
-    const counts = {}
-    for (const h of helpers) counts[h.parentRole] = (counts[h.parentRole] || 0) + 1
+    const counts = helperCounts(helpers)
     const out = {}
     for (const role of Object.keys(counts)) {
       const a = s.agents[role]
