@@ -24,7 +24,7 @@ This tracks the fixes for the consolidated review in [#289](https://github.com/K
 
 ## Result
 
-- All pull requests except the draft were merged together in a local tree. That tree passes the build, 239 test files, 4113 tests passed, the bundle budget and both browser smoke tests.
+- All pull requests except the draft were merged together in a local tree. That tree passes the build, 240 test files, 4114 tests passed, the bundle budget and both browser smoke tests.
 - Three fresh reviewers read the combined changes for hooks, servers and client. They found no blocker. They did find gaps in five of the fixes, listed under [Checks](#checks); all five are closed.
 - The JavaScript bundle grows from 566,237 to 590,646 bytes with everything merged. That is 7.9% above the recorded baseline; the limit is 10%, so about 11 KB is left. The draft would use 5 KB of it.
 - Two rows are deferred, ARCH-1 and ARCH-4, with the next step named. Rows marked "Needs Decision" point to the list below.
@@ -93,8 +93,7 @@ Each pull request merges cleanly into today's main. Some touch the same lines, s
 | Pull requests | File | Resolution |
 |---|---|---|
 | [#290](https://github.com/KbWen/agent-virtual-office/pull/290) and [#291](https://github.com/KbWen/agent-virtual-office/pull/291) | `src/inference/inferStatus.js` | Merge the first one first. Keep its `sharesHookClock(pendingMsg)` check and the other's `return false` |
-| [#293](https://github.com/KbWen/agent-virtual-office/pull/293) and [#316](https://github.com/KbWen/agent-virtual-office/pull/316) | `src/server/scanSessions.mjs` | **No conflict is shown, but one line must change:** `latestHookSeq` must read files with `readRegularFile(fullPath)`, or a pipe in the status folder can stop the server again |
-| [#293](https://github.com/KbWen/agent-virtual-office/pull/293) and [#316](https://github.com/KbWen/agent-virtual-office/pull/316) | `vite.config.mjs` | The fallback loop uses `readRegularFile` and keeps the `!d._cwd &&` condition |
+| [#293](https://github.com/KbWen/agent-virtual-office/pull/293) and [#316](https://github.com/KbWen/agent-virtual-office/pull/316) | `vite.config.mjs`, two test files | The fallback loop uses `readRegularFile` and keeps the `!d._cwd &&` condition; keep both blocks of tests |
 | [#297](https://github.com/KbWen/agent-virtual-office/pull/297) and [#316](https://github.com/KbWen/agent-virtual-office/pull/316) | `DEPLOYMENT.md`, `server.mjs` | Keep the new table and the line on stream limits; keep both imports |
 | [#296](https://github.com/KbWen/agent-virtual-office/pull/296) and [#299](https://github.com/KbWen/agent-virtual-office/pull/299) | `docs/specs/hook-robustness-privacy.md` | Keep both sections |
 | [#309](https://github.com/KbWen/agent-virtual-office/pull/309) and [#310](https://github.com/KbWen/agent-virtual-office/pull/310) | `ErrorBoundary.jsx`, `ActivityFeed.jsx`, language files | Buttons from the second with `onClick={this.reset}`; fallback and `resetKey` from the first; keep all texts |
@@ -119,7 +118,7 @@ Branch names start with `claude/289-`. "Revert" means reverting that pull reques
 | R5, AVO-256, AVO-257, AVO-258 | Needs Decision (look); draft PR | At 360×600 the first-run text is 3.6 to 4.3 px high. Of two waiting agents, the bar shows 90 of 140 px of the first row and nothing of the second | First action readable outside the scaled scene; every waiting agent has a readable row or name | [#318](https://github.com/KbWen/agent-virtual-office/pull/318) `waiting-first-run` a0d61d7 | Decision 3 below. Before and after pictures in the draft |
 | R6 | Fixed | `src/i18n.js:46` caught only rejected requests; 401, 403, 429 and 500 were silent | Local choice kept, one localized line, last switch wins | [#304](https://github.com/KbWen/agent-virtual-office/pull/304) `language-save` 5efcf70 | 17 cases fail on main; Chromium with a 401. Revert the commit |
 | R7, AVO-211 | Fixed in part, cause of the Windows run unproven | 0 of 450 loaded runs failed on Linux. Two real loss paths shown by fault injection: lock held over 180 ms, and `EPERM` from a file being deleted | Final event is idle under both faults, within the same 1 s limit | [#303](https://github.com/KbWen/agent-virtual-office/pull/303) `gemini-writer-locks` 27ada79 | 0 of 300 failures after the change. Needs repeated runs on Windows. Revert the commit |
-| BUG-0, AVO-250, AVO-231 | Fixed for the replayed fallback; original incident still open | With an approval at 0 s and a watched edit at 20 s the office showed "working" from 300 s | No working status from an older fallback; other projects unaffected | [#293](https://github.com/KbWen/agent-virtual-office/pull/293) `stale-fallback` 67fbc93 | Mock-clock replay at 299, 301, 310 and 321 s. AVO-222 measurement stays a prerequisite for longer waits. Revert the commit |
+| BUG-0, AVO-250, AVO-231 | Fixed for the replayed fallback; original incident still open | With an approval at 0 s and a watched edit at 20 s the office showed "working" from 300 s | No working status from an older fallback; other projects unaffected | [#293](https://github.com/KbWen/agent-virtual-office/pull/293) `stale-fallback` d14e9b7 | Mock-clock replay at 299, 301, 310 and 321 s. AVO-222 measurement stays a prerequisite for longer waits. Revert the commit |
 | BUG-1 | Needs Decision | `src/inference/desktopNotifier.js` starts its 30 s timer only for `blocked`; an existing test requires silence for a direct approval | Owner chooses the notification scope | none | Decision 4 below |
 | AVO-170 (part of BUG-1) | Fixed | One blocked episode raised two desktop notices | One notice per episode, whichever comes first | [#302](https://github.com/KbWen/agent-virtual-office/pull/302) `profiles-notify` faec8bd | Both orders fail on main. Revert the commit |
 | BUG-2, AVO-181, AVO-249 | Fixed (count); most of the claimed event loss is a False Positive | The Claude hook counted working and blocked only. One narrow late-callback case was real | File count equals the client's count through stop, prompt, permission and planning | [#299](https://github.com/KbWen/agent-virtual-office/pull/299) `claude-hook` b20e07e | Counts 1 against 2 on main. Revert the commit and run `setup` again |
@@ -189,10 +188,11 @@ Machine: Linux container with 4 CPUs, Node 22.24, Chromium from Playwright 1.62.
 
 | | Main at `9d37a1b` | All fixes merged locally, without the draft |
 |---|---|---|
-| Tests | 207 files, 3437 passed | 239 test files, 4113 tests passed |
+| Tests | 207 files, 3437 passed | 240 test files, 4114 tests passed |
 | Build, bundle budget | pass, 566,237 bytes | pass, 590,646 bytes |
 | Render smoke, 4 window sizes | pass | pass |
 | Panel smoke | pass | pass |
+| 220 screenshots: 4 window sizes, 2 languages, light and dark, normal and reduced motion, 5 states | no page errors; 8 to 12 decorations still move with reduced motion | no page errors; 0 still move |
 | Walking and scheduling, 6 minutes | not run | pass, 1435 samples, 0 violations |
 
 Every branch also passed all of these on its own before its pull request was opened. The numbers are in each pull request.
