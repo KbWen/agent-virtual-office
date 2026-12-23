@@ -9,6 +9,7 @@ import { normalizePost, nextSeq, VALID_ROLES, VALID_STATUSES } from './src/utils
 import { scanAndMerge, getSessionStats, resolveProjectRoot, readPackagedHookVersion, STALE_MS } from './src/server/scanSessions.mjs'
 import { startStatusSweep } from './src/server/sweepStatusDir.mjs'
 import { startAntigravityWatcher } from './src/server/antigravityWatcher.mjs'
+import { publicStatusJson } from './src/server/publicStatus.mjs'
 import { parseAllowedHostsEnv } from './src/utils/hostAllowlist.mjs'
 
 // Middleware: Universal status API
@@ -180,11 +181,6 @@ function officeStatusPlugin() {
   const statusPath = STATUS_PATH
   const apiConfig = getOfficeApiConfig()
   let stopAntigravity = () => {}
-  // Keep source replay fences on disk; the browser sees the existing status contract.
-  function publicStatusJson(value) {
-    return JSON.stringify(value, (key, field) =>
-      ['_geminiOrder', '_sourceEventKey', '_sourceTimestamp', '_sourceIdle'].includes(key) ? undefined : field)
-  }
 
   // Simple rate limiter: max 30 POST requests per 10 seconds per IP
   const postCounts = new Map()
