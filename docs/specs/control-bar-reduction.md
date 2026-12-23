@@ -69,7 +69,7 @@ Detail label strings reuse the EXISTING i18n keys (`ui.live`, `ui.fallbackAgents
 
 ### Gear popover additions
 
-The existing ⚙ popover (`role="menu"`, Esc + click-outside close) gains, above the current cosmetic toggles and separated by a divider:
+The existing ⚙ popover (`role="dialog"`, Esc + click-outside close) (changed 2026-12-23: a menu may not hold switches and radio groups) gains, above the current cosmetic toggles and separated by a divider:
 
 - **Language** — row that cycles locale (same `cycleLang`), shows next-locale label.
 - **View mode** — Office / List toggle (drives `toggleRosterMode`, `aria-pressed`).

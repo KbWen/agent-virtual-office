@@ -323,7 +323,8 @@
   "errors": {
     "title": "發生錯誤",
     "unknown": "未知錯誤",
-    "retry": "重試"
+    "retry": "重試",
+    "reload": "重新載入頁面"
   },
   "status": {
     "observedIdle": "目前觀察到的工作階段皆閒置",
@@ -334,6 +335,7 @@
     "hookOutdated": "Hook 版本過舊：請重新執行 setup"
   },
   "aria": {
+    "office": "虛擬辦公室",
     "health": "連線狀態",
     "gateWaiting": "{0} 個在等你處理 — 點擊看詳情",
     "pause": "暫停",

@@ -1,6 +1,27 @@
 import React from 'react'
 import { t } from '../i18n'
 
+// The crash may be in the translation lookup or the store, so the screen needs neither.
+const FALLBACK = {
+  en: { title: 'Something went wrong', unknown: 'Unknown error', retry: 'Retry', reload: 'Reload page' },
+  'zh-TW': { title: '發生錯誤', unknown: '未知錯誤', retry: '重試', reload: '重新載入頁面' },
+}
+const BUTTON_STYLE = {
+  padding: '6px 16px', borderRadius: '4px', border: '1px solid #555',
+  background: '#333', color: '#ccc', cursor: 'pointer', fontSize: '12px',
+}
+
+function text(key) {
+  const lang = typeof document !== 'undefined' ? document.documentElement.lang : 'en'
+  const fallback = (FALLBACK[lang] || FALLBACK.en)[key]
+  try {
+    return t(`errors.${key}`, fallback)
+  } catch (err) {
+    console.warn('[ErrorBoundary] translation failed:', err?.name)
+    return fallback
+  }
+}
+
 export default class ErrorBoundary extends React.Component {
   constructor(props) {
     super(props)
@@ -18,24 +39,23 @@ export default class ErrorBoundary extends React.Component {
   render() {
     if (this.state.hasError) {
       return (
-        <div style={{
+        <div role="alert" style={{
           display: 'flex', alignItems: 'center', justifyContent: 'center',
           width: '100%', height: '100%', background: '#1a1814', color: '#ccc',
           fontFamily: 'monospace', flexDirection: 'column', gap: '12px',
         }}>
-          <div style={{ fontSize: '16px', color: '#E24B4A' }}>{t('errors.title', 'Something went wrong')}</div>
+          <div style={{ fontSize: '16px', color: '#E24B4A' }}>{text('title')}</div>
           <div style={{ fontSize: '11px', color: '#888', maxWidth: '400px', textAlign: 'center' }}>
-            {this.state.error?.message || t('errors.unknown', 'Unknown error')}
+            {this.state.error?.message || text('unknown')}
           </div>
-          <button
-            onClick={() => this.setState({ hasError: false, error: null })}
-            style={{
-              padding: '6px 16px', borderRadius: '4px', border: '1px solid #555',
-              background: '#333', color: '#ccc', cursor: 'pointer', fontSize: '12px',
-            }}
-          >
-            {t('errors.retry', 'Retry')}
-          </button>
+          <div style={{ display: 'flex', gap: '8px' }}>
+            <button type="button" onClick={() => this.setState({ hasError: false, error: null })} style={BUTTON_STYLE}>
+              {text('retry')}
+            </button>
+            <button type="button" onClick={() => window.location.reload()} style={BUTTON_STYLE}>
+              {text('reload')}
+            </button>
+          </div>
         </div>
       )
     }
