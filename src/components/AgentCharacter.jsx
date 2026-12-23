@@ -1,13 +1,14 @@
 import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react'
-import { useOfficeStore, STATUS_COLORS } from '../systems/store.js'
+import { useOfficeStore, STATUS_COLORS, helperLeadId } from '../systems/store.js'
 import { getNextBehavior } from '../systems/behaviorEngine'
 import { getTargetForBehavior, pickSocialTarget, calcFacing, calculateJourney, needsLocationChange, HOME_POSITIONS, resolveClaimAwareHomePosition, resolveFocusFacing, SOCIAL_BEHAVIORS, visuallyOverlapping, avoidOverlap } from '../systems/movementSystem'
-import { eventBubble, charName, agentDisplayName, useLocale, t } from '../i18n'
+import { eventBubble, charName, agentDisplayName, shortBranch, useLocale, t } from '../i18n'
+import { fitText, textMeasure } from '../utils/measureText'
 import { BlockedReasonBadge } from './blockedReasonBadge'
 import { recurringInfo } from '../systems/recurringFailure'
 import { selectVisibleBubbles, BUBBLE_VISIBLE_CAP } from '../systems/bubbleVisibility.js'
 import { stepWalkFrame } from '../systems/walkFrame.js'
-import { WALK_SPEED, WALK_FRAME_INTERVAL, BEHAVIOR_STUCK_RETRIES, BEHAVIOR_STUCK_RETRY_MS, WATCHDOG_INTERVAL, WATCHDOG_TIMEOUT, shouldSkipBehaviorWatchdog, keepsOwnBehavior, BLOCKED_FAMILY } from '../systems/constants.js'
+import { WALK_SPEED, WALK_FRAME_INTERVAL, BEHAVIOR_STUCK_RETRIES, BEHAVIOR_STUCK_RETRY_MS, WATCHDOG_INTERVAL, WATCHDOG_TIMEOUT, shouldSkipBehaviorWatchdog, keepsOwnBehavior, realStatusStamp, isUntrackedIdle, BLOCKED_FAMILY } from '../systems/constants.js'
 import BehaviorBubble, { shouldFlipBubbleBelow, isSpeakerOnScreen } from './BehaviorBubble'
 import OneShotSmil from './OneShotSmil.jsx'
 import { shouldShakeDesk } from '../systems/eventJuice.js'
@@ -87,6 +88,12 @@ export function scheduleRemovedWalkAbort(isUnmountedRef, position, abort) {
   queueMicrotask(() => {
     if (isUnmountedRef.current) abort(stoppedAt)
   })
+}
+
+// A delayed clear removes only the line it was queued for, never a newer (real) one.
+export function clearBubbleIfStill(agentId, bubble) {
+  const s = useOfficeStore.getState()
+  if (s.agents[agentId]?.bubble === bubble) s.clearBubble(agentId)
 }
 
 // Keyboard on a focused agent: Enter = click (inspector + poke), Space = poke only. A held key
@@ -731,12 +738,15 @@ const BehaviorIndicator = React.memo(function BehaviorIndicator({ behavior }) {
 
 // ─── Unicode-aware text width for monospace SVG ──────────────────────
 // CJK chars ~10 units, ASCII ~7 units at fontSize 12 monospace
-function estimateTextWidth(str) {
-  let w = 0
-  for (const ch of str) {
-    w += ch.codePointAt(0) > 0x2E7F ? 10 : 7
-  }
-  return w
+// AVO-225: name tag and branch badge are sized from their measured text. A long custom name is cut.
+const NAME_TAG_TEXT_MAX = 120
+const measureName = textMeasure(12, 'monospace', 'bold')
+const measureBadge = textMeasure(8, 'monospace')
+
+// An agent id can carry `~`, quotes, spaces or CJK from a branch or a webhook; encode everything
+// else so `url(#…)` stays valid, `_` included so that two ids never share a clip.
+export function seatClipId(id) {
+  return `seat-clip-${String(id).replace(/[^A-Za-z0-9-]/gu, (c) => `_${c.codePointAt(0).toString(16)}_`)}`
 }
 
 // ─── AVO-132: effort folded into the single working glow ring ───────────
@@ -788,7 +798,7 @@ function AgentCharacter({ agent }) {
   // referentially stable, re-renders only on a false<->true transition. When true, the lead
   // shows a calm 'supervising' state (steady halo + 👀) and the pulsing working ring is
   // suppressed — the helper huddle carries the live "work is happening" motion instead.
-  const hasActiveHelper = useOfficeStore((s) => s.helpers.some((h) => h.parentRole === id))
+  const hasActiveHelper = useOfficeStore((s) => s.helpers.some((h) => helperLeadId(h) === id))
   // POINT 2: counter-scale name/status/bubble labels by the office's live shrink factor so
   // glance-text stays readable when the office is docked small. Primitive subscription →
   // re-renders only when the scale actually changes (PixelOffice no-ops equal writes).
@@ -1241,11 +1251,14 @@ function AgentCharacter({ agent }) {
         // had queued. officeLife owns behavior during group events; drop the pending one.
         // The same holds when the agent asked for approval mid-walk: the status update already
         // set the waiting behaviour, and the queued one would claim work that is not happening.
+        // Nor after any other real status or task change during the walk.
         if (!keepsOwnBehavior(store.agents[id])) {
-          store.setAgentBehavior(id, pending.behaviorId, pending.expression, pending.bubble)
-          // Clear bubble after a while
-          if (pending.bubble) {
-            scheduleDeferred(() => useOfficeStore.getState().clearBubble(id), Math.min(pending.duration * 0.5, 4000))
+          if (realStatusStamp(store, id) === pending.stamp) {
+            store.setAgentBehavior(id, pending.behaviorId, pending.expression, pending.bubble)
+            // Clear bubble after a while
+            if (pending.bubble) {
+              scheduleDeferred(() => clearBubbleIfStill(id, pending.bubble), Math.min(pending.duration * 0.5, 4000))
+            }
           }
         }
       }
@@ -1417,7 +1430,7 @@ function AgentCharacter({ agent }) {
       // defer the behavior label until the character arrives at the destination.
       // This prevents "去泡咖啡" showing while still sitting at desk.
       if (willWalk && needsLocationChange(next.behaviorId)) {
-        pendingBehaviorRef.current = next
+        pendingBehaviorRef.current = { ...next, stamp: realStatusStamp(store, id) }
         // Don't change the displayed behavior yet — keep current one while walking
       } else {
         pendingBehaviorRef.current = null
@@ -1425,7 +1438,7 @@ function AgentCharacter({ agent }) {
         store.setAgentBehavior(id, next.behaviorId, next.expression, next.bubble)
         // Clear bubble after a while
         if (next.bubble) {
-          scheduleDeferred(() => useOfficeStore.getState().clearBubble(id), Math.min(next.duration * 0.5, 4000))
+          scheduleDeferred(() => clearBubbleIfStill(id, next.bubble), Math.min(next.duration * 0.5, 4000))
         }
         // L2 focusAnchor (spec living-office-events.md): a STATIONARY, UNTRACKED agent orients toward
         // the hottest live desk — the room "turns toward where the real work is" (honest; orientation
@@ -1439,17 +1452,22 @@ function AgentCharacter({ agent }) {
 
       // Trigger handoff animation for pass-document
       if (next.behaviorId === 'pass-document') {
-        const others = Object.keys(store.agents).filter(oid => oid !== id)
-        if (others.length > 0) {
-          const targetId = others[Math.floor(Math.random() * others.length)]
+        // The document goes to the peer the walk goes to.
+        const targetId = socialPick?.targetId
+        if (targetId) {
           store.addHandoff(id, targetId)
+          const targetStamp = realStatusStamp(store, targetId)
           scheduleDeferred(() => {
             const s = useOfficeStore.getState()
             // Not for a target in a group event, nor for one stopped at an approval prompt: it
             // would show "reading" with a chatty line where the hourglass belongs.
+            // Nor for one with a real status, or whose status changed since the send.
             if (!keepsOwnBehavior(s.agents[targetId])) {
-              s.setAgentBehavior(targetId, 'reading-screen', 'normal', eventBubble('handoff-received'))
-              scheduleDeferred(() => s.clearBubble(targetId), 3000)
+              if (isUntrackedIdle(s, targetId) && realStatusStamp(s, targetId) === targetStamp) {
+                const line = eventBubble('handoff-received')
+                s.setAgentBehavior(targetId, 'reading-screen', 'normal', line)
+                scheduleDeferred(() => clearBubbleIfStill(targetId, line), 3000)
+              }
             }
           }, 1500)
         }
@@ -1630,14 +1648,15 @@ function AgentCharacter({ agent }) {
     && (appearance !== 'pixel' || pixelHasBackView(resolvePixelRole(id)))
   const session = state.session || null
 
-  // Name tag dimensions — memoized on `name`. estimateTextWidth runs a per-codepoint
-  // loop; AgentCharacter re-renders ~30fps while walking (setRenderPos) and `name`
-  // changes only on a locale switch, so without this memo the char-width loop ran on
-  // every walk frame for a result that is constant for the whole walk.
-  const { tagW, tagHalfW } = useMemo(() => {
-    const w = estimateTextWidth(name) + 16
-    return { tagW: w, tagHalfW: w / 2 }
-  }, [name])
+  // Label sizes — memoized: measuring runs on every ~30fps walk frame otherwise, and the inputs
+  // change only on a locale switch.
+  const { tagName, tagW, tagHalfW, badgeText, badgeW } = useMemo(() => {
+    const tagName = fitText(name, NAME_TAG_TEXT_MAX, measureName)
+    const tagW = measureName(tagName) + 16
+    const badgeText = session ? shortBranch(session) : null
+    const badgeW = badgeText ? Math.max(tagW, measureBadge(badgeText) + 10) : 0
+    return { tagName, tagW, tagHalfW: tagW / 2, badgeText, badgeW }
+  }, [name, session])
   const tagFill = state.status !== 'idle' ? (STATUS_COLORS[state.status] || color) : color
   const glowColor = STATUS_COLORS[state.status]
   // AVO-128: show the name only when the agent is doing something or is being inspected.
@@ -1734,7 +1753,7 @@ function AgentCharacter({ agent }) {
       {/* Phase-1 Pixel appearance swaps ONLY this decorative body; everything else in this
           actor group (rings, labels, badges, bubbles, input) is shared by both appearances. */}
       <CharacterBody appearance={appearance} charId={id} isMoving={isWalking} reducedMotion={reducedMotion}
-        seated={seated} seatClipId={`seat-clip-${id}`} behavior={state.behavior} status={state.status || 'idle'}
+        seated={seated} seatClipId={seatClipId(id)} behavior={state.behavior} status={state.status || 'idle'}
         facing={state.facing || 'down'} sideFacing={rememberSideFacing(sideFacingRef, state.facing)} walkStep={walkFrame}
         classic={(
           <CharacterPixelSprite
@@ -1790,14 +1809,15 @@ function AgentCharacter({ agent }) {
           labelScale 1 (office ≥ native) this is byte-identical to the prior `scale(1/1.35)`. */}
       <g transform={`scale(${1 / CHAR_SCALE})`}>
         <g transform={`translate(0, -48) scale(${labelScale})`}>
-          {/* Session branch badge — shown above name tag for worktree agents */}
+          {/* Session branch badge — above the name tag for worktree agents; at rest, with no name
+              to sit on, it takes the name's place. */}
           {session && (
-            <g transform="translate(0, -16)">
-              <rect x={-tagHalfW} y={-7} width={tagW} height={13} rx={6}
+            <g data-branch-badge="true" transform={`translate(0, ${showName ? -16 : 0})`}>
+              <rect x={-badgeW / 2} y={-7} width={badgeW} height={13} rx={6}
                 fill={color} opacity="0.7" />
               <text x={0} y={1} textAnchor="middle" dominantBaseline="middle"
                 fontSize="8" fontFamily="monospace" fill="white" opacity="0.95">
-                {session.slice(0, 16)}
+                {badgeText}
               </text>
             </g>
           )}
@@ -1808,7 +1828,8 @@ function AgentCharacter({ agent }) {
                 fill={tagFill} opacity="0.92" />
               <text x={0} y={1} textAnchor="middle" dominantBaseline="middle"
                 fontSize="12" fontFamily="monospace" fontWeight="bold" fill="white">
-                {name}
+                {tagName !== name && <title>{name}</title>}
+                {tagName}
               </text>
             </>
           )}

@@ -310,7 +310,7 @@ describe('crew reaction-bubble clear uses a per-paint token, not text alone (rou
     // The SAME agent now gets a REAL tracked status with a REAL bubble, before the reaction's own
     // clear timer fires. Nothing else touches `lastReactionToken` for this agent in between, so a
     // token-only check (with the text check removed) would wrongly still consider this "mine".
-    st().applyExternalStatus([{ agentId: crewId, status: 'working', task: 'real task' }])
+    st().applyExternalStatus([{ agentId: crewId, status: 'blocked', task: 'real task' }])
     const realBubble = st().agents[crewId].bubble
     expect(realBubble).toBeTruthy()
     expect(realBubble).not.toBe(reactionBubble)

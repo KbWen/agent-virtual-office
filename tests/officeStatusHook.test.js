@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
 
 // Import CommonJS hook helpers
 import fs from 'node:fs'
@@ -420,16 +420,10 @@ describe('extractContext (hook)', () => {
     expect(result).toBe('tests')
   })
 
-  it('extracts pattern from Grep input', () => {
-    const result = extractContext('Grep', { pattern: 'useLocale' })
-    expect(result).toBe('"useLocale"')
-  })
-
-  it('strips absolute path from Grep pattern (fix-4: no-path invariant for Grep)', () => {
-    // An absolute path pattern must not appear verbatim in the bubble
-    const result = extractContext('Grep', { pattern: '/home/user/project/src/store.js' })
-    expect(result).not.toMatch(/\/home\/user/)
-    expect(result).not.toMatch(/\\/)
+  // A search pattern is free text (changed 2026-12-23): no context, so the label stays generic.
+  it('gives no context for a Grep pattern', () => {
+    expect(extractContext('Grep', { pattern: 'useLocale' })).toBeNull()
+    expect(extractContext('Grep', { pattern: '/home/user/project/src/store.js' })).toBeNull()
   })
 
   it('extracts pattern from Glob input (basename-only, fix-4)', () => {
@@ -465,7 +459,7 @@ describe('extractContext (hook)', () => {
 
   it('does not leak absolute path in Agent description (fix-4 invariant)', () => {
     const result = extractContext('Agent', { description: '/C:/Users/wen/project/src/App.jsx' })
-    expect(result).not.toMatch(/C:\/Users\/wen/)
+    expect(result ?? '').not.toMatch(/C:\/Users\/wen/)
   })
 
   // 2026-09-26 audit finding 3 (privacy): Agent must NEVER fall back to the raw sub-agent
@@ -520,9 +514,9 @@ describe('extractContext (hook)', () => {
     expect(extractContext('TodoWrite', {})).toBeNull()
   })
 
-  it('extracts question from AskUserQuestion input', () => {
+  it('gives no context for the AskUserQuestion text', () => {
     const result = extractContext('AskUserQuestion', { questions: [{ question: 'Which approach should we use for auth?' }] })
-    expect(result).toBe('Which approach should we ')
+    expect(result).toBeNull()
   })
 
   it('returns null for EnterPlanMode/ExitPlanMode', () => {
@@ -565,6 +559,18 @@ describe('sanitizeId (path-traversal safety)', () => {
 })
 
 describe('skill context', () => {
+  // The sidecar lives under the home folder; keep it out of the developer's.
+  let home
+  beforeAll(() => {
+    home = fs.mkdtempSync(path.join(os.tmpdir(), 'avo-skill-home-'))
+    vi.stubEnv('HOME', home)
+    vi.stubEnv('USERPROFILE', home)
+  })
+  afterAll(() => {
+    vi.unstubAllEnvs()
+    fs.rmSync(home, { recursive: true, force: true })
+  })
+
   it('saves and reads skill context by agent_id', () => {
     const agentId = 'test-agent-123'
     saveSkillContext(agentId, 'qa', 'review')

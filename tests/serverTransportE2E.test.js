@@ -200,7 +200,13 @@ describe('AC-2 field survival for AGENT_CARRY_FIELDS', () => {
       const merged = await getStatus()
       const devAgent = (merged?.agents ?? []).find(a => a.role === 'dev')
       expect(devAgent, `no dev agent in GET response for field=${field}`).toBeTruthy()
-      expect(devAgent[field]).toBe(value)
+      // AVO-255: the public activeFile is the base name plus an opaque same-file key.
+      if (field === 'activeFile') {
+        expect(devAgent.activeFile).toBe('synthetic.js')
+        expect(devAgent.activeFileKey).toMatch(/^[0-9a-f]{16}$/)
+      } else {
+        expect(devAgent[field]).toBe(value)
+      }
     })
   }
 

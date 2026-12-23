@@ -56,6 +56,7 @@ function inferredUpdate(agentId, status, prevExt) {
     for (const f of AGENT_CARRY_FIELDS) {
       if (prevExt[f] != null) u[f] = prevExt[f]
     }
+    if (prevExt.activeFileKey) u.activeFileKey = prevExt.activeFileKey
   }
   return u
 }

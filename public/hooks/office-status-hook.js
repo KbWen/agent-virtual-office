@@ -25,7 +25,7 @@
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
-const HOOK_VERSION = '1.2.0'
+const HOOK_VERSION = '1.3.0'
 const HOOK_ID = 'agent-virtual-office/claude-hook'
 
 const fs = require('fs')
@@ -72,8 +72,61 @@ function detectHookLang() {
 
 const LANG = detectHookLang()
 
+// ─── Bounded stdin ────────────────────────────────────────────────────────────
+// Events are normally far below this (a base64 image is a few MB). A larger one is re-read
+// with long string values clipped, wherever they sit, so the event still reaches the office.
+const STDIN_MAX_CHARS = 8 * 1024 * 1024
+const CLIPPED_STRING_CHARS = 64 * 1024
+
+// Copies JSON text, keeping at most CLIPPED_STRING_CHARS characters of each decoded string (an
+// escape counts as one and is never cut in half).
+// end() returns null when even the clipped text is over STDIN_MAX_CHARS.
+function createStringClipper() {
+  const special = /["\\]/g
+  const out = []
+  let size = 0, kept = 0, inString = false, escape = ''
+  const emit = (text) => {
+    if (size > STDIN_MAX_CHARS) return
+    size += text.length
+    if (size > STDIN_MAX_CHARS) out.length = 0
+    else out.push(text)
+  }
+  return {
+    push(chunk) {
+      let i = 0
+      while (i < chunk.length && size <= STDIN_MAX_CHARS) {
+        if (!inString) {
+          const quote = chunk.indexOf('"', i)
+          if (quote === -1) { emit(chunk.slice(i)); return }
+          emit(chunk.slice(i, quote + 1))
+          inString = true
+          kept = 0
+          i = quote + 1
+        } else if (escape) {
+          escape += chunk[i++]
+          if (escape.length < (escape[1] === 'u' ? 6 : 2)) continue
+          if (kept < CLIPPED_STRING_CHARS) { emit(escape); kept += 1 }
+          escape = ''
+        } else {
+          special.lastIndex = i
+          const match = special.exec(chunk)
+          const end = match ? match.index : chunk.length
+          const run = chunk.slice(i, Math.min(end, i + Math.max(0, CLIPPED_STRING_CHARS - kept)))
+          if (run) { emit(run); kept += run.length }
+          if (!match) return
+          if (match[0] === '"') { emit('"'); inString = false }
+          else escape = '\\'
+          i = end + 1
+        }
+      }
+    },
+    end() { return size > STDIN_MAX_CHARS ? null : out.join('') },
+  }
+}
+
 // Read hook event from stdin
 let input = ''
+let clipper = null
 process.stdin.setEncoding('utf-8')
 // Privacy/robustness fix (2026-09-26 audit finding 3): opt-in capture had no rotation or size
 // cap. Raw events include full tool inputs/outputs (file contents, commands, stdout), so a
@@ -91,8 +144,24 @@ function rotateCaptureFileIfNeeded(capturePath, maxBytes = CAPTURE_MAX_BYTES) {
   } catch {}  // ENOENT = first write ever — nothing to rotate
 }
 
-process.stdin.on('data', (chunk) => { input += chunk })
+process.stdin.on('data', (chunk) => {
+  if (clipper) return clipper.push(chunk)
+  input += chunk
+  if (input.length <= STDIN_MAX_CHARS) return
+  clipper = createStringClipper()
+  clipper.push(input)
+  input = ''
+})
 process.stdin.on('end', () => {
+  if (clipper) {
+    input = clipper.end()
+    clipper = null
+    if (input === null) {
+      // Nothing is written: half an event could publish a wrong state.
+      process.stderr.write('[office-hook] status input too large\n')
+      process.exit(0)
+    }
+  }
   // AC-1 (AVO-153): opt-in raw-event capture — statSync marker each invocation (cheap);
   // append raw JSON line to capture.jsonl BEFORE processing. Fully try/catch'd.
   try {
@@ -100,8 +169,12 @@ process.stdin.on('end', () => {
     try { fs.statSync(markerPath) } catch { /* marker absent — skip capture */ throw new Error('no-marker') }
     try {
       const capturePath = path.join(os.homedir(), '.claude', 'office-hook-capture.jsonl')
+      // Raw events hold prompts and file contents: owner-only, also for a log made earlier.
+      try {
+        if (fs.statSync(capturePath).mode & 0o077) fs.chmodSync(capturePath, 0o600)
+      } catch { /* no log yet, or a filesystem without modes: the append below still applies */ }
       rotateCaptureFileIfNeeded(capturePath)
-      fs.appendFileSync(capturePath, input.trimEnd() + '\n')
+      fs.appendFileSync(capturePath, input.trimEnd() + '\n', { mode: 0o600 })
     } catch { /* capture write failed — continue processing normally */ }
   } catch { /* no-marker sentinel or outer error — zero effect on processing */ }
 
@@ -251,23 +324,73 @@ const LAUNCH_RECORD_TOUCH_MS = 24 * 60 * 60 * 1000         // a read refreshes m
 const LAUNCH_RECORD_NAME = /^[0-9a-f]{64}\.json$/
 const LAUNCH_RECORD_TMP_NAME = /^[0-9a-f]{64}\.json\.[0-9]+\.[0-9a-f]+\.tmp$/
 
-// { state: 'missing' } | { state: 'invalid' } | { state: 'ok', dir, mtimeMs }
-// 'invalid' covers both a read error other than ENOENT (EBUSY/EPERM from an indexer or AV scan
-// on Windows) and content that is empty or not a v1 record.
+// A complete record is well under a kilobyte and written at once; content that is still unusable
+// this long after its last write will not be finished by anyone.
+const LAUNCH_RECORD_BROKEN_AGE_MS = 10_000
+
+// True when `dir` itself cannot be entered, e.g. another user (sudo) created it with mode 0700.
+function _isClosedDir(dir) {
+  try { fs.accessSync(dir, fs.constants.X_OK); return false } catch (e) { return e.code === 'EACCES' }
+}
+
+// { state: 'closed' } | { state: 'missing' } | { state: 'unreadable' } | { state: 'broken', mtimeMs } | { state: 'ok', dir, mtimeMs }
+// 'unreadable' is a read error other than ENOENT (EBUSY/EPERM from an indexer or AV scan on
+// Windows) and passes; 'broken' is content that is empty or not a v1 record, and does not.
 function readLaunchRecord(file) {
   let raw, st
   try {
     st = fs.statSync(file)
     raw = fs.readFileSync(file, 'utf-8')
   } catch (e) {
+    // No record of ours can ever be read or written there.
+    if (e && e.code === 'EACCES' && _isClosedDir(path.dirname(file))) return { state: 'closed' }
     // ENOTDIR (POSIX: a regular file sits where the record dir should be) means no record either.
-    return { state: e && (e.code === 'ENOENT' || e.code === 'ENOTDIR') ? 'missing' : 'invalid' }
+    return { state: e && (e.code === 'ENOENT' || e.code === 'ENOTDIR') ? 'missing' : 'unreadable' }
   }
   try {
     const rec = JSON.parse(raw)
     if (rec && rec.v === 1 && _validLaunchDir(rec.dir)) return { state: 'ok', dir: rec.dir, mtimeMs: st.mtimeMs }
-  } catch {}
-  return { state: 'invalid' }
+  } catch { /* not JSON: broken, below */ }
+  return { state: 'broken', mtimeMs: st.mtimeMs }
+}
+
+// True only when the recorded checkout is certainly no longer there (not on EPERM, EBUSY, ...).
+function _isGone(dir) {
+  try { fs.statSync(dir); return false } catch (e) { return e.code === 'ENOENT' || e.code === 'ENOTDIR' }
+}
+
+// A record that would hide its session for good: broken and abandoned, or naming a deleted
+// checkout (the status file would carry a `_cwd` no server matches).
+function _needsReplace(rec) {
+  if (rec.state === 'broken') return Math.abs(Date.now() - rec.mtimeMs) > LAUNCH_RECORD_BROKEN_AGE_MS
+  return rec.state === 'ok' && _isGone(rec.dir)
+}
+
+// Put `dir` in place of such a record. Events of one session take turns through an exclusively
+// created claim file, so a second one cannot overwrite the first one's replacement. The claim is
+// named like a temp file, so pruning and uninstall also remove one left by a crash.
+function replaceLaunchRecord(file, dir) {
+  const claim = `${file}.0.0.tmp`
+  try {
+    fs.closeSync(fs.openSync(claim, 'wx', 0o600))
+  } catch {
+    // Another event holds it. One left by a crash is cleared here for the next event.
+    try {
+      if (Math.abs(Date.now() - fs.statSync(claim).mtimeMs) > LAUNCH_RECORD_BROKEN_AGE_MS) fs.unlinkSync(claim)
+    } catch { /* already released */ }
+    return
+  }
+  const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`
+  try {
+    if (!_needsReplace(readLaunchRecord(file))) return  // repaired meanwhile
+    fs.writeFileSync(tmp, JSON.stringify({ v: 1, dir }), { flag: 'wx', mode: 0o600 })
+    fs.renameSync(tmp, file)
+  } catch {
+    // Not replaced (unwritable, or the file is held open): the next event tries again.
+  } finally {
+    try { fs.unlinkSync(tmp) } catch { /* renamed into place, or never written */ }
+    try { fs.unlinkSync(claim) } catch { /* cleared as abandoned by a later event */ }
+  }
 }
 
 // Create-once: write a complete temp file, then hard-link it into place. link() fails with
@@ -279,14 +402,23 @@ function createLaunchRecord(file, dir) {
   let created = false
   const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`
   try {
-    fs.mkdirSync(path.dirname(file), { recursive: true })
-    fs.writeFileSync(tmp, json, { flag: 'wx' })
+    // Parents keep the default mode: a container reading ~/.claude must still traverse it.
+    fs.mkdirSync(path.dirname(path.dirname(file)), { recursive: true })
+    try { fs.mkdirSync(path.dirname(file), { mode: 0o700 }) } catch (e) {
+      if (!e || e.code !== 'EEXIST') throw e
+      // A record directory made by an earlier version was open to other users.
+      try { fs.chmodSync(path.dirname(file), 0o700) } catch { /* not ours to change: keep its mode */ }
+    }
+    fs.writeFileSync(tmp, json, { flag: 'wx', mode: 0o600 })
     try {
       fs.linkSync(tmp, file)
       created = true
     } catch (e) {
       if (!e || e.code !== 'EEXIST') {
-        try { fs.writeFileSync(file, json, { flag: 'wx' }); created = true } catch {}
+        try { fs.writeFileSync(file, json, { flag: 'wx', mode: 0o600 }); created = true } catch (writeError) {
+          // A half-written record of our own (disk full) must not stay behind.
+          if (writeError.code !== 'EEXIST') fs.rmSync(file, { force: true })
+        }
       }
     }
   } catch {
@@ -317,7 +449,7 @@ function pruneLaunchRecords(recordDir = launchRecordDir(), now = Date.now()) {
 const LAUNCH_RECORD_READ_RETRIES = 3
 function readLaunchRecordSettled(file) {
   let rec = readLaunchRecord(file)
-  for (let i = 0; i < LAUNCH_RECORD_READ_RETRIES && rec.state === 'invalid'; i++) {
+  for (let i = 0; i < LAUNCH_RECORD_READ_RETRIES && (rec.state === 'unreadable' || rec.state === 'broken'); i++) {
     _syncSleep(25)
     rec = readLaunchRecord(file)
   }
@@ -326,16 +458,18 @@ function readLaunchRecordSettled(file) {
 
 // The recorded checkout of this session, creating the record on its first event.
 //   { dir }            — the recorded checkout
-//   { dir: null }      — no record can exist (no session id, unusable payload cwd, or an
-//                        unwritable record dir while the session's checkout IS process.cwd()):
-//                        use process.cwd(), the pre-change identity
-//   { skip: true }     — a record exists but cannot be read: write NOTHING for this event. Falling
+//   { dir: null }      — no record can exist (no session id, unusable payload cwd, a record dir
+//                        this user cannot enter, or an unwritable one while the session's checkout
+//                        IS process.cwd()): use process.cwd(), the pre-change identity
+//   A broken record, or one naming a deleted checkout, is replaced from this event's cwd.
+//   { skip: true }     — a record exists but cannot be used yet: write NOTHING for this event. Falling
 //                        back to process.cwd() here would move a pinned session onto the main
 //                        checkout's file for one event and could take that file over.
 function sessionLaunchDir(sessionOwnerHash, eventCwd) {
   if (typeof sessionOwnerHash !== 'string' || !/^[a-f0-9]{64}$/.test(sessionOwnerHash)) return { dir: null }
   const file = path.join(launchRecordDir(), `${sessionOwnerHash}.json`)
   let rec = readLaunchRecordSettled(file)
+  if (rec.state === 'closed') return { dir: null }  // every event of this user sees the same
   if (rec.state === 'missing') {
     const dir = resolveLaunchDir(eventCwd)
     if (!dir) return { dir: null }
@@ -348,6 +482,13 @@ function sessionLaunchDir(sessionOwnerHash, eventCwd) {
     // pre-change identity; one resolved to another checkout writes nothing rather than land on
     // the main checkout's file for this event and switch away from it once a record exists.
     if (rec.state === 'missing') return _samePath(dir, process.cwd()) ? { dir: null } : { skip: true }
+  }
+  if (_needsReplace(rec)) {
+    const dir = resolveLaunchDir(eventCwd)
+    if (!dir) return { dir: null }
+    replaceLaunchRecord(file, dir)
+    rec = readLaunchRecordSettled(file)
+    if (_needsReplace(rec)) return { skip: true }
   }
   if (rec.state !== 'ok') return { skip: true }
   if (Date.now() - rec.mtimeMs > LAUNCH_RECORD_TOUCH_MS) {
@@ -872,7 +1013,8 @@ function toolResultText(event) {
 function deriveBlockedReason({ isErrorExplicit, command, toolResultFirstLine } = {}) {
   const UNKNOWN = 'blocked-unknown'
   if (isErrorExplicit !== true) return UNKNOWN
-  if (typeof command !== 'string' || !command.trim()) return UNKNOWN
+  // A command this long may have been clipped on input, hiding a later operator.
+  if (typeof command !== 'string' || !command.trim() || command.length >= CLIPPED_STRING_CHARS) return UNKNOWN
   const firstLine = typeof toolResultFirstLine === 'string' ? toolResultFirstLine.trim() : ''
   // errno tokens anchored at start (avoid mid-prose false positives); the "command/…: not
   // found" launch phrase may appear after the program name (`vitest: command not found`).
@@ -895,6 +1037,35 @@ function pickReason(status, reasonCode) {
   return status === 'blocked' && typeof reasonCode === 'string' ? reasonCode : null
 }
 
+// A sub-agent description with its leading "<path>:" removed, or null when a path would still
+// show. Windows, UNC and ~ forms included; folder names may contain spaces.
+function agentContext(description) {
+  if (typeof description !== 'string' || !description) return null
+  const root = /^(?:[A-Za-z]:(?=[\\/])|~(?=[\\/]))?[\\/]/
+  let text = description.trim()
+  if (root.test(text)) {
+    const labelled = text.replace(/^(?:[A-Za-z]:|~)?[\\/][^:]*:\s+/, '')
+    if (labelled !== text) text = labelled
+    else {
+      // Without a "<path>: " label, the words after a path may be the rest of a folder name that
+      // has a space. Keep them only after a colon or a slash command ("/review ...").
+      const head = /^(?:[A-Za-z]:|~)?[\\/][^\s:]*[:\s]*/.exec(text)[0]
+      text = text.slice(head.length)
+      if (!(/:\s*$/.test(head) || /^\/[a-z][a-z-]*\s+$/i.test(head)) || /[\\/]/.test(text)) return null
+    }
+  }
+  if (/\\|(?:^|[^\w.])(?:[A-Za-z]:\/|~\/|\/[^\s/]+\/)/.test(text)) return null
+  return text.trim().slice(0, 30) || null
+}
+
+function urlHost(url) {
+  if (typeof url !== 'string' || !url) return null
+  try {
+    const host = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(url) ? url : `https://${url}`).hostname
+    return host.slice(0, 25) || null
+  } catch { return null }  // not a URL: show the generic label, never the raw text
+}
+
 function extractContext(tool, toolInput, lang = LANG) {
   if (!toolInput) return null
   try {
@@ -909,12 +1080,6 @@ function extractContext(tool, toolInput, lang = LANG) {
         // AVO-126: never surface a raw shell command/path in a bubble — use an office-vibe noun.
         // AVO-154: PowerShell shares the same tool_input.command field as Bash.
         return bashVibeLabel(input.command || input.cmd, lang)
-      case 'Grep': {
-        // Strip leading path components from the pattern so absolute paths don't leak into
-        // bubbles: "/home/user/src/**/*.js" → "*.js"; "useLocale" stays "useLocale"
-        const pat = input.pattern ? path.basename(input.pattern.replace(/\\/g, '/')).slice(0, 20) : null
-        return pat ? `"${pat}"` : null
-      }
       case 'Glob': {
         // Basename-ize glob patterns — an absolute path like /home/user/src/**/*.test.js
         // is reduced to *.test.js so the bubble never leaks a filesystem path.
@@ -925,21 +1090,15 @@ function extractContext(tool, toolInput, lang = LANG) {
         return gBase.slice(0, 30)
       }
       case 'Agent': {
-        // Strip leading absolute path components from descriptions so a long description
-        // like "/home/user/proj: review the auth module" becomes "review the auth module".
         // Privacy fix (2026-09-26 audit finding 3): no `input.prompt` fallback any more — a
         // sub-agent's full prompt can carry arbitrary free text (product names, PII, etc.) that
         // `description` (a short human-authored label) does not. No description → no context,
         // same as any other tool with nothing to show (falls through to the generic label).
-        const desc = input.description || null
-        if (!desc) return null
-        // Remove any leading path segment (starts with / or drive letter + colon)
-        const stripped = desc.replace(/^(?:[A-Za-z]:)?\/[^\s:]*[:\s]+/, '').trim()
-        return stripped.slice(0, 30)
+        return agentContext(input.description)
       }
       case 'WebFetch':
-        // Use only the hostname (no path) to avoid leaking absolute URLs into bubbles
-        return input.query || (input.url ? (() => { try { return new URL(input.url).hostname.slice(0, 25) } catch { return input.url.replace(/^https?:\/\//, '').split('/')[0].slice(0, 25) } })() : null)
+        // The host name only: never the path, the query string or a free-text query.
+        return urlHost(input.url)
       case 'WebSearch':
         // Privacy fix (2026-09-26 audit finding 3): previously returned the raw search query
         // verbatim (bounded only by the generic 200-char field cap), unlike WebFetch (hostname
@@ -954,8 +1113,7 @@ function extractContext(tool, toolInput, lang = LANG) {
       case 'EnterPlanMode':
       case 'ExitPlanMode':
         return null
-      case 'AskUserQuestion':
-        return input.questions?.[0]?.question?.slice(0, 25) || null
+      // Grep patterns and AskUserQuestion text are free text: no context, generic label.
       default:
         return null
     }
@@ -990,11 +1148,9 @@ function toolLabel(tool, context, isDone) {
       Write:  LANG === 'en' ? `📝 Write ${context}`  : `📝 寫 ${context}`,
       Read:   LANG === 'en' ? `📖 Read ${context}`   : `📖 讀 ${context}`,
       Bash:   `⚡ ${context}`,
-      Grep:   LANG === 'en' ? `🔎 Search ${context}` : `🔎 搜 ${context}`,
       Glob:   LANG === 'en' ? `🔍 Find ${context}`   : `🔍 找 ${context}`,
       Agent:  `📋 ${context}`,
       TodoWrite:  `📋 ${context}`,
-      AskUserQuestion: LANG === 'en' ? `🚪 Ask: ${context}` : `🚪 確認：${context}`,
       WebFetch: `🌐 ${context}`,
       WebSearch: `🌐 ${context}`,
     }
@@ -1092,10 +1248,10 @@ function saveSkillContext(agentId, role, skillName) {
     const json = JSON.stringify({ role, skillName })
     const tmp = p + '.tmp.' + process.pid + '.' + (Math.random().toString(36).slice(2) + '000000').slice(0, 6)
     try {
-      fs.writeFileSync(tmp, json)
+      fs.writeFileSync(tmp, json, { mode: 0o600 })
       fs.renameSync(tmp, p)
     } catch {
-      try { fs.writeFileSync(p, json) } catch {}
+      try { fs.writeFileSync(p, json, { mode: 0o600 }) } catch {}
       try { fs.unlinkSync(tmp) } catch {}
     }
   } catch {}
@@ -1127,10 +1283,17 @@ function shouldClearWorkflowOnSubagentStop(existingWorkflowAgentId, agentId, exi
   return type === '' || existingWorkflow === type
 }
 
+// The "live" statuses, as src/utils/statusContract.mjs and scanSessions count them (hooks
+// cannot import, so the list is repeated; a test compares the counts).
+const LIVE_STATUSES = ['working', 'blocked', 'planning', 'awaiting-approval']
+function countActive(agents) {
+  return agents.filter(a => LIVE_STATUSES.includes(a.status)).length
+}
+
 // Should this event's output carry the Stop idle signal (_stopped:true) forward?
 // The carry-forward protects Stop's idle state from being erased by a PostToolUse that wins a
 // last-writer race with Stop. But `_stopped:true` (turn over / office idle) is mutually
-// exclusive with `activeCount >= 1` (an agent is actively working/blocked): emitting both is a
+// exclusive with `activeCount >= 1` (an agent is in a live status): emitting both is a
 // self-contradictory state. A straggler PreToolUse that slips past the 30s entry guard asserts
 // a working agent (activeCount 1) while recheckStopped is still true — the old unconditional
 // carry produced `{_stopped:true, activeCount:1, working}`. Gating on activeCount===0 keeps the
@@ -1160,12 +1323,16 @@ function statusForPreToolUse(permissionMode) {
 // exactly that window.
 const TOKEN_TAIL_WINDOWS = [65536, 262144, 1048576]
 function readLatestTokenUsage(transcriptPath, tailBytes) {
-  if (!transcriptPath || typeof transcriptPath !== 'string') return null
+  // The path comes from the event: an absolute local file only (same rule as a launch dir).
+  if (!_validLaunchDir(transcriptPath)) return null
   try {
-    const size = fs.statSync(transcriptPath).size
     const windows = tailBytes ? [tailBytes] : TOKEN_TAIL_WINDOWS
-    const fd = fs.openSync(transcriptPath, 'r')
+    // Non-blocking, so opening a FIFO returns at once; the type is checked on the open handle.
+    const fd = fs.openSync(transcriptPath, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0))
     try {
+      const st = fs.fstatSync(fd)
+      if (!st.isFile()) return null
+      const size = st.size
       let buf = Buffer.alloc(0)
       let covered = size  // bytes [covered, size) are already in buf
       for (const win of windows) {
@@ -1591,7 +1758,7 @@ function processEvent(event) {
             _cwd: sessionDir(),
             type: 'office-status',
             agents: updatedAgents,
-            activeCount: updatedAgents.filter(a => a.status === 'working' || a.status === 'blocked').length,
+            activeCount: countActive(updatedAgents),
             source: 'claude-cli',
             _hookVersion: HOOK_VERSION,
           },
@@ -1698,7 +1865,7 @@ function processEvent(event) {
                 activeFile: null,
               }
             })
-          const activeCount = doneAgents.filter(a => a.status === 'blocked' || a.status === 'awaiting-approval').length
+          const activeCount = countActive(doneAgents)
           const output = {
             _seq: nextSeq(),
             _stopped: true,
@@ -1899,7 +2066,7 @@ function processEvent(event) {
     },
   ]
 
-  const activeCount = newAgents.filter(a => a.status === 'working' || a.status === 'blocked').length
+  const activeCount = countActive(newAgents)
 
   // Re-check _stopped: if Stop ran DURING our processing window (after the entry guard passed),
   // abort rather than overwriting the idle state with stale working/done data.

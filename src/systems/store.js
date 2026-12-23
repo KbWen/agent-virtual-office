@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import characters from '../config/characters.json'
 import officeExperience from '../config/officeExperience.json'
-import { sanitizeObservedActivity } from '../utils/statusContract.mjs'
+import { sanitizeObservedActivity, VALID_ROLES as ROLE_IDS } from '../utils/statusContract.mjs'
 import { HOME_POSITIONS, OVERFLOW_POSITIONS, OVERFLOW_SLOT_BY_XY, clampToFloor, avoidOverlap, visuallyOverlapping } from './movementSystem.js'
 import { randomBubble, setNameResolver, behaviorLabel, t as i18nT } from '../i18n'
 import { generateContextBubble } from './contextBubble'
@@ -61,21 +61,35 @@ function _pickWithAntiRepeat(poolKey, agentId) {
   return (filtered.length > 0 ? filtered : pool)[Math.floor(rng() * (filtered.length > 0 ? filtered : pool).length)]
 }
 
-function _storeFallbackBubble(agentId, status) {
+// `compose` supplies the role/tool line for a working update; the gate and ring cover it too.
+function _storeFallbackBubble(agentId, status, compose) {
   // blocked and done always emit a bubble (no gate); working is gated at 0.20.
   if (status === 'blocked') return randomBubble('blocked-status')
   if (status === 'done')    return randomBubble('done-status')
+  if (status === 'idle' || status === 'awaiting-approval') return null
   // working: apply 0.20 chance gate (AC-S1b / AC-C1)
   if (rng() >= 0.20) return null
   // Anti-repeat ring (last 2 picks per agent)
   if (!_storeRecentPicks.has(agentId)) _storeRecentPicks.set(agentId, [])
-  const picked = _pickWithAntiRepeat('working-status', agentId)
+  const recent = _storeRecentPicks.get(agentId)
+  const picked = compose?.(recent) || _pickWithAntiRepeat('working-status', agentId)
   if (picked !== null && picked !== undefined) {
-    const recent = _storeRecentPicks.get(agentId)
     recent.push(picked)
     if (recent.length > 2) recent.shift()
   }
   return picked ?? null
+}
+
+// The line for a real status/task change, or null for silence.
+function _statusUpdateBubble(update, ext) {
+  const { agentId, status, hint, skill } = update
+  const compose = (recent) => generateContextBubble(agentId, update, ext, recent)
+  if (status === 'idle') return compose()
+  // Real states and one-off events always speak; only working chatter is rationed.
+  const alwaysSpeaks = status === 'blocked' || status === 'awaiting-approval' || status === 'done'
+    || hint === 'error' || Boolean(skill)
+  if (alwaysSpeaks) return compose() || _storeFallbackBubble(agentId, status)
+  return _storeFallbackBubble(agentId, status, compose)
 }
 
 // Exported for tests only.
@@ -338,21 +352,38 @@ const _mode = (() => {
 
 // ─── Custom agent profiles (cached — URL params don't change) ───
 // Supported via: ?agents=Alice:dev,Bob:qa  OR  window.__office_config__.agents
+// Both given: the per-page URL wins for the name; the config still supplies the color.
+const PROFILE_NAME_CAP = 40  // code points, ellipsis included
+// Every roster's ids; a worktree key ('<branch>~dev') counts by its role.
+const PROFILE_ROLE_IDS = new Set(Object.values(characters).flat().map((c) => c.id))
+const isProfileKey = (key) => PROFILE_ROLE_IDS.has(key.slice(key.lastIndexOf('~') + 1))
+
+function profileName(value) {
+  if (typeof value !== 'string') return undefined
+  const chars = Array.from(value.trim())
+  if (chars.length <= PROFILE_NAME_CAP) return chars.join('') || undefined
+  return `${chars.slice(0, PROFILE_NAME_CAP - 1).join('')}…`
+}
+
 const _customProfiles = (() => {
-  if (typeof window === 'undefined') return {}
-  const profiles = {}
+  // No prototype: a lookup of 'constructor' or 'toString' must find nothing.
+  const profiles = Object.create(null)
+  if (typeof window === 'undefined') return profiles
   const cfg = window.__office_config__?.agents
   if (cfg && typeof cfg === 'object') {
     for (const [id, override] of Object.entries(cfg)) {
-      profiles[id] = { name: override.name, color: override.color }
+      if (!isProfileKey(id)) continue
+      const color = typeof override?.color === 'string' ? override.color : undefined
+      profiles[id] = { name: profileName(override?.name), color }
     }
   }
   const params = new URLSearchParams(window.location.search)
   const agentsParam = params.get('agents')
   if (agentsParam) {
     for (const entry of agentsParam.split(',')) {
-      const [name, role] = entry.split(':').map(s => s.trim())
-      if (name && role) profiles[role] = { name, ...(profiles[role] || {}) }
+      const [rawName, role] = entry.split(':').map(s => s.trim())
+      const name = profileName(rawName)
+      if (name && role && isProfileKey(role)) profiles[role] = { ...profiles[role], name }
     }
   }
   return profiles
@@ -388,8 +419,16 @@ const LOGGABLE_BEHAVIORS = new Set([
 ])
 
 // Valid base roles — used by setHelpers to reject unknown parentRole values.
-// Inline here to avoid a circular import with movementSystem (which imports store).
-const VALID_ROLES = new Set(['pm', 'arch', 'dev', 'qa', 'ops', 'res', 'gate', 'designer'])
+const VALID_ROLES = new Set(ROLE_IDS)
+
+// The office character a helper belongs to: the session-qualified lead when the server named
+// one, else the base role. Scene, list and lead marker must all read it through here.
+export const helperLeadId = (h) => h.parentId || h.parentRole
+export function helperCounts(helpers) {
+  const counts = {}
+  for (const h of helpers) counts[helperLeadId(h)] = (counts[helperLeadId(h)] || 0) + 1
+  return counts
+}
 
 // Static lookup tables for applyExternalStatus — hoisted to module scope so they
 // are NOT reallocated on every update inside the per-update loop. behaviorMap maps
@@ -452,7 +491,10 @@ const ROLE_GROWTH_ITEMS = {
 function buildExtEntry(prevExt, u, now, isInferred = false) {
   const sigChanged = !prevExt || prevExt.status !== u.status || (prevExt.task || '') !== (u.task || '')
   const nextActiveFile = u.activeFile || null
-  const fileChanged = !prevExt || (prevExt.activeFile || null) !== nextActiveFile
+  const nextActiveFileKey = (nextActiveFile && u.activeFileKey) || null
+  // Two files can share a base name; the key tells them apart.
+  const fileChanged = !prevExt || (prevExt.activeFile || null) !== nextActiveFile ||
+    (prevExt.activeFileKey || null) !== nextActiveFileKey
   const activeFileAt = nextActiveFile == null
     ? null
     : (fileChanged ? now : (Number.isFinite(prevExt.activeFileAt) ? prevExt.activeFileAt : now))
@@ -466,6 +508,7 @@ function buildExtEntry(prevExt, u, now, isInferred = false) {
     ...carryFields,
     activeFile: nextActiveFile,
     activeFileAt,
+    ...(nextActiveFileKey ? { activeFileKey: nextActiveFileKey } : {}),
     // AVO-244: a guess about silence keeps the expiry the last real signal set.
     expiresAt: isInferred && Number.isFinite(prevExt?.expiresAt) ? prevExt.expiresAt
       : u.status === 'done' ? now + 10000 : now + 300000,
@@ -792,6 +835,7 @@ export const useOfficeStore = create((set) => ({
         .map(h => ({
           id: h.id,
           parentRole: h.parentRole,
+          ...(typeof h.parentId === 'string' ? { parentId: h.parentId } : {}),
           label: typeof h.label === 'string' ? h.label : null,
           expiresAt: now + 60_000,
         }))
@@ -1359,9 +1403,8 @@ export const useOfficeStore = create((set) => ({
         // bubble (the status ring + behavior pose already carry the visualization).
         const isInferredUpdate = meta.source === 'idle-gap-infer'
         if (sigChanged && !effectiveInGroup && !isInferredUpdate) {
-          const bubble = generateContextBubble(u.agentId, u, ext)
-            || _storeFallbackBubble(u.agentId, u.status)
-          if (bubble) nextAgent.bubble = bubble
+          // Silence clears the previous line: it described the state that just ended.
+          nextAgent.bubble = _statusUpdateBubble(u, ext) || null
         }
         agents[u.agentId] = nextAgent
         // Log activity inline (single loop instead of two). Tag origin so the feed can trust it:

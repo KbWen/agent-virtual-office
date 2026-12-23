@@ -92,8 +92,8 @@ describe('NarrowRoster — "since" advances with the tick, not with store churn'
     fakeState = state()
     // The row's "since" and the feed row's "ago" are separate spans; assert each one on its own so a
     // label still reading Date.now() (the system clock sits 6h away) cannot hide behind the other.
-    const rowSince = (html) => html.match(/text-xs text-gray-400 shrink-0 tabular-nums">([^<]+)</)?.[1]
-    const feedAgo = (html) => html.match(/text-\[9px\] text-gray-400 shrink-0 tabular-nums">([^<]+)</)?.[1]
+    const rowSince = (html) => html.match(/text-xs shrink-0 tabular-nums[^"]*">([^<]+)</)?.[1]
+    const feedAgo = (html) => html.match(/text-\[9px\][^"]*tabular-nums">([^<]+)</)?.[1]
     mockNow = T0 + 60_000
     const at60 = renderToStaticMarkup(<NarrowRoster />)
     mockNow = T0 + 120_000

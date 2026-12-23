@@ -3,8 +3,9 @@ import { useOfficeStore, STATUS_COLORS } from '../systems/store'
 import { charName, agentDisplayName, behaviorLabel, t, useLocale } from '../i18n'
 import { formatTimeAgo } from '../utils/formatTime'
 import { useNowTick, NOW_TICK_MS } from '../utils/useNowTick'
-import { buildAgentInspectorMeta, fitInspectorName, INSPECTOR_CARD_W, INSPECTOR_NAME_MAX_WIDTH, INSPECTOR_NAME_WEIGHT, INSPECTOR_NAME_X, inspectorTaskLabel, placeInspector, stateDurationLabel } from './agentInspectorModel'
+import { buildAgentInspectorMeta, fitInspectorName, INSPECTOR_CARD_W, INSPECTOR_NAME_MAX_WIDTH, INSPECTOR_NAME_WEIGHT, INSPECTOR_NAME_X, inspectorConnector, inspectorTaskLabel, placeInspector, stateDurationLabel } from './agentInspectorModel'
 import { CARD } from '../systems/officePalette'
+import { fitText, textMeasure } from '../utils/measureText'
 import { findInspectorOpener, focusElement, restoreInspectorFocus } from './inspectorFocus'
 
 // POINT 2 follow-up: the inspector counter-scales so its small detail fonts (8–9px) stay readable
@@ -26,6 +27,18 @@ const statusEmoji = {
   blocked: '🚫',
   planning: '🧠',
   'awaiting-approval': '⏳',  // AVO-167: "waiting on you"
+}
+
+// AVO-225: card text is cut by the width it has, measured in its own font.
+const HISTORY_X = 50
+const measureBody = textMeasure(CARD.type.body, CARD.font)
+const measureRow = textMeasure(CARD.type.row, CARD.font)
+const measureHistory = textMeasure(CARD.type.history, CARD.font)
+
+// The text of an SVG label, with the whole of it in a tooltip when it had to be cut.
+function cut(value, maxWidth, measure) {
+  const shown = fitText(value, maxWidth, measure)
+  return shown === String(value ?? '') ? shown : <><title>{value}</title>{shown}</>
 }
 
 export default function AgentInspector() {
@@ -138,6 +151,7 @@ export default function AgentInspector() {
   const readScale = Math.min(INSPECTOR_SCALE_MAX, Math.max(1, INSPECTOR_READ_TARGET / (sceneScale > 0 ? sceneScale : 1)))
   const { px, py, s } = placeInspector({ anchor: pos, W, H, scale: readScale, bounds: sceneBounds })
   const Hs = H * s
+  const link = inspectorConnector({ anchor: pos, card: { x: px, y: py, w: W * s, h: Hs } })
   // Local units per CSS pixel, for the corner radius (the outline uses a non-scaling stroke instead).
   const netScale = s * (sceneScale > 0 ? sceneScale : 1)
   const cornerR = CARD.cornerCssPx / netScale
@@ -152,9 +166,8 @@ export default function AgentInspector() {
       {/* Backdrop click to close */}
       <rect x={0} y={0} width={800} height={560} fill="transparent" onClick={clearSelectedAgent} />
 
-      {/* Connection line from panel to agent (anchors to the SCALED panel bottom) */}
-      <line x1={pos.x} y1={py + Hs} x2={pos.x} y2={pos.y - 40}
-        stroke={color} strokeWidth="1" strokeDasharray="3,3" opacity="0.5" />
+      {/* Connection line from the SCALED card's nearest edge to the agent */}
+      {link && <line {...link} stroke={color} strokeWidth="1" strokeDasharray="3,3" opacity="0.5" />}
 
       {/* POINT 2: whole popover scaled by `s` — content authored in local 0..W / 0..H coords so the
           text grows with the panel and stays readable as the office shrinks. */}
@@ -205,7 +218,7 @@ export default function AgentInspector() {
         {/* External task label (if any) */}
         {task && (
           <text x={10} y={78} fontSize={CARD.type.body} fontFamily={CARD.font} fill={CARD.ink}>
-            {truncate(task, 30)}
+            {cut(task, W - 20, measureBody)}
           </text>
         )}
 
@@ -221,7 +234,7 @@ export default function AgentInspector() {
                   </text>
                   <text x={W - 10} y={rowY} fontSize={CARD.type.row} fontFamily={CARD.font} fill={CARD.ink}
                     textAnchor="end">
-                    {truncate(row.value, 18)}
+                    {cut(row.value, W - 26 - measureRow(row.label), measureRow)}
                   </text>
                 </g>
               )
@@ -242,8 +255,8 @@ export default function AgentInspector() {
                   <text x={10} y={baseY} fontSize={CARD.type.history} fontFamily={CARD.font} fill={CARD.mutedInk}>
                     {ago}
                   </text>
-                  <text x={50} y={baseY} fontSize={CARD.type.history} fontFamily={CARD.font} fill={CARD.mutedInk}>
-                    {truncate(a.message, 22)}
+                  <text x={HISTORY_X} y={baseY} fontSize={CARD.type.history} fontFamily={CARD.font} fill={CARD.mutedInk}>
+                    {cut(a.message, W - 10 - HISTORY_X, measureHistory)}
                   </text>
                 </g>
               )
@@ -253,10 +266,4 @@ export default function AgentInspector() {
       </g>
     </g>
   )
-}
-
-function truncate(str, max) {
-  if (!str) return ''
-  const chars = Array.from(str)
-  return chars.length > max ? chars.slice(0, max).join('') + '…' : str
 }

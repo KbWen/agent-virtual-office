@@ -56,6 +56,11 @@ html, body, #root {
   0%, 100% { transform: translateY(0); }
   50%      { transform: translateY(-1.5px); }
 }
+/* Robot-vacuum alert light: brightness only, so it stays seated on the chassis. */
+@keyframes pet-led-blink {
+  0%, 100% { opacity: 0.95; }
+  50%      { opacity: 0.2; }
+}
 /* Larger bob for the dog's livelier motion grammar (#39 types). */
 @keyframes pet-bob-lg {
   0%, 100% { transform: translateY(0); }
@@ -183,3 +188,8 @@ html, body, #root {
 }
 .avo-pixel-walk-bob { animation: avo-pixel-walk-bob 0.5s steps(1, end) infinite; }
 @media (prefers-reduced-motion: reduce) { .avo-pixel-walk-bob { animation: none; } }
+
+/* The bubble's slide/fade is an inline style, so it takes !important to hold it still. */
+@media (prefers-reduced-motion: reduce) {
+  .speech-bubble { transition: none !important; transform: none !important; }
+}
