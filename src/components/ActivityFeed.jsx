@@ -54,7 +54,7 @@ export default function ActivityFeed({ mode = 'full' }) {
   const unreadCount = entries.filter(e => now - e.timestamp < 30000).length
 
   return (
-    <div className={`fixed top-3 right-3 z-50 select-none transition-all duration-200 ${collapsed ? 'w-10' : 'w-72 max-w-[calc(100vw-1.5rem)]'}`}>
+    <div className={`fixed top-3 right-3 z-50 select-none transition-all duration-200 motion-reduce:transition-none ${collapsed ? 'w-10' : 'w-72 max-w-[calc(100vw-1.5rem)]'}`}>
       {/* Toggle button */}
       <button
         onClick={() => setCollapsed(!collapsed)}
