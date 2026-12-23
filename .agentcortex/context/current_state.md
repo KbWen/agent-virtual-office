@@ -12,8 +12,8 @@
   - Task Isolation: `.agentcortex/context/work/<worklog-key>.md`
   - Active Work Log Path: derive <worklog-key> from the raw branch name using filesystem-safe normalization before any gate checks.
   - Workflows & Policies: `.agent/workflows/*.md`, `.agent/rules/*.md`
-- **Last Updated**: 2026-12-23T16:44:04Z
-- **Update Sequence**: 176
+- **Last Updated**: 2026-12-23T17:01:18Z
+- **Update Sequence**: 177
 - **ADR Index**:
   - docs/adr/ADR-001-vnext-self-managed-architecture.md — vNext self-managed AI architecture
   - docs/adr/ADR-002-multi-worktree-session-design.md — multi-worktree session isolation design
@@ -159,6 +159,10 @@
 
 ## Ship History
 
+### Ship-claude-agentic-os-v1.10.0-179804513117739-2026-12-23
+- Shipped: governance framework Agentic OS v1.9.1 -> v1.10.0 (e837c6e); plain requests read less, /ship no longer needs /handoff. Framework files only.
+- Ref: .agentcortex/context/archive/claude-agentic-os-v1.10.0-179804513117739-20261223.md
+
 ### Ship-claude-affectionate-mendel-j4ftxa-2026-12-23
 - Shipped: v2.0.0. The office is private by default (`--host` opens it), and what it shows is what the agents really do; all 72 review IDs of #289 are tracked; what is left is in the backlog (AVO-222, 270, 274).
 - Ref: docs/reviews/2026-12-23-remediation-tracker.md (pull requests, evidence, what was not verified)
@@ -197,10 +201,6 @@
 ### Ship-codex-agent-signals-172-2026-12-04
 - v1.7.2 fixes native hook visibility in linked projects, keyboard repeat (AVO-214) and confirmed inspector history (AVO-217).
 - Verification: 3136 tests passed / 3 skipped, package smoke 5/5, production server received Claude, Codex and Gemini events.
-
-### Ship-chore-release-v1.7.1-2026-11-22
-- Release cut: v1.7.1 packages #274 (every Pixel role walks), #276 (AVO-208/209/210/212/213 settings, storage, list-view and inspector focus fixes) plus housekeeping #271/#272/#275. Three version fields agree; CHANGELOG under-sells (housekeeping separated).
-- Verification: build + bundle budget, pack smoke, vitest and validate before cut; annotated tag + GitHub Release made after the squash merge. No npm publication.
 
 ## Spec Index Archive
 
