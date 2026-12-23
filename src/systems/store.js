@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import characters from '../config/characters.json'
 import officeExperience from '../config/officeExperience.json'
-import { sanitizeObservedActivity } from '../utils/statusContract.mjs'
+import { sanitizeObservedActivity, VALID_ROLES as ROLE_IDS } from '../utils/statusContract.mjs'
 import { HOME_POSITIONS, OVERFLOW_POSITIONS, OVERFLOW_SLOT_BY_XY, clampToFloor, avoidOverlap, visuallyOverlapping } from './movementSystem.js'
 import { randomBubble, setNameResolver, behaviorLabel, t as i18nT } from '../i18n'
 import { generateContextBubble } from './contextBubble'
@@ -388,8 +388,7 @@ const LOGGABLE_BEHAVIORS = new Set([
 ])
 
 // Valid base roles — used by setHelpers to reject unknown parentRole values.
-// Inline here to avoid a circular import with movementSystem (which imports store).
-const VALID_ROLES = new Set(['pm', 'arch', 'dev', 'qa', 'ops', 'res', 'gate', 'designer'])
+const VALID_ROLES = new Set(ROLE_IDS)
 
 // Static lookup tables for applyExternalStatus — hoisted to module scope so they
 // are NOT reallocated on every update inside the per-update loop. behaviorMap maps

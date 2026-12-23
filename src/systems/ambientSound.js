@@ -21,7 +21,7 @@
  * (the toggle-ON click runs the store subscription synchronously; on a persisted-on reload the
  * engine stays dormant until a one-time pointerdown). No audio node is created before that.
  */
-import { moodToWeather } from '../components/TopDownFurniture.jsx'
+import { moodToWeather } from './classify.js'
 
 // ── Tunables (master is HARD-capped; every layer is a fraction of it) ──────────
 export const MASTER_CAP = 0.10           // linear, ~-20 dBFS — never exceed

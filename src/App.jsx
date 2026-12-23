@@ -3,6 +3,7 @@ import PixelOffice from './components/PixelOffice'
 import ControlPanel from './components/ControlPanel'
 import ActivityFeed from './components/ActivityFeed'
 import ErrorBoundary from './components/ErrorBoundary'
+import { overlayFallback } from './components/OverlayNotice'
 import { detectPlatform, getPlatformConfig } from './systems/platformDetect'
 import { useOfficeStore } from './systems/store'
 import { startTabTitle } from './systems/tabTitle'
@@ -72,7 +73,12 @@ export default function App() {
       <div className="w-screen h-screen bg-[#F5F2EB] dark:bg-[#1a1814] flex flex-col items-center justify-center overflow-hidden">
         <PixelOffice animationQuality={config.animationQuality} />
         {config.showControlPanel && <ControlPanel platform={platform} />}
-        <ActivityFeed mode={mode} />
+        <ErrorBoundary fallback={overlayFallback({
+          titleKey: 'errors.feedFailed', title: 'The activity feed could not be shown',
+          opener: () => document.querySelector('[data-activity-toggle]'),
+        })}>
+          <ActivityFeed mode={mode} />
+        </ErrorBoundary>
       </div>
     </ErrorBoundary>
   )
