@@ -6,6 +6,8 @@ Entries rotated out of `.agentcortex/context/current_state.md` when the
 Relative links that pointed out of `.agentcortex/context/` were flattened to
 plain paths so they do not resolve one level too shallow from this depth.
 
+Rotated 1 additional entry on 2026-12-23 (SSoT Update Sequence 174 -> 175).
+
 Rotated 64 entries on 2026-07-10 (SSoT Update Sequence 105 -> 106).
 
 Rotated 2 additional entries on 2026-07-30 (SSoT Update Sequence 109 -> 110).
@@ -81,6 +83,10 @@ Rotated 1 additional entry on 2026-11-14 (SSoT Update Sequence 162 -> 163).
 Rotated 1 additional entry on 2026-11-14 (SSoT Update Sequence 163 -> 164).
 
 Rotated 1 additional entry on 2026-11-15 (SSoT Update Sequence 164 -> 165).
+
+### Ship-chore-upgrade-agentic-os-v1.8.39-2026-11-15
+- Hotfix shipped: governance brain Agentic OS v1.8.25 (f250db1) -> v1.8.39 (21b2a9a, main tip = tag). Deploy 203 updated / 2 skipped / 5 new; git: 75 modified + 5 new, framework paths only; 192 manifest files byte-equal to upstream. Kept team-owned current_state.md, .claude/settings.json and .codex/INSTALL.md (deploy force-overwrite reverted: it removed the AVO native Codex hooks section); product EOL rules re-appended below the new framework-scoped .gitattributes block. Owner request 2026-11-15.
+- Tests: validate fail=0; vitest PASS except the pre-existing Windows tar test (watcher flake passes alone); independent review PASS (no blocking defects).
 
 ### Ship-main-signal-lifecycle-v1.6.14-2026-10-30
 - Feature shipped: truthful Claude lifecycle/error/subagent ownership and optional native Codex hooks; source d53fdf27938cd3e8e9f050e64f0b6c2e08ca461b; PR265.

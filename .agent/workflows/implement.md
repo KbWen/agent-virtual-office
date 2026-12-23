@@ -15,25 +15,20 @@ description: Workflow for implement
 
 **Checkpoint SHA**: before code changes, record `Checkpoint SHA: <git HEAD>` (refreshed on each new commit) so the next agent can `git diff <checkpoint>..HEAD` to scope resume work.
 
-**Gate Receipt (on completion)**: After the final commit (Checkpoint SHA is current), append to Work Log `## Gate Evidence`:
+**Gate Receipt (on completion)**: When the changes are complete, append to Work Log `## Gate Evidence`:
 ```
 - Gate: implement | Verdict: PASS | Classification: <tier> | Timestamp: <ISO>
 ```
 
-**Next phase (classification-aware)**:
-- `feature` / `architecture-change`: proceed to `/review`, then `/test`, then `/handoff`, then `/ship`.
-- `quick-win`: MAY go straight to `/ship` with inline evidence (review/test optional per `engineering_guardrails.md §10.4`).
-- `hotfix`: MUST proceed to `/review` then `/test` then `/ship` (handoff exempt).
+**Next phase (classification-aware)** — `/handoff` and `/ship` only when the user asks (`AGENTS.md` Runtime v1 item 6):
+- `feature` / `architecture-change`: proceed to `/review`, then `/test`.
+- `quick-win`: MAY end here with inline evidence (review/test optional per `engineering_guardrails.md §10.4`).
+- `hotfix`: MUST proceed to `/review` then `/test`.
 
-## Direct Execution Rule (Turn 1 — feature / architecture-change only)
+## Direct Execution Rule
 
-- If the user explicitly requested implementation or gave an unambiguous fix/build request that already implies implementation, proceed directly after phase verification and checkpoint capture.
-- Only ask for an extra confirmation if implementation was inferred rather than explicitly requested, or if a separate high-impact decision appears inside the phase.
-- Cite the Work Log plan section (path + heading) before writing any code.
-
-`quick-win` / `hotfix`: proceed directly.
-
-- Do not emit a standalone "awaiting confirmation" line after a passing phase check when the user already asked to implement.
+- After phase verification and checkpoint capture, implement in the same turn.
+- `feature` / `architecture-change`: cite the Work Log plan section (path + heading) before writing any code.
 
 ## Work Log Compaction Check
 
@@ -45,7 +40,7 @@ Before ANY code change, AI MUST:
 
 1. Review active `## Global Lessons` entries from `.agentcortex/context/current_state.md`. If any HIGH-severity lesson trigger matches the current step, record the risk + mitigation in `## Known Risk` before changing code.
 2. IF Work Log contains a `Recommended Skills` entry: apply the Phase-Entry Skill-Loading Protocol (shared-contracts.md §Phase-Entry Skill Loading). Then enforce skill-specific execution rules (see §Skill Execution Overrides below). Reuse `## Conflict Resolution` from bootstrap if multiple skills need precedence or scoping boundaries.
-3. *(Advisory — feature / architecture-change only)* If a step appears to conflict with a Spec Non-goal, surface: "⚠️ Step [N] may touch Non-goal: [item]. Proceed? (yes/no)"
+3. *(Advisory — feature / architecture-change only)* If a step appears to conflict with a Spec Non-goal, say so and choose the step that keeps the Non-goal; ask only if none exists.
 4. **Confidence Gate** (per `engineering_guardrails.md` §4.1): Re-assess confidence for THIS implementation step (not the overall plan). If `<80%`, STOP and clarify. If `80–90%`, state the assumption on the step before proceeding. If `>90%`, proceed — but when recording the step in `## Phase Summary` at end of phase, include `Confidence: <N>% — high` so the gate is auditable even for smooth-running steps.
 5. **Plan-Derived Skill Check** *(feature / architecture-change — advisory)*: Scan the approved plan in the Work Log for structural signals. Zero additional file reads — plan is already loaded.
    - **Output format**: Single line in chat. Emit ONLY activated skills (skip NOT listed). Zero output if none activate.
@@ -55,7 +50,7 @@ Before ANY code change, AI MUST:
 
 > **Discovery ownership**: Existing code patterns, doc lookup, external references, and spec alignment (AC mapping) are resolved during `/plan`. If discovery proves insufficient here, redirect to `/research` — do not add ad-hoc ceremony.
 
-Execute the approved plan. STRICTLY restricted to modifying ONLY the listed target files.
+Execute the plan. STRICTLY restricted to modifying ONLY the listed target files.
 
 ## Design Approval Check (UI Tasks — Pre-Code Gate)
 
@@ -123,7 +118,7 @@ When a skill is loaded, it **changes how you implement** — not just what you s
 
 **IF `doc-lookup` is active:**
 Delegate to [doc-lookup](../../.agents/skills/doc-lookup/SKILL.md): Conventions, Doc URL Registry, Fetch Protocol (including Trust Boundary and Failure Handling), and Checklist. Reuse current guidance; for cold, partial, or stale guidance, load applicable sections via the shared phase-entry metadata/cache protocol.
-- This workflow permits skipping lookup only for standard-library-only code, the same page fetched this session, local typed source covering the exact API, or non-code changes without framework APIs. The skill's trivial-config and stable-API skips do not apply.
+- This workflow permits skipping lookup only for standard-library-only code, the same page fetched this session, local typed source covering the exact API, or non-code changes without framework APIs.
 - Before any framework/library API use, verify against official docs: signature, parameter names, return type, and defaults. Record `Ref: [URL] — confirmed [API/pattern] usage` in the Work Log.
 
 **IF `using-git-worktrees` is active:**
@@ -131,7 +126,7 @@ Delegate to [doc-lookup](../../.agents/skills/doc-lookup/SKILL.md): Conventions,
 - Do NOT branch-switch inside the current worktree as a substitute for proper isolation
 - If no isolated worktree exists yet and parallel branch isolation is required, STOP and create/use the worktree first
 
-**IF `verification-before-completion` is active (when claiming /implement is done):**
+**Always, when claiming /implement is done, with or without Recommended Skills (5-Gate; a contract, not a skill):**
 - Apply the Verification-Before-Completion 5-Gate Contract (shared-contracts.md §Verification Before Completion (5-Gate Sequence)).
 - Phase-specific criteria: Scope = diff actual files vs. planned target files; Evidence = paste terminal output.
 
@@ -141,11 +136,11 @@ Delegate to [doc-lookup](../../.agents/skills/doc-lookup/SKILL.md): Conventions,
   1. **Hard-block thresholds**: if actual diff > 200 lines OR > 2 modules touched OR new directory added, the escalation is MANDATORY. The agent does NOT ask "Escalate? (yes/no)"; the only user choice is which higher tier to escalate to.
   2. **Soft-block thresholds** (everything else within the original classification): AI asks "⚠️ Scope has grown beyond `[current-tier]`. Recommend escalating to `[higher-tier]`. Proceed with reverse-transition? (yes/no)" — user "no" is acceptable here; agent records the explicit user-acknowledged scope override in `## Drift Log`.
   3. **On escalation (mandatory or accepted)**:
-     a. `git stash push -m "scope-creep escalation: <branch>"` — preserves uncommitted code; avoids losing work.
-     b. Append to Work Log `## Drift Log`: `- Reclassification: <old-tier> → <new-tier> on <ISO-date>; reason: <one-line scope-creep summary>; stashed-WIP: <stash-ref>; original-checkpoint-SHA: <prior commit>`.
+     a. `git stash push -u -m "scope-creep escalation: <branch> <ISO-time>"`, then capture its SHA with `git stash list --format='%H %gs'` (the stash stack is shared across worktrees and sessions: never a bare `pop`).
+     b. Append to Work Log `## Drift Log`: `- Reclassification: <old-tier> → <new-tier> on <ISO-date>; reason: <one-line scope-creep summary>; stashed-WIP: <stash SHA> (tag: <message>); original-checkpoint-SHA: <prior commit>`.
      c. Update Work Log header `Classification: CLASSIFIED` (rollback to bootstrap classification state).
      d. Re-enter `/bootstrap §0–§3` to re-classify at the higher tier (the new classification's full gate sequence applies). **For escalation to `feature` or `architecture-change`: `/spec` is now mandatory before `/plan` — the escalated task MUST produce a frozen spec at `docs/specs/<feature>.md` before reaching IMPLEMENTABLE. Do not resume the stash until the spec gate passes.**
-     e. After re-bootstrap completes the new tier's CLASSIFIED → ... → IMPLEMENTABLE path, `git stash pop` to restore the WIP, then continue under the new classification's gates.
+     e. After re-bootstrap completes the new tier's CLASSIFIED → ... → IMPLEMENTABLE path, `git stash apply <stash SHA>` to restore the WIP, drop that entry (re-find its `stash@{n}` by the tag), then continue under the new classification's gates.
   4. **Why the reverse transition exists**: prior to this fix (NR-5 in audit), the rule said "rollback to CLASSIFIED" but the state machine had no `IMPLEMENTING → CLASSIFIED` transition, leaving agents three illegal options: silent continue (banned), dead-lock, or fake the Work Log header. Now there is a defined, gated reverse path with stash-protection so no work is lost.
 
 ## Scope Breach Detection
@@ -175,7 +170,7 @@ Side-effects: <1-line or "none">
 
 - **Scope Divergence Check**: If actual files ≠ planned files, add: `"⚠️ Scope divergence: planned [N], touched [M]. Extra: [list]. Intentional? (yes/revert)"`
 - Potential side-effects: 1 line max. Details go to Work Log `## Known Risk`.
-- Suggested verification commands: list them, do NOT run them here unless user asked.
+- Run the checks that prove the change; list only the ones you could not run.
 - If the user wants the per-file explanation, they will ask. Default is terse.
 
 ## Security Quick-Scan (Auto — No User Action Required)
