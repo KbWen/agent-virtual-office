@@ -25,7 +25,10 @@ beforeEach(() => {
   serverPids = []
 })
 afterEach(() => {
-  for (const pid of [launcher?.pid, ...serverPids]) if (pid && alive(pid)) process.kill(pid, 'SIGKILL')
+  for (const pid of [launcher?.pid, ...serverPids]) {
+    if (!pid || !alive(pid)) continue
+    try { process.kill(pid, 'SIGKILL') } catch (error) { if (error.code !== 'ESRCH') throw error } // ended by itself
+  }
   fs.rmSync(root, { recursive: true, force: true })
 })
 
@@ -183,7 +186,9 @@ describe('uninstall with a linked Claude hook path', () => {
 
 const alive = pid => {
   try { process.kill(pid, 0) } catch { return false }
-  try { return !/\)\s+Z/.test(fs.readFileSync(`/proc/${pid}/stat`, 'utf8')) } catch { return true }
+  try { return !/\)\s+Z/.test(fs.readFileSync(`/proc/${pid}/stat`, 'utf8')) } catch {
+    return !fs.existsSync('/proc/self/stat') // no /proc here; with one, it was reaped just now
+  }
 }
 const freePort = () => new Promise(resolve => {
   const server = net.createServer()

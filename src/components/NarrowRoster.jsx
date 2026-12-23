@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { useOfficeStore, STATUS_COLORS } from '../systems/store'
+import { useOfficeStore, STATUS_COLORS, helperCounts } from '../systems/store'
 import { charName, agentDisplayName, behaviorLabel, t, useLocale, eventName } from '../i18n'
 import { CharacterPixelSprite } from './AgentCharacter'
 import { CharacterBody, useOfficeAppearance } from './CharacterBody.jsx'
@@ -265,11 +265,7 @@ export default function NarrowRoster() {
   }, [eventFeed, focusId])
 
   // Memoized subagent counts (was an O(rows·helpers) reduce called per row in the render map).
-  const subagentCountById = useMemo(() => {
-    const map = {}
-    for (const h of helpers) map[h.parentRole] = (map[h.parentRole] || 0) + 1
-    return map
-  }, [helpers])
+  const subagentCountById = useMemo(() => helperCounts(helpers), [helpers])
   const activeCount = sorted.filter((r) => !isIdleStatus(r.status)).length
   // Blocked first, then waiting for approval: the same order as the strip and the bar.
   const blockedNames = [...sorted.filter((r) => r.status === 'blocked'), ...sorted.filter((r) => r.status === 'awaiting-approval')].map((r) => agentDisplayName(r.id))

@@ -364,14 +364,25 @@ export function scanAndMerge(dir, projectRoot) {
   if (sessions.length === 1) {
     merged = { ...sessions[0].data }
     delete merged._cwd
+    // parentId is server-owned (multi-session only); never take it from a session file.
+    if (Array.isArray(merged.helpers)) {
+      merged.helpers = merged.helpers.map(h => {
+        if (!h || typeof h !== 'object') return h
+        const helper = { ...h }
+        delete helper.parentId
+        return helper
+      })
+    }
   } else {
     const LIVE_STATUSES = new Set(['blocked', 'awaiting-approval', 'working', 'planning'])
     const PRI = { blocked: 0, 'awaiting-approval': 1, working: 2, planning: 3, done: 4 }
     const allAgents = []
     let workflow = null
     for (const { slug, data } of sessions) {
-      // Pick the single most urgent agent from this session.
-      // Role is the tiebreaker so the sort is stable across calls (C1).
+      // Pick the single most urgent agent from this session. Between equally urgent ones the
+      // role that leads helpers wins, so they keep a lead on screen; then role, so the sort is
+      // stable across calls (C1).
+      const leads = new Set((Array.isArray(data.helpers) ? data.helpers : []).map(h => h?.parentRole))
       // `agents` is only validated to be JSON-parseable upstream, never schema-checked, so a
       // corrupt / old-hook-version / foreign-tool file can carry a truthy NON-ARRAY value
       // (string/number/object). `(data.agents || [])` let that through to `.filter` and threw
@@ -381,7 +392,7 @@ export function scanAndMerge(dir, projectRoot) {
         .filter(a => a && typeof a === 'object' && hasValidBaseRole(a.role) && typeof a.status === 'string' && Object.prototype.hasOwnProperty.call(PRI, a.status))
         .sort((a, b) => {
           const pd = (PRI[a.status] ?? 9) - (PRI[b.status] ?? 9)
-          return pd !== 0 ? pd : (a.role < b.role ? -1 : a.role > b.role ? 1 : 0)
+          return pd || leads.has(b.role) - leads.has(a.role) || (a.role < b.role ? -1 : a.role > b.role ? 1 : 0)
         })[0]
       if (pick && typeof pick.role === 'string') {
         // Terminal 'done' representatives render only for DONE_RENDER_MS (a brief "just
@@ -447,7 +458,7 @@ export function scanAndMerge(dir, projectRoot) {
     const VALID_PARENT_ROLES = new Set(['pm','arch','dev','qa','ops','res','gate','designer'])
     const seenHelperIds = new Set()
     const allHelpers = []
-    for (const { data } of sessions) {
+    for (const { slug, data } of sessions) {
       if (!Array.isArray(data.helpers)) continue
       for (const h of data.helpers) {
         if (!h || typeof h !== 'object') continue
@@ -455,7 +466,9 @@ export function scanAndMerge(dir, projectRoot) {
         if (typeof h.parentRole !== 'string' || !VALID_PARENT_ROLES.has(h.parentRole)) continue
         if (seenHelperIds.has(h.id)) continue
         seenHelperIds.add(h.id)
-        const entry = { id: h.id, parentRole: h.parentRole }
+        // parentId names this session's lead. If that character is not in the office, the
+        // client draws nothing rather than hang the helper on another session's role.
+        const entry = { id: h.id, parentRole: h.parentRole, parentId: `${slug}~${h.parentRole}` }
         if (typeof h.label === 'string') entry.label = h.label
         allHelpers.push(entry)
         if (allHelpers.length >= 64) break

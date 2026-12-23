@@ -625,6 +625,88 @@ describe('helpers data path (multi-session)', () => {
   })
 })
 
+// ─── helper lead per session (worktree spec AC-7) ──────────────────────────────
+
+describe('helper lead in the multi-session merge', () => {
+  let dir
+  beforeEach(() => { dir = tmpDir() })
+  afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }) })
+
+  const agent = (role, status = 'working') => ({ role, status, task: null, label: null })
+  const helper = (parentRole, n, extra = {}) => ({ id: `${parentRole}#${n}`, parentRole, ...extra })
+  function write(slug, agents, helpers) {
+    writeSession(dir, `office-status-${slug}.json`, {
+      type: 'office-status', _seq: freshSeq(), _cwd: dir, agents, helpers,
+    })
+  }
+  const leads = (result) => result.helpers.map((h) => [h.id, h.parentRole, h.parentId])
+
+  it('names each QA session\'s own representative and keeps the base parentRole', () => {
+    write('alpha', [agent('qa')], [helper('qa', 'a')])
+    write('beta', [agent('qa')], [helper('qa', 'b')])
+    const result = scanAndMerge(dir, dir)
+    expect(leads(result)).toEqual([['qa#a', 'qa', 'alpha~qa'], ['qa#b', 'qa', 'beta~qa']])
+    expect(result.agents.map((a) => a.role)).toEqual(['alpha~qa', 'beta~qa'])
+  })
+
+  it.each([['alpha', 'beta'], ['beta', 'alpha']])('after %s is removed, %s keeps only its own bare helper', (gone, left) => {
+    write('alpha', [agent('qa')], [helper('qa', 'alpha')])
+    write('beta', [agent('qa')], [helper('qa', 'beta')])
+    scanAndMerge(dir, dir)
+    fs.rmSync(path.join(dir, `office-status-${gone}.json`))
+    const result = scanAndMerge(dir, dir)
+    // one session left: bare roles again, so its helper belongs to the bare lead
+    expect(result.agents.map((a) => a.role)).toEqual(['qa'])
+    expect(result.helpers).toEqual([helper('qa', left)])
+  })
+
+  it('a session without a representative never borrows another session\'s lead', () => {
+    write('alpha', [agent('qa', 'idle')], [helper('qa', 'a')])
+    write('beta', [agent('qa')], [])
+    const result = scanAndMerge(dir, dir)
+    expect(result.agents.map((a) => a.role)).toEqual(['beta~qa'])
+    expect(leads(result)).toEqual([['qa#a', 'qa', 'alpha~qa']])
+  })
+
+  it('cleared helpers stay an explicit empty list', () => {
+    write('alpha', [agent('qa')], [])
+    write('beta', [agent('qa')], [])
+    expect(scanAndMerge(dir, dir).helpers).toEqual([])
+  })
+
+  it('a session led by a custom role keeps its helper off every other lead', () => {
+    write('alpha', [agent('security-bot'), agent('dev')], [helper('qa', 'a')])
+    write('beta', [agent('qa')], [])
+    const result = scanAndMerge(dir, dir)
+    expect(result.agents.map((a) => a.role)).toEqual(['alpha~dev', 'beta~qa'])
+    expect(leads(result)).toEqual([['qa#a', 'qa', 'alpha~qa']])
+  })
+
+  it('shows the role that leads helpers when two roles are equally urgent', () => {
+    write('alpha', [agent('dev')], [])
+    write('beta', [agent('pm'), agent('qa')], [helper('qa', 'b')])
+    expect(scanAndMerge(dir, dir).agents.map((a) => a.role)).toEqual(['alpha~dev', 'beta~qa'])
+  })
+
+  it('a more urgent role still represents the session over a helper lead', () => {
+    write('alpha', [agent('dev')], [])
+    write('beta', [agent('pm', 'blocked'), agent('qa')], [helper('qa', 'b')])
+    expect(scanAndMerge(dir, dir).agents.map((a) => a.role)).toEqual(['alpha~dev', 'beta~pm'])
+  })
+
+  it('ignores a parentId written into a session file', () => {
+    write('alpha', [agent('qa')], [helper('qa', 'a', { parentId: 'beta~qa' })])
+    write('beta', [agent('qa')], [])
+    expect(leads(scanAndMerge(dir, dir))).toEqual([['qa#a', 'qa', 'alpha~qa']])
+  })
+
+  it('strips a file-supplied parentId in the single-session pass-through', () => {
+    write('alpha', [agent('qa')], [helper('qa', 'a', { parentId: 'beta~qa', label: 'x' })])
+    const result = scanAndMerge(dir, dir)
+    expect(result.helpers).toEqual([helper('qa', 'a', { label: 'x' })])
+  })
+})
+
 // ─── getSessionStats ───────────────────────────────────────────────────────────
 
 describe('getSessionStats', () => {
