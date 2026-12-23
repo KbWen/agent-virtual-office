@@ -65,6 +65,16 @@ export function agentLineLabel(ext, t) {
     || t(`statusLabels.${ext.status}`, ext.status)
 }
 
+// "Blocked · Test run" / "Waiting for approval" for an agent that waits on the user, else null.
+export function waitingCardLine(status, ext, t) {
+  if (status === 'awaiting-approval') return t('statusLabels.awaiting-approval', 'Waiting for approval')
+  if (status !== 'blocked') return null
+  const word = t('statusLabels.blocked', 'Blocked')
+  // An unknown cause has no reason to add: its label is the status word again (卡住了 · 卡住).
+  if (!ext || classifyBlockedReason(ext.reasonCode).reason === 'blocked-unknown') return word
+  return `${word} · ${agentLineLabel({ ...ext, status: 'blocked' }, t)}`
+}
+
 // AVO-238: bar label colour by status. Colour only backs up the label words, glyph and sr-only text.
 const LABEL_TONE = Object.freeze({
   blocked:             'text-red-600 dark:text-red-400',

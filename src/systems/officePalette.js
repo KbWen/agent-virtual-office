@@ -64,6 +64,17 @@ export const SIGNS = Object.freeze({
   faintOpacity: 0.4,
 })
 
+// Desk nameplates (PixelOffice.jsx): each role's hue, darkened to 4.5:1 or more on the main floor.
+export const DESK_INKS = Object.freeze({
+  pm: '#1F4D7C',
+  arch: '#48447E',
+  qa: '#68420D',
+  res: '#265344',
+  dev: '#10553F',
+  ops: '#7D341C',
+  designer: '#763546',
+})
+
 // ── Agent inspector card (AgentInspector.jsx) ──
 // Type sizes are SCENE units: the card counter-scales to a net 1.6× on screen, so 10 ≈ 16px.
 export const CARD = Object.freeze({

@@ -16,7 +16,9 @@ const statusOptions = ['idle', 'working', 'blocked', 'done']
 // existing importers (NarrowRoster, tests). NOTE: `export { x } from './m'` alone re-exports without
 // binding x into THIS module's scope — the component's internal calls would then crash with
 // "x is not defined" (regression caught only by actually loading the page).
-import { taskChipLabel, blockedReasonLabel, blockedReasonGlyph, formatTokens, agentLineLabel, attentionStripState, controlPanelPresenceRows, shouldShowWatchdogDiag, isRafDebugEnabled, healthDotState, healthDotDetail, isHookOutdated, labelToneForStatus, wheelScrollStrip, stripFadeMask } from './controlPanelLabels.js'
+import { taskChipLabel, blockedReasonLabel, blockedReasonGlyph, formatTokens, agentLineLabel, attentionStripState, controlPanelPresenceRows, shouldShowWatchdogDiag, isRafDebugEnabled, healthDotState, healthDotDetail, isHookOutdated, labelToneForStatus, wheelScrollStrip, stripFadeMask, waitingCardLine } from './controlPanelLabels.js'
+import { WaitingRow } from './WaitingRow.jsx'
+import { useFoldAutoHelp } from './useFoldAutoHelp.js'
 import { requestAppearance } from '../systems/characterAppearance'
 import { safeGet, safeSet } from '../utils/safeStorage.js'
 import { useOfficeAppearance } from './CharacterBody.jsx'
@@ -251,6 +253,8 @@ export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
   }, [showInfo, showSettings, mode])
+  // AC-23: the first-run Help folds on the first verified activity. Panel mode never draws it.
+  const keepHelpOpen = useFoldAutoHelp({ open: showInfo && mode !== 'panel', close: () => dismissInfo(), dialogRef: infoRef })
   // Notification permission state (#8). Init from current state; refresh after request.
   const [notifyState, setNotifyState] = useState(() => getNotificationState())
   const handleRequestNotify = async () => {
@@ -319,7 +323,7 @@ export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
         </span>
         {attention.count > 0 && (
           <div
-            className="mb-1 -mx-1 rounded border border-red-200/70 bg-red-50/90 px-1.5 py-0.5 text-[10px] font-medium text-red-700 dark:border-red-800/70 dark:bg-red-900/25 dark:text-red-300"
+            className="max-md:hidden mb-1 -mx-1 rounded border border-red-200/70 bg-red-50/90 px-1.5 py-0.5 text-[10px] font-medium text-red-700 dark:border-red-800/70 dark:bg-red-900/25 dark:text-red-300"
             aria-live="polite"
             title={`${stripLabel}${stripGap}${attention.names.join(', ')}`}
             onWheel={wheelScrollStrip}
@@ -329,6 +333,7 @@ export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
             </StripScroller>
           </div>
         )}
+        <WaitingRow items={attention.items} externalStatus={externalStatus} />
         <HealthNotice dot={dotState} calm={{ mode: calmMode, enabled: calmEnabled }} />
         <div className="flex items-center gap-2">
           <div className="flex items-center gap-1.5 flex-1 overflow-x-auto">
@@ -395,7 +400,7 @@ export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
             <div>🖥 {t('ui.platforms.' + platform, platform)}</div>
           </div>
           <button
-            onClick={dismissInfo}
+            onClick={() => { dismissInfo(); gearRef.current?.focus() }}
             className="w-full px-2 py-1 rounded bg-blue-500 text-white hover:bg-blue-600 transition-colors text-[11px] font-medium"
           >
             {t('onboarding.gotIt')}
@@ -442,7 +447,7 @@ export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
             <span aria-hidden="true">▶</span>
           </button>
           {/* Help & shortcuts — opens the info popover (which carries metrics + platform). */}
-          <button onClick={() => { infoFromMenu.current = true; setShowInfo(true); setShowSettings(false) }}
+          <button onClick={() => { infoFromMenu.current = true; keepHelpOpen(); setShowInfo(true); setShowSettings(false) }}
             className="w-full flex items-center justify-between px-2 py-1.5 rounded hover:bg-gray-100 dark:hover:bg-gray-700/60 text-gray-700 dark:text-gray-200"
             title={t('aria.info', 'Info')}>
             <span>{t('settings.help', 'Help & shortcuts')}</span>
@@ -533,7 +538,7 @@ export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
 
       {attention.count > 0 && !rosterMode && (
         <div
-          className="mb-1 mx-auto flex max-w-[min(720px,100%)] items-center justify-center gap-1.5 rounded border border-red-200/70 bg-red-50/90 px-2 py-1 text-[11px] font-medium text-red-700 shadow-sm dark:border-red-800/70 dark:bg-red-900/25 dark:text-red-300"
+          className="max-md:hidden mb-1 mx-auto flex max-w-[min(720px,100%)] items-center justify-center gap-1.5 rounded border border-red-200/70 bg-red-50/90 px-2 py-1 text-[11px] font-medium text-red-700 shadow-sm dark:border-red-800/70 dark:bg-red-900/25 dark:text-red-300"
           data-attention-strip="1"
           aria-live="polite"
           title={`${stripLabel}${stripGap}${attention.names.join(', ')}`}
@@ -543,6 +548,8 @@ export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
           <StripScroller as="span" className="min-w-0">{stripLabel}{stripGap}<AttentionNames items={attention.items} /></StripScroller>
         </div>
       )}
+
+      {!rosterMode && <WaitingRow items={attention.items} externalStatus={externalStatus} />}
 
       <HealthNotice dot={dotState} calm={{ mode: calmMode, enabled: calmEnabled }} />
 
@@ -555,9 +562,9 @@ export default function ControlPanel({ platform = 'browser', mode = 'full' }) {
           {presence.rows.map(({ agent, ext, status }) => {
             const name = agentDisplayName(agent.id)
             const attentionRow = status === 'blocked' || status === 'awaiting-approval'
-            const label = ext || attentionRow ? agentLineLabel({ ...ext, status }, t) : behaviorLabel(agent.behavior)
+            const label = attentionRow ? waitingCardLine(status, ext, t) : ext ? agentLineLabel({ ...ext, status }, t) : behaviorLabel(agent.behavior)
             return (
-              <div key={agent.id} className="flex items-center gap-1 shrink-0" title={`${name}: ${ext ? (blockedReasonLabel(ext) || taskChipLabel(ext.task) || ext.status) : agent.behavior}`}>
+              <div key={agent.id} className={`flex items-center gap-1 shrink-0${attentionRow && !rosterMode ? ' max-md:hidden' : ''}`} title={`${name}: ${ext ? (blockedReasonLabel(ext) || taskChipLabel(ext.task) || ext.status) : agent.behavior}`}>
                 <span className="inline-block w-2.5 h-2.5 rounded-full border border-white/50" style={{ backgroundColor: agent.color }} />
                 <span className="text-gray-700 dark:text-gray-200 font-medium">{name}</span>
                 <span className="text-gray-400 dark:text-gray-500">·</span>

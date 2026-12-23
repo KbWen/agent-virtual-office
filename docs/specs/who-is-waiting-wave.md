@@ -190,3 +190,25 @@ Seen and not changed, now on the backlog: AVO-261 (two long branch names read th
 (the inspector repeats the hook's own label), AVO-263 (the gate tray says "inferred" for a real
 request), AVO-264 (blocked and planning agents on the ambient schedule), AVO-265 (a working card
 under idle ones in the list view), and the wider note on AVO-253 (bubbles overlap at desktop size).
+
+## Proposed: readable first action (2026-12-23, waits for the owner's look)
+
+**Proposed, not accepted.** These criteria are built as a preview. Design and open choices:
+`docs/design/readable-first-action.md`. Until the owner approves them, AC-4 to AC-21 are the
+accepted rules; where approval would change one, it is named here.
+
+- **AC-22 (proposed, AVO-257).** The first-run message is page text above the office, outside the
+  scaled scene: 14 px title and detail, a 12 px selectable command, and a keyboard-operable Copy
+  button. A failed copy selects the command and says so. It changes the box of AC-15 (design §7);
+  the three reasons stay, and a long folder name wraps instead of being cut.
+- **AC-23 (proposed).** The first verified activity removes the message and closes the Help that
+  opened by itself. Help opened by the user, or holding keyboard focus, stays. The office is never
+  switched to list view.
+- **AC-24 (proposed, AVO-256).** Below 768 px the bar shows one waiting agent at a time with name,
+  status in words and position, a control for the next one, and every waiting name for screen
+  readers. Choosing it opens that agent's inspector. It replaces the scrolling strip at that width
+  (AC-6 holds).
+- **AC-25 (proposed, AVO-258).** A blocked row in the bar says "Blocked" in words, with the reason
+  when known ("Blocked · Build"). It changes the label words of AC-5.
+- **AC-26 (proposed).** Desk names have at least 4.5:1 contrast on the main floor colour. The
+  first-run message and the event banner never overlap.

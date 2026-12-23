@@ -305,7 +305,10 @@
   },
   "hint": {
     "noConnection": "還沒收到 Agent 訊號",
-    "noConnectionCommand": "執行：npx github:KbWen/agent-virtual-office setup",
+    "runLabel": "在你的專案資料夾執行：",
+    "copy": "複製指令",
+    "copied": "已複製",
+    "copyFailed": "無法自動複製。指令已選取，請手動複製。",
     "otherFolder": "收到的 Agent 訊號來自別的資料夾",
     "otherFolderUnnamed": "這間辦公室監看的是另一個資料夾",
     "otherFolderWatching": "這間辦公室監看的是：{0}",
@@ -436,7 +439,9 @@
     "teamBlocked": "需要你看一眼",
     "stripLabel": "需要你看一眼：",
     "stripLabelCount": "需要你看一眼（{0}）：",
-    "justNow": "剛剛"
+    "justNow": "剛剛",
+    "waitingPosition": "第 {0}／{1} 位",
+    "waitingNext": "下一位"
   },
   "notify": {
     "blockedTitle": "Agent 卡住了",
