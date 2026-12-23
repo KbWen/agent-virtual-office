@@ -8,9 +8,9 @@
 import { chromium } from 'playwright'
 import { spawn } from 'node:child_process'
 import { mkdirSync, existsSync } from 'node:fs'
-import { createServer } from 'node:net'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { createIsolatedServerEnv, resolvePort } from './isolatedServerEnv.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(__dirname, '..')
@@ -27,28 +27,6 @@ function failEarly(message) {
   console.log(JSON.stringify({ error: message }, null, 2))
   console.log('FAIL: panel visual assertions did not pass')
   process.exit(1)
-}
-
-function parsePortEnv(name, value) {
-  if (!/^\d+$/.test(value || '')) throw new Error(`${name} must be an integer port in 1..65535`)
-  const port = Number(value)
-  if (!Number.isInteger(port) || port < 1 || port > 65535) {
-    throw new Error(`${name} must be an integer port in 1..65535`)
-  }
-  return port
-}
-
-async function pickPort() {
-  if (process.env.PANEL_PORT) return parsePortEnv('PANEL_PORT', process.env.PANEL_PORT)
-  return await new Promise((resolve, reject) => {
-    const server = createServer()
-    server.on('error', reject)
-    server.listen(0, '127.0.0.1', () => {
-      const address = server.address()
-      const port = typeof address === 'object' && address ? address.port : 0
-      server.close(() => port ? resolve(port) : reject(new Error('failed to reserve a local port')))
-    })
-  })
 }
 
 async function waitForServer(url, deadlineMs, getServerExit) {
@@ -83,7 +61,7 @@ async function launchBrowser() {
   }
 }
 
-const PORT = await pickPort().catch(err => failEarly(err.message))
+const PORT = await resolvePort(process.env.PANEL_PORT, 'PANEL_PORT').catch(err => failEarly(err.message))
 const BASE_URL = `http://127.0.0.1:${PORT}`
 const PAGE_URL = `${BASE_URL}/?lang=en&smoke=panel`
 const viteBin = path.join(ROOT, 'node_modules', 'vite', 'bin', 'vite.js')
@@ -91,10 +69,11 @@ if (!existsSync(viteBin)) {
   console.error('ERROR: Vite binary not found. Run `npm ci` first.')
   process.exit(1)
 }
+const isolated = createIsolatedServerEnv()
 const serverProc = spawn(
   process.execPath,
   [viteBin, '--host', '127.0.0.1', '--port', String(PORT), '--strictPort'],
-  { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32' }
+  { cwd: ROOT, env: isolated.env, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32' }
 )
 
 let serverStdout = ''

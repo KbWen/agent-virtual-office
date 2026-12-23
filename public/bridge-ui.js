@@ -17,6 +17,17 @@ const AGENTS = [
 const state = {}
 AGENTS.forEach(a => { state[a.id] = null })
 
+// Free text that came with the URL: a task per role, plus one label and source for all.
+let tasks = {}
+let urlLabel = null
+let urlSource = null
+
+function forgetUrlText() {
+  tasks = {}
+  urlLabel = null
+  urlSource = null
+}
+
 function clearActiveButtons() {
   document.querySelectorAll('.agent-btns button').forEach(b => {
     b.className = b.className.replace(/active-[\w-]+/g, '').trim()
@@ -57,6 +68,7 @@ function createAgentCard(agent) {
 }
 
 function toggle(agentId, status, btn) {
+  delete tasks[agentId]
   if (state[agentId] === status) {
     state[agentId] = null
     btn.className = btn.className.replace(/active-[\w-]+/g, '').trim()
@@ -73,24 +85,25 @@ function toggle(agentId, status, btn) {
 function sendCurrent() {
   const agents = []
   for (const [id, status] of Object.entries(state)) {
-    if (status) agents.push({ role: id, task: null, status, label: null })
+    if (status) agents.push({ role: id, task: tasks[id] || null, status, label: urlLabel })
   }
   const workflow = document.getElementById('workflowInput').value || null
-  const msg = { type: 'office-status', agents, workflow, activeCount: agents.length }
+  const msg = { type: 'office-status', agents, workflow, activeCount: agents.length, source: urlSource }
   window.officeBridge.send(msg)
   logMessage(msg)
 }
 
 function clearAll() {
   for (const id of Object.keys(state)) state[id] = null
+  forgetUrlText()
   clearActiveButtons()
   document.getElementById('workflowInput').value = ''
   window.officeBridge.stop()
-  setTimeout(() => { window.location.reload() }, 100)
 }
 
 function preset(name) {
   for (const id of Object.keys(state)) state[id] = null
+  forgetUrlText()
   clearActiveButtons()
 
   const presets = {
@@ -134,18 +147,38 @@ function logMessage(msg) {
   while (log.children.length > 50) log.removeChild(log.lastChild)
 }
 
+// A query only fills the form. Sending on load would let any page that opens or frames this URL
+// change what an open office shows.
 function applyUrlParams() {
   if (!window.location.search) return
 
   const params = new URLSearchParams(window.location.search)
   for (const [k, v] of params.entries()) {
-    if (AGENTS.find(a => a.id === k)) {
-      state[k] = v
+    if (AGENTS.find(a => a.id === k) && v) {
       const isStatus = ['working', 'blocked', 'done', 'planning', 'awaiting-approval'].includes(v)
-      const btn = document.querySelector(`button[data-agent="${k}"][data-status="${isStatus ? v : 'working'}"]`)
-      if (btn) btn.classList.add('active-' + (isStatus ? v : 'working'))
+      // 'idle' is a status without a button; any other text is a task being worked on.
+      state[k] = isStatus || v === 'idle' ? v : 'working'
+      if (state[k] !== v) tasks[k] = v
+      const btn = document.querySelector(`button[data-agent="${k}"][data-status="${state[k]}"]`)
+      if (btn) btn.classList.add('active-' + state[k])
     }
     if (k === 'workflow') document.getElementById('workflowInput').value = v
+    if (k === 'label') urlLabel = v
+    if (k === 'source') urlSource = v
+  }
+  document.getElementById('statusText').textContent = 'Form filled from the URL. Press Send to broadcast it.'
+}
+
+// The controls must not be clickable through a frame put there by another site (the production
+// server already forbids framing; the dev server does not).
+function framedByAnotherOrigin() {
+  try {
+    for (let w = window; w.parent !== w; w = w.parent) {
+      if (w.parent.location.origin !== window.location.origin) return true
+    }
+    return false
+  } catch (_) {
+    return true // reading a cross-origin parent throws, which is the answer
   }
 }
 
@@ -156,3 +189,8 @@ document.querySelectorAll('[data-preset]').forEach(btn => {
   btn.addEventListener('click', () => preset(btn.dataset.preset))
 })
 applyUrlParams()
+
+if (framedByAnotherOrigin()) {
+  document.querySelectorAll('button').forEach(b => { b.disabled = true })
+  document.getElementById('statusText').textContent = 'Disabled: this page is inside a frame from another site. Open it in its own tab.'
+}

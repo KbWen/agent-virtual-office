@@ -248,6 +248,10 @@ http://localhost:5174?mode=panel     # compact panel for IDE sidebars
 http://localhost:5174?lang=zh-TW     # force Traditional Chinese
 ```
 
+Putting the office in an `<iframe>` works with the dev server (the default `npx` command or `npm run dev`).
+The production server (`serve`) and the [Nginx sample](docs/deployment/nginx.conf) send
+`frame-ancestors 'none'`, so browsers refuse to frame them; open those in their own tab or window.
+
 English is the default; Traditional Chinese is available via `?lang=zh-TW`, the in-app **EN/中** toggle,
 the `--lang` flag, or browser auto-detect (`zh-TW` / `zh-Hant`).
 

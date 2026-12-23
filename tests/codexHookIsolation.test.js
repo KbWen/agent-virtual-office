@@ -171,3 +171,38 @@ describe('office-status-codex.js does not block on stdin when a JSON arg is supp
     }
   }, 6000)
 })
+
+describe('Codex helper honors OFFICE_STATUS_DIR and its cwd argument', () => {
+  let base, saved
+  beforeEach(() => {
+    base = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-dir-'))
+    saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, OFFICE_STATUS_DIR: process.env.OFFICE_STATUS_DIR }
+    process.env.HOME = base
+    process.env.USERPROFILE = base
+    delete process.env.OFFICE_STATUS_DIR
+  })
+  afterEach(() => {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value
+    }
+    fs.rmSync(base, { recursive: true, force: true })
+  })
+
+  it('writes under ~/.claude by default and under OFFICE_STATUS_DIR when set', () => {
+    expect(path.dirname(codex.writeCodexStatusFile({ dev: 'working' }).statusFile)).toBe(path.join(base, '.claude'))
+    const redirected = path.join(base, 'redirected')
+    process.env.OFFICE_STATUS_DIR = redirected
+    const { statusFile } = codex.writeCodexStatusFile({ dev: 'working' })
+    expect(path.dirname(statusFile)).toBe(redirected)
+    expect(fs.existsSync(statusFile)).toBe(true)
+  })
+
+  it('names the file from the cwd argument, not the process cwd', () => {
+    const project = path.join(base, 'other-project')
+    fs.mkdirSync(path.join(project, '.git'), { recursive: true })
+    fs.writeFileSync(path.join(project, '.git', 'HEAD'), 'ref: refs/heads/feat/target\n')
+    const { statusFile, payload } = codex.writeCodexStatusFile({ dev: 'working' }, project)
+    expect(path.basename(statusFile)).toMatch(/^office-status-codex-feat-target-[0-9a-f]{4}\.json$/)
+    expect(payload._cwd).toBe(project)
+  })
+})

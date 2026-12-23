@@ -469,7 +469,10 @@ const ROLE_GROWTH_ITEMS = {
 function buildExtEntry(prevExt, u, now, isInferred = false) {
   const sigChanged = !prevExt || prevExt.status !== u.status || (prevExt.task || '') !== (u.task || '')
   const nextActiveFile = u.activeFile || null
-  const fileChanged = !prevExt || (prevExt.activeFile || null) !== nextActiveFile
+  const nextActiveFileKey = (nextActiveFile && u.activeFileKey) || null
+  // Two files can share a base name; the key tells them apart.
+  const fileChanged = !prevExt || (prevExt.activeFile || null) !== nextActiveFile ||
+    (prevExt.activeFileKey || null) !== nextActiveFileKey
   const activeFileAt = nextActiveFile == null
     ? null
     : (fileChanged ? now : (Number.isFinite(prevExt.activeFileAt) ? prevExt.activeFileAt : now))
@@ -483,6 +486,7 @@ function buildExtEntry(prevExt, u, now, isInferred = false) {
     ...carryFields,
     activeFile: nextActiveFile,
     activeFileAt,
+    ...(nextActiveFileKey ? { activeFileKey: nextActiveFileKey } : {}),
     // AVO-244: a guess about silence keeps the expiry the last real signal set.
     expiresAt: isInferred && Number.isFinite(prevExt?.expiresAt) ? prevExt.expiresAt
       : u.status === 'done' ? now + 10000 : now + 300000,
