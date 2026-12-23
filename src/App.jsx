@@ -6,6 +6,7 @@ import ErrorBoundary from './components/ErrorBoundary'
 import { detectPlatform, getPlatformConfig } from './systems/platformDetect'
 import { useOfficeStore } from './systems/store'
 import { startTabTitle } from './systems/tabTitle'
+import { officeShortcut } from './utils/shortcutScope'
 import { setLocale, locale, availableLocales } from './i18n'
 
 function getDisplayMode() {
@@ -19,21 +20,14 @@ export default function App() {
   const config = useMemo(() => getPlatformConfig(platform), [platform])
   const mode = useMemo(() => getDisplayMode(), [])
 
-  // Global keyboard shortcuts: Space = pause, L = switch language
+  // Global keyboard shortcuts: Space = pause, L = switch language (only while the office has focus)
   useEffect(() => {
     const handler = (e) => {
-      // An interactive control owns keys it has already handled (e.g. squeeze/pet).
-      if (e.defaultPrevented) return
-      if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return
-      // Ctrl/Cmd/Alt chords belong to the browser or shell (Ctrl+L focuses the address bar).
-      if (e.ctrlKey || e.metaKey || e.altKey) return
-      if (e.key === ' ') {
-        // Leave native activation to focused controls; Space pauses the background.
-        if (e.target.tagName === 'BUTTON' || e.target.tagName === 'SELECT' ||
-            e.target.closest?.('button, [role="button"], [role="switch"], a[href], [contenteditable="true"]')) return
+      const action = officeShortcut(e, typeof document === 'undefined' ? null : document)
+      if (action === 'pause') {
         e.preventDefault()
         if (!e.repeat) useOfficeStore.getState().togglePause()
-      } else if (e.key === 'l' || e.key === 'L') {
+      } else if (action === 'language') {
         if (e.repeat) return
         const locales = availableLocales()
         const idx = locales.indexOf(locale())
