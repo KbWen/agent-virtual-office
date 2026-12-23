@@ -31,15 +31,15 @@ function printHelp() {
     --port=PORT    Port number (default: 5174)
     --lang=LANG    Language: en, zh-TW (default: auto-detect)
     --no-open      Don't open browser automatically
-    --no-host      Dev mode only: don't expose to LAN (dev server binds 0.0.0.0 by
-                   default; serve mode is loopback-only by default, so --no-host is
-                   a no-op there)
+    --host         Let other devices on your network open the office (default: this
+                   computer only). Set OFFICE_API_TOKEN to protect writes
+    --no-host      This computer only (the default); wins over --host
     --help, -h     Show this help
     --version, -v  Show the version
 
   Quick start:
     npx github:KbWen/agent-virtual-office setup   # one-time: install hooks
-    npx github:KbWen/agent-virtual-office --no-host  # start locally (dev mode)
+    npx github:KbWen/agent-virtual-office        # start locally (dev mode)
 
   Production / static deploy (needs a clone; the GitHub install has no built bundle):
     npm run build                    # build to dist/
@@ -1273,7 +1273,7 @@ if (command === 'setup') {
   Settings updated: ${settingsPath}
 
   Now run:
-    npx github:KbWen/agent-virtual-office --no-host
+    npx github:KbWen/agent-virtual-office
 
   Requires: Claude Code (https://claude.ai/code) must be installed.
   Then use Claude Code in any project — the office will light up automatically.
@@ -1596,7 +1596,8 @@ if (!viteBinJs) {
 const url = `http://localhost:${port}${lang ? `?lang=${lang}` : ''}`
 
 // Start vite dev server
-const host = !args.includes('--no-host')
+// Local only unless asked (AVO-273): status names, tasks and branches, and reads need no token.
+const host = args.includes('--host') && !args.includes('--no-host')
 
 console.log(`
   Starting Agent Virtual Office...
@@ -1607,25 +1608,27 @@ console.log(`
 
 if (host) {
   console.log(`  Network mode enabled (--host). LAN devices can access the office.`)
-  console.log(`  To restrict to localhost only, use: --no-host`)
+  console.log(`  To restrict to localhost only, drop --host`)
   if (process.platform === 'win32') {
     console.log(`  Note: Windows Firewall may prompt you to allow access.`)
   }
   console.log()
-  // Parity with server.mjs's production warning (server.mjs ~L540-543): the dev server binds
-  // to the LAN by default just like --host in production, so it deserves the same warning.
+  // Parity with server.mjs's production warning: the same --host, so the same warning.
   if (!process.env.OFFICE_API_TOKEN?.trim()) {
     console.warn('  WARNING: --host is set but OFFICE_API_TOKEN is not.')
     console.warn('  Anyone on the network can write to /api/status without authentication.')
     console.warn('  Set OFFICE_API_TOKEN=<secret> to require a token for writes.\n')
   }
+} else {
+  console.log(`  This computer only. To open it from another device, add --host\n`)
 }
 
 // Run Vite's CLI entry directly with this Node binary. Avoids depending on
 // the `.bin/vite` shim (which also moves under hoisting) and the per-platform
 // shell-quoting dance — `process.execPath` + the resolved JS path is portable.
 const viteFlags = ['--port', port]
-if (host) viteFlags.push('--host')
+// Passed both ways so the launcher does not depend on the config file for where it listens.
+viteFlags.push('--host', ...(host ? [] : ['127.0.0.1']))
 const vite = spawn(process.execPath, [viteBinJs, ...viteFlags], {
   cwd: root,
   env: childEnv(),

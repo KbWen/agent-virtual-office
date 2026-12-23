@@ -1,7 +1,7 @@
 /**
  * 2026-09-26 dev-server parity wave — finding F-6.
  *
- * `bin/cli.js`'s dev-start path binds Vite to `--host` (LAN-exposed, 0.0.0.0) by default and,
+ * `bin/cli.js`'s dev-start path, when it binds Vite to `--host` (LAN-exposed, 0.0.0.0),
  * unlike `server.mjs` (production), never warned when no `OFFICE_API_TOKEN` is set. Spawns the
  * REAL cli entrypoint (which spawns a real Vite dev server) with an isolated HOME/USERPROFILE
  * and OFFICE_STATUS_DIR so nothing touches the developer's real ~/.claude.
@@ -52,10 +52,11 @@ afterEach(() => {
 })
 
 async function runCli(extraEnv = {}) {
+  // The LAN binding is opt-in (AVO-273), so this helper asks for it.
   const port = await freePort()
   const tempHome = mkdtempTracked('avo-cli-warn-')
   let stdout = ''
-  child = spawn(process.execPath, [join(ROOT, 'bin', 'cli.js'), '--no-open', `--port=${port}`], {
+  child = spawn(process.execPath, [join(ROOT, 'bin', 'cli.js'), '--no-open', '--host', `--port=${port}`], {
     cwd: ROOT,
     stdio: ['ignore', 'pipe', 'pipe'],
     env: {

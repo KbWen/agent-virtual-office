@@ -62,7 +62,8 @@ if (!/^\d+$/.test(rawPort) || isNaN(_parsedPort) || _parsedPort < 1 || _parsedPo
   process.exit(1)
 }
 const port = _parsedPort
-const bindHost = rawArgs.includes('--host') ? '0.0.0.0' : '127.0.0.1'
+// --no-host wins over --host, the same as bin/cli.js.
+const bindHost = rawArgs.includes('--host') && !rawArgs.includes('--no-host') ? '0.0.0.0' : '127.0.0.1'
 const lang = argVal('--lang=')
 if (lang && !/^[a-zA-Z-]{2,10}$/.test(lang)) {
   console.error(`\n  Invalid --lang "${lang}". Use "en" or "zh-TW".\n`)

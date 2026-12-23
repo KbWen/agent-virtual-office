@@ -179,10 +179,12 @@ those belong to sibling remediation branches).
   pattern elsewhere in this file) — no forced-throw regression test was written since
   `scanAndMerge`/`readSessionFileCached` already guard per-file parse errors internally; the added
   tests instead confirm a corrupt session file does not crash the dev server end-to-end.
-- **F-6 (no LAN-exposure warning in dev)**: `bin/cli.js` binds the dev server to `--host` (LAN,
-  0.0.0.0) by default with no `OFFICE_API_TOKEN` warning, unlike `server.mjs`'s production
-  warning. Fixed: the same warning now prints from the dev-start path under the same condition
-  (LAN-bound, no token).
+- **F-6 (no LAN-exposure warning in dev)**: every launcher (`bin/cli.js`, `vite` / `npm run dev`,
+  `server.mjs`) listens on this machine only (`127.0.0.1`); `--host` opens it to the local network.
+  `--no-host` is accepted and names the default; given together with `--host`, loopback wins.
+  (changed 2026-12-23: the owner chose a local-only default) When `bin/cli.js` or `server.mjs` is
+  LAN-bound with no `OFFICE_API_TOKEN`, it prints a warning; the default dev start prints one line
+  naming `--host`.
 - Considered out of scope: dev never sweeps stale session files the way `server.mjs`'s 10-minute
   interval does. Not implemented — would need its own design (sweep cadence, dev-only lifecycle)
   rather than a copy-paste, and no correctness bug was found from its absence (stale files are

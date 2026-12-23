@@ -69,7 +69,7 @@
 
 ```bash
 # 直接從公開的 GitHub repo 跑 —— 不用 clone、不用安裝：
-npx github:KbWen/agent-virtual-office --no-host
+npx github:KbWen/agent-virtual-office
 
 # 用 Claude Code？一行指令接好自動狀態：
 npx github:KbWen/agent-virtual-office setup
@@ -79,6 +79,16 @@ npx github:KbWen/agent-virtual-office setup
 （`shahwaiz90/virtual-office`）；使用上方 GitHub 指令執行 Agent Virtual Office。
 
 打開它彈出的瀏覽器分頁即可。辦公室已準備好接收真實來源；連線來源回報狀態後才會顯示即時工作。場景動畫只是裝飾，不代表 agent 正在工作。沒有託管後端、資料庫或 WebSocket。
+
+**用手機或另一台電腦看辦公室。** 預設只有這台電腦連得到。要開放給區域網路，啟動時加上 `--host`，再從另一台裝置打開
+`http://<這台電腦的 IP>:5174`：
+
+```bash
+OFFICE_API_TOKEN=<secret> npx github:KbWen/agent-virtual-office --host
+```
+
+設了 `OFFICE_API_TOKEN` 之後，API 寫入一定要帶 token；PowerShell 請先執行 `$env:OFFICE_API_TOKEN="<secret>"`。
+它不保護讀取：同一網路上的任何人都看得到名稱、任務與分支，請只在信任的網路使用 `--host`。
 
 <details>
 <summary>想用 clone，或需要更多選項？</summary>
@@ -92,9 +102,9 @@ npm run dev
 
 要架 production 伺服器，請在 clone 下來的專案裡執行 `npm run build`，再執行 `node server.mjs`。GitHub `npx` 安裝不含建置好的 bundle，因此 `serve` 需要先 clone。
 
-CLI 旗標：`--port=PORT` · `--lang=en|zh-TW` · `--no-open` · `--no-host`（只綁 localhost；dev 伺服器預設會綁定所有網路介面）。
+CLI 旗標：`--port=PORT` · `--lang=en|zh-TW` · `--no-open` · `--host`（開放給區域網路）· `--no-host`（只限本機，即預設值；同時給兩者時以它為準）。
 
-> GitHub dev 啟動器沒有驗證且預設對 LAN 開放；要只在本機請用 `--no-host`。直接執行 `npm run dev` 則使用 Vite 的 localhost 預設，除非加上 `--host`。production `serve` 預設只綁 localhost，`--host` 才會開放 LAN。`OFFICE_API_TOKEN` 只保護 API 寫入，不保護狀態讀取或 SSE。若狀態需要保持私密，請勿對不可信網路開放 `--host`。
+> GitHub dev 啟動器、`npm run dev` 與 production `serve` 預設都只有本機連得到，`--host` 才會開放 LAN。讀取沒有驗證：`OFFICE_API_TOKEN` 只保護 API 寫入，不保護狀態讀取或 SSE。若狀態需要保持私密，請勿對不可信網路使用 `--host`。
 
 **架給團隊用**（production build、Docker、Nginx、PM2、TLS）→ **[docs/deployment/DEPLOYMENT.md](docs/deployment/DEPLOYMENT.md)**。
 
@@ -261,11 +271,11 @@ window.__office_config__ = {
 
 **瀏覽器沒自動打開**（headless Linux / WSL / 遠端）→ 手動打開 `http://localhost:5174`。
 
-**同事看不到（LAN）** → 設定 `OFFICE_API_ALLOWED_ORIGINS=http://192.168.1.100:5174`，或用 `--no-host` 只在本機。
+**同事看不到（LAN）** → 辦公室預設只有本機連得到，啟動時要加 `--host`（見[快速開始](#快速開始)）。
 
 **用主機名稱連線出現 403 Forbidden**（同事連 `http://mypc.local:5174`，**或 `server.mjs` 放在 `docs/deployment/nginx.conf` 的 Nginx 反向代理後面**）→ 用 IP 連線本來就可以；用**任何**主機名稱連線，都要先把它加進 `OFFICE_ALLOWED_HOSTS`（伺服器會檢查 Host 標頭，防止 DNS rebinding）。區網例如 `OFFICE_ALLOWED_HOSTS=mypc.local`；反向代理則填與 `server_name` 相同的名稱，例如 `OFFICE_ALLOWED_HOSTS=office.example.com`。`npm run dev` 也有同樣的檢查（Vite 自己的 Host 檢查），啟動前設定同一個環境變數即可。詳見 [DEPLOYMENT.md](docs/deployment/DEPLOYMENT.md#environment-variables)。
 
-**Windows 防火牆提示** → 用 GitHub 指令啟動的 dev 伺服器會綁定所有網路介面；加 `--no-host` 可避免。直接執行 `npm run dev` 只用 localhost，除非加上 `--host`。
+**Windows 防火牆提示** → 只有加了 `--host`（開放給區域網路）時才會出現。
 
 **Node 版本錯誤** → 需要 Node ≥ 22（`node --version`）。
 
@@ -298,7 +308,7 @@ window.__office_config__ = {
 
 ### 它會把我的程式碼或資料傳出去嗎?
 
-沒有託管後端、資料庫、遙測或外部服務。Codex 原生 adapter 會把整理過的狀態中繼資料寫入本機檔案，不保留原始 prompt、參數或輸出；辦公室會透過 HTTP API 提供這些資料。網路可達性取決於伺服器綁定位址：GitHub dev 啟動器預設對 LAN 開放，可用 `--no-host` 限定本機；直接 `npm run dev` 預設 localhost；production `serve` 預設只綁 localhost，`--host` 才會開放 LAN。`OFFICE_API_TOKEN` 只保護寫入，不保護狀態讀取或 SSE。核准 hook 會執行本機程式碼，是一項信任決定；允許前請檢查 adapter/helper 與有變更的定義。Claude 另有可選的原始事件擷取模式，可能包含 prompt 與工具內容，預設關閉；平常請勿開啟，也不要分享未清理的擷取檔，詳見[擷取模式](#選擇性開啟的事件擷取模式-avo-153)。
+沒有託管後端、資料庫、遙測或外部服務。Codex 原生 adapter 會把整理過的狀態中繼資料寫入本機檔案，不保留原始 prompt、參數或輸出；辦公室會透過 HTTP API 提供這些資料。網路可達性取決於伺服器綁定位址：預設只有本機連得到，加上 `--host` 才會開放 LAN。`OFFICE_API_TOKEN` 只保護寫入，不保護狀態讀取或 SSE。核准 hook 會執行本機程式碼，是一項信任決定；允許前請檢查 adapter/helper 與有變更的定義。Claude 另有可選的原始事件擷取模式，可能包含 prompt 與工具內容，預設關閉；平常請勿開啟，也不要分享未清理的擷取檔，詳見[擷取模式](#選擇性開啟的事件擷取模式-avo-153)。
 
 ### 需要安裝什麼嗎?
 

@@ -72,7 +72,7 @@ Pet, plant, and idle-wave behaviors are optional, off by default, and can be ena
 
 ```bash
 # Straight from the public GitHub repo — no clone, no install:
-npx github:KbWen/agent-virtual-office --no-host
+npx github:KbWen/agent-virtual-office
 
 # Using Claude Code? Wire up automatic status in one command:
 npx github:KbWen/agent-virtual-office setup
@@ -85,6 +85,18 @@ shown here for Agent Virtual Office.
 Open the browser tab it pops. The office is ready for a real source connection; live agent status
 appears when a connected source reports it. Ambient scenes are decoration, not evidence that an
 agent is working. There's no hosted backend, database, or WebSocket.
+
+**Viewing from a phone or another PC.** By default the office listens on this computer only. To open
+it to your network, start it with `--host` and visit `http://<this computer's IP>:5174` from the other
+device:
+
+```bash
+OFFICE_API_TOKEN=<secret> npx github:KbWen/agent-virtual-office --host
+```
+
+`OFFICE_API_TOKEN` is required for API writes once set; in PowerShell set it first with
+`$env:OFFICE_API_TOKEN="<secret>"`. It does not protect reads: anyone on that network can see names,
+tasks and branches, so use `--host` only on a network you trust.
 
 <details>
 <summary>Prefer to clone, or want options?</summary>
@@ -99,14 +111,13 @@ npm run dev
 For a production server, run `npm run build` in the clone, then `node server.mjs`. The GitHub
 `npx` install has no built bundle, so `serve` needs a clone.
 
-CLI flags: `--port=PORT` · `--lang=en|zh-TW` · `--no-open` · `--no-host` (localhost only; the dev
-server otherwise binds all interfaces).
+CLI flags: `--port=PORT` · `--lang=en|zh-TW` · `--no-open` · `--host` (open to your network) ·
+`--no-host` (this computer only, the default; wins over `--host`).
 
-> The GitHub dev launcher has no authentication and exposes to LAN by default;
-> use `--no-host` for localhost-only access. Direct `npm run dev` uses Vite's localhost default
-> unless you pass `--host`. Production `serve` binds to localhost by default; `--host` opts into LAN.
-> `OFFICE_API_TOKEN` protects API writes, not status reads or SSE. Do not expose `--host` to a
-> network where active office status should remain private.
+> The GitHub dev launcher, `npm run dev` and production `serve` all listen on this computer only;
+> `--host` opts into LAN. There is no read authentication: `OFFICE_API_TOKEN` protects API writes,
+> not status reads or SSE. Do not use `--host` on a network where active office status should remain
+> private.
 
 **Hosting it for a team** (production build, Docker, Nginx, PM2, TLS) → **[docs/deployment/DEPLOYMENT.md](docs/deployment/DEPLOYMENT.md)**.
 
@@ -138,10 +149,8 @@ they do not prove that Codex ran a tool. Native approval runs local adapter code
 adapter and helper before allowing it. Definition hashes do not verify the referenced script bytes.
 The adapter does not retain raw prompts, arguments, or outputs, but it writes status metadata to
 local files and serves it through the office API. API reach depends on server binding: the GitHub
-dev launcher exposes status to LAN by default; use `--no-host` for localhost-only access. Direct
-`npm run dev` uses Vite's localhost default unless `--host` is set. Production `serve`
-defaults to localhost, and `--host` opts into LAN; `OFFICE_API_TOKEN` protects writes, not status
-reads or SSE. See the
+dev launcher, `npm run dev` and production `serve` listen on this computer only, and `--host` opts
+into LAN; `OFFICE_API_TOKEN` protects writes, not status reads or SSE. See the
 [integration guide](docs/INTEGRATIONS.md#native-codex-lifecycle-hooks) for the trust boundary and
 lifecycle limits.
 
@@ -331,11 +340,11 @@ v1.4.0 started from one of these captures.
 
 **Browser doesn't open** (headless Linux / WSL / remote) → open `http://localhost:5174` manually.
 
-**Colleagues can't see it (LAN)** → set `OFFICE_API_ALLOWED_ORIGINS=http://192.168.1.100:5174`, or use `--no-host` for localhost only.
+**Colleagues can't see it (LAN)** → the office listens on this computer only unless you start it with `--host` (see [Quick Start](#quick-start)).
 
 **403 Forbidden by hostname** (a LAN colleague at `http://mypc.local:5174`, **or `server.mjs` running behind the Nginx reverse proxy in `docs/deployment/nginx.conf`**) → reaching the office by IP already works; reaching it by *any* hostname needs that hostname in `OFFICE_ALLOWED_HOSTS` (Host-header validation guards against DNS rebinding) — e.g. `OFFICE_ALLOWED_HOSTS=mypc.local` for LAN, or `OFFICE_ALLOWED_HOSTS=office.example.com` to match the reverse proxy's `server_name`. This applies to `npm run dev` (Vite's own Host check) too, not just `server.mjs` — set the same env var before `npm run dev` to reach the dev server by a custom hostname. See [DEPLOYMENT.md](docs/deployment/DEPLOYMENT.md#environment-variables).
 
-**Windows Firewall prompt** → the GitHub dev launcher binds all interfaces; use `--no-host` to avoid it. Direct `npm run dev` uses localhost unless you pass `--host`.
+**Windows Firewall prompt** → expected only with `--host`, which opens the office to your network.
 
 **Node version error** → requires Node ≥ 22 (`node --version`).
 
@@ -376,10 +385,8 @@ only updates when a real signal comes in, and activity is never faked. It's a de
 The app has no hosted backend, database, telemetry, or external service. Native Codex hooks write
 sanitized status metadata to local files; they do not retain raw prompts, arguments, or outputs.
 The office serves that metadata through its HTTP API. Network reach depends on server binding: the
-GitHub dev launches expose to LAN by default; use `--no-host` for localhost-only
-access. Direct `npm run dev` uses Vite's localhost default unless `--host` is set. Production `serve`
-defaults to localhost, and `--host` opts into LAN; `OFFICE_API_TOKEN` protects writes, not status
-reads or SSE. Hook approval runs local code and is a trust decision; review the adapter/helper and
+office listens on this computer only unless you pass `--host`, which opts into LAN;
+`OFFICE_API_TOKEN` protects writes, not status reads or SSE. Hook approval runs local code and is a trust decision; review the adapter/helper and
 changed definitions before allowing.
 Claude has a separate optional raw-event capture mode that can include prompts and tool content; it
 is off by default. Keep its marker absent normally and never share an unsanitized capture. See
