@@ -25,6 +25,7 @@ import { execSync } from 'node:child_process'
 import { scanAndMerge, getSessionStats, resolveProjectRoot, readPackagedHookVersion } from './src/server/scanSessions.mjs'
 import { sweepStatusDir, SWEEP_INTERVAL_MS } from './src/server/sweepStatusDir.mjs'
 import { startAntigravityWatcher } from './src/server/antigravityWatcher.mjs'
+import { publicStatusJson } from './src/server/publicStatus.mjs'
 // AVO-146: replaced inline normalizePost copy with the canonical src module.
 // This also fixes the #52 divergence: the old inline copy dropped agents with
 // invalid status; the canonical src module coerces them to 'idle' instead.
@@ -144,12 +145,6 @@ function safeParseUrl(reqUrl) {
 
 // ─── SSE clients ──────────────────────────────────────────────────────────────
 const sseClients = new Set()
-
-// Producer replay fences are persisted locally, outside the browser-facing contract.
-function publicStatusJson(value) {
-  return JSON.stringify(value, (key, field) =>
-    ['_geminiOrder', '_sourceEventKey', '_sourceTimestamp', '_sourceIdle'].includes(key) ? undefined : field)
-}
 
 // LOW-4 (review round 2, 2026-09-26): with the per-socket idle timeout now disabled on SSE
 // connections (F2 above), a client (or a `--host` LAN peer) can hold sockets open
