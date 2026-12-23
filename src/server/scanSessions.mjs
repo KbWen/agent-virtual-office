@@ -258,7 +258,8 @@ export function latestHookSeq(dir, matchesProject, now = Date.now()) {
     if (file === 'office-status.json' || !STATUS_FILE_RE.test(file)) continue
     try {
       const fullPath = path.join(dir, file)
-      if (now - fs.statSync(fullPath).mtimeMs > 2 * STALE_MS) continue
+      const stat = fs.statSync(fullPath)
+      if (!stat.isFile() || now - stat.mtimeMs > 2 * STALE_MS) continue  // reading a pipe would never return
       const data = JSON.parse(fs.readFileSync(fullPath, 'utf-8'))
       if (data.source === 'file-watcher' || !data._cwd || !matchesProject(data._cwd)) continue
       const seq = parseInt(data._seq, 10)
