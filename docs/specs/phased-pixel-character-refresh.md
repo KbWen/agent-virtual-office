@@ -123,6 +123,9 @@ Back views imported 2026-11-08 at the owner's request (first Phase 2 increment):
 idle-up candidates for all 8 roles, after review (later re-derived with the residue cleanup) (see pixel-v1/PROVENANCE.md and
 docs/reviews/2026-11-08-pixel-phase1/back-view-import-review.jpg). Used only seated, where the
 known below-sole residue row is clipped. All front + view files are preloaded before the atomic swap.
+Each image address ends with the first 8 characters of its recorded SHA-256 (added 2026-12-23), so a
+replaced image is fetched again. The server lets browsers keep only the hashed `/assets/<name>-<hash>`
+files without asking; every other file is checked with its ETag on each load.
 
 ## Phase 3 selection evidence (2026-11-08)
 

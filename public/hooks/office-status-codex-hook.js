@@ -13,9 +13,23 @@ const MAX_INPUT_BYTES = 64 * 1024
 const MAX_SESSION_ID_LENGTH = 1024
 const LOCK_WAIT_MS = 400
 const LOCK_STALE_MS = 10_000
+// Windows AV/indexers hold a handle for a moment. 3 × 15 ms stays far inside the 2 s hook timeout.
+const TRANSIENT_CODES = new Set(['EBUSY', 'EPERM', 'EACCES'])
+const RETRIES = 3
+const RETRY_WAIT_MS = 15
+const DISPLACED_LOCK_NAME = /^\.office-status-codex-hook-[0-9a-f]{24}\.lock\.stale\.\d+\.[0-9a-f]{12}$/
 const sleepBuffer = new Int32Array(new SharedArrayBuffer(4))
 let lastSeq = 0
 const VALID_ROLES = ['pm', 'arch', 'dev', 'qa', 'ops', 'res', 'gate', 'designer']
+
+function retryTransient(fn) {
+  for (let attempt = 0; ; attempt++) {
+    try { return fn() } catch (error) {
+      if (attempt >= RETRIES || !TRANSIENT_CODES.has(error && error.code)) throw error
+      Atomics.wait(sleepBuffer, 0, 0, RETRY_WAIT_MS)
+    }
+  }
+}
 
 function fixedDiagnostic() {
   process.stderr.write('office-status-codex-hook: event ignored\n')
@@ -86,13 +100,18 @@ function cleanModel(value) {
 }
 
 function readLatestCodexTokenUsage(transcriptPath, payloadModel, tailBytes) {
-  if (!transcriptPath || typeof transcriptPath !== 'string') return null
+  // Local files only: a double-slash prefix is a UNC or device path.
+  if (!transcriptPath || typeof transcriptPath !== 'string' || transcriptPath.includes('\0') ||
+      !path.isAbsolute(transcriptPath) || /^[\\/]{2}/.test(transcriptPath)) return null
   try {
-    const size = fs.statSync(transcriptPath).size
     const windows = tailBytes ? [tailBytes] : TOKEN_TAIL_WINDOWS
-    const fd = fs.openSync(transcriptPath, 'r')
+    // Non-blocking so a FIFO cannot stall the open; the type is checked on the opened handle.
+    const fd = fs.openSync(transcriptPath, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0))
     let found = null
     try {
+      const stat = fs.fstatSync(fd)
+      if (!stat.isFile()) return null
+      const size = stat.size
       let buf = Buffer.alloc(0)
       let covered = size  // bytes [covered, size) are already in buf
       for (const win of windows) {
@@ -152,22 +171,21 @@ function validEvent(event) {
 
 function waitForLock(lockPath) {
   const deadline = Date.now() + LOCK_WAIT_MS
+  let openError = null
   while (Date.now() <= deadline) {
     const token = crypto.randomBytes(16).toString('hex')
+    let fd
     try {
-      const fd = fs.openSync(lockPath, 'wx', 0o600)
-      fs.writeSync(fd, token)
-      const owned = fs.fstatSync(fd)
-      return () => {
-        try { fs.closeSync(fd) } catch {}
-        try {
-          const current = fs.statSync(lockPath)
-          const currentToken = fs.readFileSync(lockPath, 'utf8')
-          if (currentToken === token && current.dev === owned.dev && current.ino === owned.ino) fs.unlinkSync(lockPath)
-        } catch {}
-      }
+      fd = fs.openSync(lockPath, 'wx', 0o600)
     } catch (error) {
+      // Windows reports EPERM while the previous holder's delete is still pending.
+      if (error && TRANSIENT_CODES.has(error.code)) {
+        openError = error
+        Atomics.wait(sleepBuffer, 0, 0, 5)
+        continue
+      }
       if (!error || error.code !== 'EEXIST') throw error
+      openError = null
       try {
         const observedToken = fs.readFileSync(lockPath, 'utf8')
         const observed = fs.statSync(lockPath)
@@ -179,27 +197,61 @@ function waitForLock(lockPath) {
             const moved = fs.statSync(evicted)
             sameInstance = fs.readFileSync(evicted, 'utf8') === observedToken &&
               moved.dev === observed.dev && moved.ino === observed.ino && moved.mtimeMs === observed.mtimeMs
-          } catch {}
+          } catch {} // unreadable: treated as not ours, so it is put back below
           if (sameInstance) {
-            try { fs.unlinkSync(evicted) } catch {}
+            try { retryTransient(() => fs.unlinkSync(evicted)) } catch {} // swept by a later prompt
           } else {
-            try { fs.renameSync(evicted, lockPath) } catch { /* Preserve the displaced lock at its unique path. */ }
+            try { retryTransient(() => fs.renameSync(evicted, lockPath)) } catch { /* Preserve the displaced lock at its unique path. */ }
           }
         }
-      } catch {}
+      } catch {} // the holder released or replaced it meanwhile: try again
       Atomics.wait(sleepBuffer, 0, 0, 5)
+      continue
+    }
+    let owned
+    try {
+      fs.writeSync(fd, token)
+      owned = fs.fstatSync(fd)
+    } catch (error) {
+      try { fs.closeSync(fd) } catch {} // the write error below is the one to report
+      try { retryTransient(() => fs.unlinkSync(lockPath)) } catch {} // goes stale in LOCK_STALE_MS
+      throw error
+    }
+    return () => {
+      try { fs.closeSync(fd) } catch {} // nothing to do; the process is about to exit
+      try {
+        retryTransient(() => {
+          const current = fs.statSync(lockPath)
+          const currentToken = fs.readFileSync(lockPath, 'utf8')
+          if (currentToken === token && current.dev === owned.dev && current.ino === owned.ino) fs.unlinkSync(lockPath)
+        })
+      } catch {} // already gone, or held open: it goes stale in LOCK_STALE_MS
     }
   }
+  if (openError) throw openError
   return null
+}
+
+// Lock files an eviction could not remove or put back. Older than the stale window, none is held.
+function sweepDisplacedLocks(dir) {
+  try {
+    for (const name of fs.readdirSync(dir)) {
+      if (!DISPLACED_LOCK_NAME.test(name)) continue
+      const file = path.join(dir, name)
+      try {
+        if (Date.now() - fs.statSync(file).mtimeMs > LOCK_STALE_MS) fs.unlinkSync(file)
+      } catch {} // still held open or already removed: the next prompt tries again
+    }
+  } catch {} // unreadable status dir: the write below reports it
 }
 
 function atomicJson(file, value) {
   const temp = `${file}.tmp.${process.pid}.${crypto.randomBytes(6).toString('hex')}`
   try {
     fs.writeFileSync(temp, JSON.stringify(value), { flag: 'wx', mode: 0o600 })
-    fs.renameSync(temp, file)
+    retryTransient(() => fs.renameSync(temp, file))
   } finally {
-    try { fs.unlinkSync(temp) } catch {}
+    try { fs.unlinkSync(temp) } catch {} // normally already renamed away
   }
 }
 
@@ -247,6 +299,7 @@ function writeEvent(event) {
   if (!release) return false
 
   try {
+    if (event.hook_event_name === 'UserPromptSubmit') sweepDisplacedLocks(dir)
     let state = readState(statePath) || {
       closed: true, turn: null, role: 'pm', roles: ['pm'], status: 'idle', task: 'Working on task', planning: false,
     }
@@ -313,7 +366,7 @@ function writeEvent(event) {
         const temp = `${statusPath}.rollback.${process.pid}.${crypto.randomBytes(6).toString('hex')}`
         try {
           fs.writeFileSync(temp, priorStatus, { flag: 'wx', mode: 0o600 })
-          fs.renameSync(temp, statusPath)
+          retryTransient(() => fs.renameSync(temp, statusPath))
         } finally {
           try { fs.unlinkSync(temp) } catch {}
         }

@@ -1,8 +1,8 @@
 import { create } from 'zustand'
 import characters from '../config/characters.json'
 import officeExperience from '../config/officeExperience.json'
-import { sanitizeObservedActivity } from '../utils/statusContract.mjs'
-import { HOME_POSITIONS, OVERFLOW_POSITIONS, OVERFLOW_SLOT_BY_XY, clampToFloor, avoidOverlap, visuallyOverlapping } from './movementSystem.js'
+import { sanitizeObservedActivity, VALID_ROLES as ROLE_IDS } from '../utils/statusContract.mjs'
+import { HOME_POSITIONS, OVERFLOW_POSITIONS, clampToFloor, avoidOverlap, visuallyOverlapping } from './movementSystem.js'
 import { randomBubble, setNameResolver, behaviorLabel, t as i18nT } from '../i18n'
 import { generateContextBubble } from './contextBubble'
 import { rng } from './rng.js'
@@ -17,11 +17,13 @@ import { recordEpisode, isNewBlockedEpisode } from './recurringFailure.js'
 import { AGENT_CARRY_FIELDS } from '../utils/statusFields.js'
 import {
   createDoorClaimState,
+  queuedDestinations,
   releaseAgentDoorClaims as releaseAllAgentDoorClaims,
   releaseDoorClaims,
   renewDoorClaims,
   requestDoorClaims,
 } from './doorClaims.js'
+import { mergeLedger, recordAlias, recordIncrement } from './dailyLedgerSync.js'
 
 export { STATUS_COLORS }
 
@@ -61,21 +63,35 @@ function _pickWithAntiRepeat(poolKey, agentId) {
   return (filtered.length > 0 ? filtered : pool)[Math.floor(rng() * (filtered.length > 0 ? filtered : pool).length)]
 }
 
-function _storeFallbackBubble(agentId, status) {
+// `compose` supplies the role/tool line for a working update; the gate and ring cover it too.
+function _storeFallbackBubble(agentId, status, compose) {
   // blocked and done always emit a bubble (no gate); working is gated at 0.20.
   if (status === 'blocked') return randomBubble('blocked-status')
   if (status === 'done')    return randomBubble('done-status')
+  if (status === 'idle' || status === 'awaiting-approval') return null
   // working: apply 0.20 chance gate (AC-S1b / AC-C1)
   if (rng() >= 0.20) return null
   // Anti-repeat ring (last 2 picks per agent)
   if (!_storeRecentPicks.has(agentId)) _storeRecentPicks.set(agentId, [])
-  const picked = _pickWithAntiRepeat('working-status', agentId)
+  const recent = _storeRecentPicks.get(agentId)
+  const picked = compose?.(recent) || _pickWithAntiRepeat('working-status', agentId)
   if (picked !== null && picked !== undefined) {
-    const recent = _storeRecentPicks.get(agentId)
     recent.push(picked)
     if (recent.length > 2) recent.shift()
   }
   return picked ?? null
+}
+
+// The line for a real status/task change, or null for silence.
+function _statusUpdateBubble(update, ext) {
+  const { agentId, status, hint, skill } = update
+  const compose = (recent) => generateContextBubble(agentId, update, ext, recent)
+  if (status === 'idle') return compose()
+  // Real states and one-off events always speak; only working chatter is rationed.
+  const alwaysSpeaks = status === 'blocked' || status === 'awaiting-approval' || status === 'done'
+    || hint === 'error' || Boolean(skill)
+  if (alwaysSpeaks) return compose() || _storeFallbackBubble(agentId, status)
+  return _storeFallbackBubble(agentId, status, compose)
 }
 
 // Exported for tests only.
@@ -232,17 +248,65 @@ function loadPersistedState() {
   } catch { return null }
 }
 
-function savePersistedState(state) {
+// What is on disk now — another tab may have written since we did.
+function readDisk() {
+  try {
+    const data = JSON.parse(localStorage.getItem(PERSIST_KEY))
+    return data && typeof data === 'object' ? data : null
+  } catch { return null }  // corrupt or blocked storage: this tab's own tally stands
+}
+
+const mergeLedgers = (disk, data, leaving) => ({
+  dailyDoneLedger: mergeLedger('done', disk?.dailyDoneLedger, data.dailyDoneLedger, leaving),
+  dailyBlockedLedger: mergeLedger('blocked', disk?.dailyBlockedLedger, data.dailyBlockedLedger, leaving),
+})
+
+const sameLedgers = (disk, merged) => Object.keys(merged)
+  .every(name => JSON.stringify(disk?.[name]) === JSON.stringify(merged[name]))
+
+// Show what the other tabs counted. A day change is left to updateTime, which also resets desks.
+function adoptLedgers({ dailyDoneLedger: done, dailyBlockedLedger: blocked }) {
+  const s = useOfficeStore.getState()
+  const sameCounts = (a, b) => Object.keys({ ...a, ...b }).every(id => a[id] === b[id])
+  const patch = {}
+  if (done.dayKey === s.dailyDoneLedger.dayKey && (!sameCounts(done.counts, s.dailyDoneLedger.counts)
+    || done.seenEventKeys.some(k => !s.dailyDoneLedger.seenEventKeys.includes(k)))) {
+    patch.dailyDoneLedger = { dayKey: done.dayKey, counts: done.counts, seenEventKeys: done.seenEventKeys }
+  }
+  if (blocked.dayKey === s.dailyBlockedLedger.dayKey && !sameCounts(blocked.counts, s.dailyBlockedLedger.counts)) {
+    patch.dailyBlockedLedger = { dayKey: blocked.dayKey, counts: blocked.counts }
+  }
+  if (Object.keys(patch).length) useOfficeStore.setState(patch)
+}
+
+function savePersistedState(state, leaving = false) {
   if (typeof window === 'undefined') return
   try {
     const data = createPersistedState(state)
+    const disk = readDisk()
+    const merged = mergeLedgers(disk, data, leaving)
+    Object.assign(data, merged)
+    adoptLedgers(merged)
     const key = persistedSnapshotKey(data)
     const now = data._savedAt
-    if (!shouldWritePersistedSnapshot(key, _lastPersistedSnapshot, now, _lastSavedAtWriteAt)) return
+    if (!shouldWritePersistedSnapshot(key, _lastPersistedSnapshot, now, _lastSavedAtWriteAt)
+      && sameLedgers(disk, merged)) return
     localStorage.setItem(PERSIST_KEY, JSON.stringify(data))
     _lastPersistedSnapshot = key
     _lastSavedAtWriteAt = now
-  } catch { /* quota exceeded — ignore */ }
+  } catch { /* quota exceeded — the tally stays in memory and is merged on a later save */ }
+}
+
+// Another tab wrote: merge at once, rewriting only the ledgers and only if disk lacks something
+// of ours, so two tabs never keep answering each other.
+function syncLedgersWithDisk() {
+  try {
+    const disk = readDisk()
+    if (!disk) return
+    const merged = mergeLedgers(disk, createPersistedState(useOfficeStore.getState()))
+    adoptLedgers(merged)
+    if (!sameLedgers(disk, merged)) localStorage.setItem(PERSIST_KEY, JSON.stringify({ ...disk, ...merged }))
+  } catch { /* quota exceeded — the next save merges again */ }
 }
 
 // ─── Validation for persisted data ───
@@ -338,21 +402,38 @@ const _mode = (() => {
 
 // ─── Custom agent profiles (cached — URL params don't change) ───
 // Supported via: ?agents=Alice:dev,Bob:qa  OR  window.__office_config__.agents
+// Both given: the per-page URL wins for the name; the config still supplies the color.
+const PROFILE_NAME_CAP = 40  // code points, ellipsis included
+// Every roster's ids; a worktree key ('<branch>~dev') counts by its role.
+const PROFILE_ROLE_IDS = new Set(Object.values(characters).flat().map((c) => c.id))
+const isProfileKey = (key) => PROFILE_ROLE_IDS.has(key.slice(key.lastIndexOf('~') + 1))
+
+function profileName(value) {
+  if (typeof value !== 'string') return undefined
+  const chars = Array.from(value.trim())
+  if (chars.length <= PROFILE_NAME_CAP) return chars.join('') || undefined
+  return `${chars.slice(0, PROFILE_NAME_CAP - 1).join('')}…`
+}
+
 const _customProfiles = (() => {
-  if (typeof window === 'undefined') return {}
-  const profiles = {}
+  // No prototype: a lookup of 'constructor' or 'toString' must find nothing.
+  const profiles = Object.create(null)
+  if (typeof window === 'undefined') return profiles
   const cfg = window.__office_config__?.agents
   if (cfg && typeof cfg === 'object') {
     for (const [id, override] of Object.entries(cfg)) {
-      profiles[id] = { name: override.name, color: override.color }
+      if (!isProfileKey(id)) continue
+      const color = typeof override?.color === 'string' ? override.color : undefined
+      profiles[id] = { name: profileName(override?.name), color }
     }
   }
   const params = new URLSearchParams(window.location.search)
   const agentsParam = params.get('agents')
   if (agentsParam) {
     for (const entry of agentsParam.split(',')) {
-      const [name, role] = entry.split(':').map(s => s.trim())
-      if (name && role) profiles[role] = { name, ...(profiles[role] || {}) }
+      const [rawName, role] = entry.split(':').map(s => s.trim())
+      const name = profileName(rawName)
+      if (name && role && isProfileKey(role)) profiles[role] = { ...profiles[role], name }
     }
   }
   return profiles
@@ -388,8 +469,16 @@ const LOGGABLE_BEHAVIORS = new Set([
 ])
 
 // Valid base roles — used by setHelpers to reject unknown parentRole values.
-// Inline here to avoid a circular import with movementSystem (which imports store).
-const VALID_ROLES = new Set(['pm', 'arch', 'dev', 'qa', 'ops', 'res', 'gate', 'designer'])
+const VALID_ROLES = new Set(ROLE_IDS)
+
+// The office character a helper belongs to: the session-qualified lead when the server named
+// one, else the base role. Scene, list and lead marker must all read it through here.
+export const helperLeadId = (h) => h.parentId || h.parentRole
+export function helperCounts(helpers) {
+  const counts = {}
+  for (const h of helpers) counts[helperLeadId(h)] = (counts[helperLeadId(h)] || 0) + 1
+  return counts
+}
 
 // Static lookup tables for applyExternalStatus — hoisted to module scope so they
 // are NOT reallocated on every update inside the per-update loop. behaviorMap maps
@@ -452,7 +541,10 @@ const ROLE_GROWTH_ITEMS = {
 function buildExtEntry(prevExt, u, now, isInferred = false) {
   const sigChanged = !prevExt || prevExt.status !== u.status || (prevExt.task || '') !== (u.task || '')
   const nextActiveFile = u.activeFile || null
-  const fileChanged = !prevExt || (prevExt.activeFile || null) !== nextActiveFile
+  const nextActiveFileKey = (nextActiveFile && u.activeFileKey) || null
+  // Two files can share a base name; the key tells them apart.
+  const fileChanged = !prevExt || (prevExt.activeFile || null) !== nextActiveFile ||
+    (prevExt.activeFileKey || null) !== nextActiveFileKey
   const activeFileAt = nextActiveFile == null
     ? null
     : (fileChanged ? now : (Number.isFinite(prevExt.activeFileAt) ? prevExt.activeFileAt : now))
@@ -466,6 +558,7 @@ function buildExtEntry(prevExt, u, now, isInferred = false) {
     ...carryFields,
     activeFile: nextActiveFile,
     activeFileAt,
+    ...(nextActiveFileKey ? { activeFileKey: nextActiveFileKey } : {}),
     // AVO-244: a guess about silence keeps the expiry the last real signal set.
     expiresAt: isInferred && Number.isFinite(prevExt?.expiresAt) ? prevExt.expiresAt
       : u.status === 'done' ? now + 10000 : now + 300000,
@@ -521,8 +614,8 @@ function assembleIntegrationPatch(s, meta, ext) {
 // follow-up). Resolution mirrors movementSystem.getOccupiedPositions: a walker's journey
 // END > a group destination > the current leg target > the standing position. Excluding
 // only in-group agents (the old behavior) let event actors be parked on BYSTANDERS.
-function collectClaimedSpots(agents, excludeIds) {
-  const spots = []
+function collectClaimedSpots(agents, excludeIds, doorTraffic) {
+  const spots = queuedDestinations(doorTraffic, excludeIds)
   for (const oid of Object.keys(agents)) {
     if (excludeIds.has(oid)) continue
     const a = agents[oid]
@@ -532,6 +625,10 @@ function collectClaimedSpots(agents, excludeIds) {
   return spots
 }
 
+
+// Identifies one painting of a speech bubble, so a delayed cleanup removes only its own.
+let _bubbleId = 0
+const paintBubble = (bubble) => (bubble ? { bubble, bubbleId: ++_bubbleId } : { bubble: null })
 
 const initAgents = (mode) => {
   const roster = characters[mode] || characters.agentcortex
@@ -641,12 +738,13 @@ export const useOfficeStore = create((set) => ({
   // Transient — never persisted.
   sceneBounds: { minX: 0, minY: 0, w: 800, h: 560 },
 
-  setAgentBehavior: (id, behavior, expression, bubble) =>
+  // `keepBubble`: a face-only change; whatever is being said stays, with its own cleanup timer.
+  setAgentBehavior: (id, behavior, expression, bubble, { keepBubble = false } = {}) =>
     set((s) => {
       const current = s.agents[id]
       if (!current) return s
       const prev = current.behavior
-      const nextBubble = bubble || null
+      const nextBubble = keepBubble ? current.bubble : bubble || null
       const nextExpression = expression || current.expression
       // Skip the write entirely when behavior + expression + bubble all match the
       // current agent. officeLife's 14:00 drowsiness handler re-sets the SAME
@@ -654,13 +752,14 @@ export const useOfficeStore = create((set) => ({
       // its 30s revert re-sets behavior again — and the watchdog re-arms behaviors.
       // Without this guard each such call spreads the agent and replaces s.agents,
       // synchronously waking that agent's AgentCharacter subscription for no change.
-      if (prev === behavior && current.expression === nextExpression && current.bubble === nextBubble) {
+      // A repeated line still counts as a new painting: the older timer must not cut it short.
+      if (prev === behavior && current.expression === nextExpression && current.bubble === nextBubble && (keepBubble || !nextBubble)) {
         return s
       }
       // Status is driven only by external integration (hooks), not by organic behaviors
       const agents = {
         ...s.agents,
-        [id]: { ...current, behavior, expression: nextExpression, bubble: nextBubble },
+        [id]: { ...current, behavior, expression: nextExpression, ...(keepBubble ? {} : paintBubble(nextBubble)) },
       }
       // Log notable behavior changes to activity feed
       if (behavior !== prev && LOGGABLE_BEHAVIORS.has(behavior)) {
@@ -676,7 +775,7 @@ export const useOfficeStore = create((set) => ({
     set((s) => {
       if (!s.agents[id]) return s
       let gt = null
-      const claimed = collectClaimedSpots(s.agents, new Set([id]))
+      const claimed = collectClaimedSpots(s.agents, new Set([id]), s.doorTraffic)
       if (groupTarget) {
         // Clamp to floor, then push the target clear of EVERY other agent's claimed
         // standing spot — in-group or not. The old occupied set held only in-group agents,
@@ -721,7 +820,7 @@ export const useOfficeStore = create((set) => ({
           ...s.agents,
           [id]: {
             ...s.agents[id],
-            behavior, expression, bubble: bubble || null,
+            behavior, expression, ...paintBubble(bubble),
             inGroupEvent: true,
             groupTarget: gt,
           },
@@ -778,7 +877,7 @@ export const useOfficeStore = create((set) => ({
   // desk never accumulates stale helpers. The authoritative list is re-sent by the hook each
   // poll (refreshing TTL), so a live SubagentStop removes the helper next tick regardless.
   setHelpers: (list, now = Date.now()) =>
-    set(() => {
+    set((s) => {
       // (a) reject entries with an invalid parentRole; (b) de-dupe by id (last wins)
       // so a doubled id never renders twice; (c) cap at 64 after dedup.
       const seen = new Map()
@@ -792,9 +891,12 @@ export const useOfficeStore = create((set) => ({
         .map(h => ({
           id: h.id,
           parentRole: h.parentRole,
+          ...(typeof h.parentId === 'string' ? { parentId: h.parentId } : {}),
           label: typeof h.label === 'string' ? h.label : null,
           expiresAt: now + 60_000,
         }))
+      // Most payloads carry an empty list: returning the same state wakes no subscriber.
+      if (!helpers.length && !s.helpers.length) return s
       return { helpers }
     }),
   pruneHelpers: (now = Date.now()) =>
@@ -816,7 +918,7 @@ export const useOfficeStore = create((set) => ({
       // bystander quietly working beside the gather area (same hole as setAgentGroupEvent's, caught
       // by the nightly soak 2026-06-10). One chokepoint covers every gather event.
       const batchIds = new Set(updates.map(u => u.id))
-      const assigned = collectClaimedSpots(agents, batchIds)
+      const assigned = collectClaimedSpots(agents, batchIds, s.doorTraffic)
       for (const { id, behavior, expression, bubble, groupTarget } of updates) {
         if (!agents[id]) continue
         let gt = null
@@ -842,7 +944,7 @@ export const useOfficeStore = create((set) => ({
         }
         agents[id] = {
           ...agents[id],
-          behavior, expression, bubble: bubble || null,
+          behavior, expression, ...paintBubble(bubble),
           inGroupEvent: true,
           groupTarget: gt,
         }
@@ -850,10 +952,12 @@ export const useOfficeStore = create((set) => ({
       return { agents }
     }),
 
-  clearBubble: (id) =>
+  // With `bubbleId`, clear only that painting; without, whatever is showing (event cleanup).
+  clearBubble: (id, bubbleId) =>
     set((s) => {
       const current = s.agents[id]
       if (!current) return s
+      if (bubbleId !== undefined && current.bubbleId !== bubbleId) return s
       // Skip when the bubble is already null. clearBubble is fired from many
       // deferred timers (AgentCharacter's scheduleDeferred, officeLife event
       // cleanup) that often run after the bubble has already been replaced or
@@ -900,10 +1004,10 @@ export const useOfficeStore = create((set) => ({
       }
     }),
 
-  requestAgentDoorClaims: (agentId, journeyId, doorIds, now = Date.now()) => {
+  requestAgentDoorClaims: (agentId, journeyId, doorIds, now = Date.now(), destination = null) => {
     let status = 'queued'
     set((s) => {
-      const result = requestDoorClaims(s.doorTraffic, { agentId, journeyId, doorIds, now })
+      const result = requestDoorClaims(s.doorTraffic, { agentId, journeyId, doorIds, now, destination })
       status = result.status
       return result.state === s.doorTraffic ? s : { doorTraffic: result.state }
     })
@@ -1212,24 +1316,14 @@ export const useOfficeStore = create((set) => ({
           if (agents[id]) agents[id] = { ...agents[id], deskItemCount: { coffee: 0, sticky: 0, books: 0 } }
         }
       }
-      // Overflow-slot bookkeeping — computed ONCE before the loop, then maintained
-      // incrementally as agents are placed. Recomputing this inside the per-update
-      // loop made dynamic-agent creation O(m·n) (m = updates, n = total agents):
-      // a multi-session payload of N fresh worktrees was O(N²), scanning every
-      // agent N times. A multi-session SSE push with 100 worktrees did 10k inner
-      // scans per push. The state below is derived from the SAME `agents` copy the
-      // loop mutates, so it stays in sync as each dynamic agent is committed.
-      const occupiedSlots = new Set()
-      let dynamicAgentCount = 0
-      for (const id of Object.keys(agents)) {
-        if (staticRosterIds.has(id)) continue
-        dynamicAgentCount++
-        const a = agents[id]
-        // O(1) slot resolution via the prebuilt "x,y"→index map (was an O(slots)
-        // findIndex scan per dynamic agent).
-        const slot = OVERFLOW_SLOT_BY_XY.get(`${a.position?.x},${a.position?.y}`)
-        if (slot !== undefined) occupiedSlots.add(slot)
-      }
+      // A slot is taken while any agent stands on it, is headed for it, or holds it while queued
+      // for a door. Built on the first spawn only, then kept in step (no per-update rescan).
+      let slotSpots = null
+      const takenSpots = () => slotSpots ||= [
+        ...Object.values(agents).flatMap(a => [a.position, a.journeyTarget || a.groupTarget || a.targetPosition]),
+        ...queuedDestinations(doorTraffic, new Set()),
+      ].filter(Boolean)
+      let dynamicAgentCount = Object.keys(agents).filter(id => !staticRosterIds.has(id)).length
 
       // AVO-117: accumulate blocked-episode timestamps across this payload's updates.
       let rfLog = s.recurringFailureLog || {}
@@ -1254,21 +1348,14 @@ export const useOfficeStore = create((set) => ({
           const baseAgent = s.agents[baseRole] || s.agents['dev']
             || Object.values(s.agents).find(a => a && !a.session) || null
           if (!baseAgent) continue
-          // Place the agent in the LOWEST overflow slot not already occupied by another
-          // dynamic agent. `occupiedSlots` is the pre-loop scan kept in sync below, so
-          // a position collision is structurally impossible regardless of create/remove
-          // order — equivalent to the old per-update rescan but without its O(n²) cost.
-          let overflowIdx = 0
-          while (overflowIdx < OVERFLOW_POSITIONS.length && occupiedSlots.has(overflowIdx)) overflowIdx++
+          // Place the agent in the LOWEST free overflow slot.
+          let overflowIdx = OVERFLOW_POSITIONS.findIndex(
+            slot => !takenSpots().some(spot => visuallyOverlapping(slot, spot)))
           // All slots full — wrap deterministically by dynamic-agent count so overflow
           // beyond OVERFLOW_POSITIONS.length still spreads instead of pinning to slot 0.
-          if (overflowIdx >= OVERFLOW_POSITIONS.length) {
-            overflowIdx = dynamicAgentCount % OVERFLOW_POSITIONS.length
-          }
+          if (overflowIdx < 0) overflowIdx = dynamicAgentCount % OVERFLOW_POSITIONS.length
           const pos = { ...OVERFLOW_POSITIONS[overflowIdx] }
-          // Commit this placement into the incremental bookkeeping so the NEXT new
-          // agent in this same payload sees the slot as taken.
-          if (overflowIdx < OVERFLOW_POSITIONS.length) occupiedSlots.add(overflowIdx)
+          takenSpots().push(pos)
           dynamicAgentCount++
           agents[u.agentId] = {
             ...baseAgent,
@@ -1298,6 +1385,13 @@ export const useOfficeStore = create((set) => ({
         const prevExt = ext[u.agentId]
         const { entry: extEntry, sigChanged } = buildExtEntry(prevExt, u, now, meta.source === 'idle-gap-infer')
         ext[u.agentId] = extEntry
+        // Before the unchanged-status skip below: a rewrite of a showing done/block has a new key.
+        if (previousStatus === u.status && (u.status === 'done' || u.status === 'blocked')) {
+          const ledger = u.status === 'done' ? dailyDoneLedger : dailyBlockedLedger
+          recordAlias(u.status, {
+            eventKey: buildDoneEventKey(u, meta), agentId: u.agentId, dayKey: ledger.dayKey, at: now,
+          })
+        }
         // AVO-117: record a blocked EPISODE only on a real edge (pure isNewBlockedEpisode owns the
         // rule: transition INTO blocked from a non-blocked-family state, or a reason-change while
         // blocked, with a SPECIFIC reason). A poll re-read OR an idle-gap blocked↔awaiting-approval
@@ -1357,9 +1451,8 @@ export const useOfficeStore = create((set) => ({
         // bubble (the status ring + behavior pose already carry the visualization).
         const isInferredUpdate = meta.source === 'idle-gap-infer'
         if (sigChanged && !effectiveInGroup && !isInferredUpdate) {
-          const bubble = generateContextBubble(u.agentId, u, ext)
-            || _storeFallbackBubble(u.agentId, u.status)
-          if (bubble) nextAgent.bubble = bubble
+          // Silence clears the previous line: it described the state that just ended.
+          Object.assign(nextAgent, paintBubble(_statusUpdateBubble(u, ext) || null))
         }
         agents[u.agentId] = nextAgent
         // Log activity inline (single loop instead of two). Tag origin so the feed can trust it:
@@ -1393,6 +1486,9 @@ export const useOfficeStore = create((set) => ({
               ledgerMutated = true
             }
             dailyDoneLedger.counts[u.agentId] = (dailyDoneLedger.counts[u.agentId] || 0) + 1
+            recordIncrement('done', {
+              eventKey, agentId: u.agentId, dayKey: dailyDoneLedger.dayKey, at: now, firstSight: !prevExt,
+            })
             if (eventKey) {
               dailyDoneLedger.seenEventKeys = [...dailyDoneLedger.seenEventKeys, eventKey].slice(-500)
             }
@@ -1421,6 +1517,10 @@ export const useOfficeStore = create((set) => ({
               blockedLedgerMutated = true
             }
             dailyBlockedLedger.counts[u.agentId] = (dailyBlockedLedger.counts[u.agentId] || 0) + 1
+            recordIncrement('blocked', {
+              eventKey: buildDoneEventKey(u, meta), agentId: u.agentId,
+              dayKey: dailyBlockedLedger.dayKey, at: now, firstSight: !prevExt,
+            })
           }
         }
       }
@@ -1808,6 +1908,10 @@ if (import.meta.hot) {
   import.meta.hot.dispose(() => {
     if (_persistTimer) { clearTimeout(_persistTimer); _persistTimer = null }
     _unsubscribePersist()
+    if (_pageHideHandler && typeof window !== 'undefined') {
+      window.removeEventListener('pagehide', _pageHideHandler)
+      _pageHideHandler = null
+    }
     if (_storageHandler && typeof window !== 'undefined') {
       window.removeEventListener('storage', _storageHandler)
       _storageHandler = null
@@ -1820,8 +1924,11 @@ if (import.meta.hot) {
 // Without this, each HMR cycle re-registers a NEW listener while the old
 // one remains live — duplicate listeners accumulate and fire redundantly.
 let _storageHandler = null
+// Save at once and say these counts belong to a page that is going away (see dailyLedgerSync).
+let _pageHideHandler = null
 if (typeof window !== 'undefined') {
   _storageHandler = (e) => {
+    if (e.key === PERSIST_KEY && e.newValue) syncLedgersWithDisk()
     if (e.key === 'office-paused') {
       const paused = e.newValue === 'true'
       if (useOfficeStore.getState().isPaused !== paused) {
@@ -1830,4 +1937,6 @@ if (typeof window !== 'undefined') {
     }
   }
   window.addEventListener('storage', _storageHandler)
+  _pageHideHandler = () => savePersistedState(useOfficeStore.getState(), true)
+  window.addEventListener('pagehide', _pageHideHandler)
 }

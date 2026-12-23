@@ -57,6 +57,10 @@ Measured on 1,347 `token_count` records in 26 local rollouts (Codex CLI 0.172, 2
   never inherits another session's meter.
 - AC-4: Tests built from real record shapes (anonymized) cover each AC and fail on the hook without
   this change.
+- AC-5 *(changed 2026-12-23: the list showed output and the bar showed context, neither said so)*:
+  each meter, for any source, says in words which number it is (bar: context size; list: last output),
+  in English and Traditional Chinese. Its tooltip and screen-reader text add that it is the latest
+  request of the most recently active session.
 
 ## Domain Decisions
 - [DECISION] Codex ctx is `last_token_usage.input_tokens` (cached input already inside it); a post-compaction record with input 0 uses `total_tokens - output_tokens`.

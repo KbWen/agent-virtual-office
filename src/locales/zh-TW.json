@@ -289,8 +289,11 @@
     "testHint": "設定 agent 狀態以改變行為權重 — 工作中：更多打字，卡住：焦躁，完成：慶祝",
     "todayMetricsTooltip": "今日完成 {0} 次，阻塞 {1} 次",
     "todayMetricsA11y": "今日完成 {0} 次，阻塞 {1} 次",
-    "tokensTooltip": "上下文：{0} tokens · 最近輸出 {1}{2}",
-    "tokensA11y": "{0} 上下文 tokens，{1} 輸出 tokens",
+    "tokensTooltip": "最近一次請求的上下文大小：{0} tokens（該次回覆輸出 {1}）。來自最近有動作的工作階段{2}",
+    "tokensA11y": "上下文大小 {0} tokens，該次回覆輸出 {1} tokens，來自最近有動作的工作階段",
+    "tokensContextShort": "最新工作階段上下文 {0} tokens",
+    "tokensOutShort": "最近輸出 {0} tokens",
+    "tokensOutTooltip": "最近一次回覆的輸出：{0} tokens。來自最近有動作的工作階段，不是上下文大小。",
     "quietAgents": "{0} 位安靜中",
     "quietAgentsTooltip": "{0} 位 Agent 目前安靜",
     "platforms": {
@@ -326,7 +329,10 @@
   "errors": {
     "title": "發生錯誤",
     "unknown": "未知錯誤",
-    "retry": "重試"
+    "inspectorFailed": "無法顯示角色詳情",
+    "feedFailed": "無法顯示活動記錄",
+    "retry": "重試",
+    "reload": "重新載入頁面"
   },
   "status": {
     "observedIdle": "目前觀察到的工作階段皆閒置",
@@ -337,6 +343,7 @@
     "hookOutdated": "Hook 版本過舊：請重新執行 setup"
   },
   "aria": {
+    "office": "虛擬辦公室",
     "health": "連線狀態",
     "gateWaiting": "{0} 個在等你處理 — 點擊看詳情",
     "pause": "暫停",
@@ -353,9 +360,13 @@
     "info": "資訊",
     "showOffice": "顯示辦公室",
     "showList": "顯示清單",
-    "close": "關閉資訊卡"
+    "close": "關閉資訊卡",
+    "coffeeAria": "按一下咖啡機，招呼大家喝杯咖啡",
+    "whiteboardAria": "點一下白板，看看辦公室的反應",
+    "deployAria": "按一下辦公室的部署按鈕（只有動畫，不會真的部署）"
   },
   "settings": {
+    "langNotSaved": "只有這個瀏覽器換了語言，Hook 訊息仍維持原本的語言。",
     "weather": "天氣動畫",
     "lighting": "時段光線",
     "soundscape": "環境音",
