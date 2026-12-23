@@ -1,7 +1,7 @@
 import React, { useState, useMemo } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { useOfficeStore, STATUS_COLORS } from '../systems/store'
-import { charName, agentDisplayName, behaviorLabel, t, useLocale, eventName } from '../i18n'
+import { charName, agentDisplayName, shortBranch, behaviorLabel, t, useLocale, eventName } from '../i18n'
 import { CharacterPixelSprite } from './AgentCharacter'
 import { CharacterBody, useOfficeAppearance } from './CharacterBody.jsx'
 import { agentLineLabel, taskChipLabel, formatTokens } from './ControlPanel'
@@ -107,7 +107,7 @@ function ChatCard({ agent, ext, status, doneCount, blockedCount, subagents, expa
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
             <span className="text-base font-semibold text-gray-800 dark:text-gray-100 truncate">{name}</span>
-            {session && <span className="text-[10px] font-mono text-gray-400 dark:text-gray-500 truncate shrink min-w-0" data-roster-session={session} title={session}>{session.slice(0, 16)}</span>}
+            {session && <span className="text-[10px] font-mono text-gray-400 dark:text-gray-500 truncate shrink min-w-0" data-roster-session={session} title={session}>{shortBranch(session)}</span>}
             {since && <span className="ml-auto text-xs text-gray-400 shrink-0 tabular-nums">{since}</span>}
           </div>
           <div className="text-sm text-gray-500 dark:text-gray-400 truncate flex items-center gap-1.5">
@@ -303,7 +303,12 @@ export default function NarrowRoster() {
             <button onClick={requestNotify} title={t('chat.enableNotify', 'Notify me when blocked')} className="text-[11px] leading-none hover:opacity-70" aria-label={t('chat.enableNotify', 'Notify me when blocked')}>🔔</button>
           )}
           {effort && <span title={t('chat.effort', 'effort')}>⚡{effort}</span>}
-          {tokens && Number.isFinite(tokens.out) && <span title="tokens">{formatTokens(tokens.out)} tok</span>}
+          {tokens && Number.isFinite(tokens.out) && (
+            <span title={t('ui.tokensOutTooltip', 'Output of the latest reply: {0} tokens').replace('{0}', tokens.out.toLocaleString())}>
+              <span aria-hidden="true">{t('ui.tokensOutShort', 'Last output {0} tokens').replace('{0}', formatTokens(tokens.out))}</span>
+              <span className="sr-only">{t('ui.tokensOutTooltip', 'Output of the latest reply: {0} tokens').replace('{0}', tokens.out.toLocaleString())}</span>
+            </span>
+          )}
           {/* Integration heartbeat/health — so idle never reads as "is it even alive?" */}
           <span className="inline-flex items-center gap-1" title={health} data-roster-health={health}>
             <span className="inline-block w-2 h-2 rounded-full" style={{ backgroundColor: HEALTH_DOT[health] || HEALTH_DOT.idle }} />

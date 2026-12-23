@@ -289,8 +289,11 @@
     "testHint": "設定 agent 狀態以改變行為權重 — 工作中：更多打字，卡住：焦躁，完成：慶祝",
     "todayMetricsTooltip": "今日完成 {0} 次，阻塞 {1} 次",
     "todayMetricsA11y": "今日完成 {0} 次，阻塞 {1} 次",
-    "tokensTooltip": "上下文：{0} tokens · 最近輸出 {1}{2}",
-    "tokensA11y": "{0} 上下文 tokens，{1} 輸出 tokens",
+    "tokensTooltip": "最近一次請求的上下文大小：{0} tokens（該次回覆輸出 {1}）。來自最近有動作的工作階段{2}",
+    "tokensA11y": "上下文大小 {0} tokens，該次回覆輸出 {1} tokens，來自最近有動作的工作階段",
+    "tokensContextShort": "最新工作階段上下文 {0} tokens",
+    "tokensOutShort": "最近輸出 {0} tokens",
+    "tokensOutTooltip": "最近一次回覆的輸出：{0} tokens。來自最近有動作的工作階段，不是上下文大小。",
     "quietAgents": "{0} 位安靜中",
     "quietAgentsTooltip": "{0} 位 Agent 目前安靜",
     "platforms": {

@@ -2,7 +2,8 @@ import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react'
 import { useOfficeStore, STATUS_COLORS } from '../systems/store.js'
 import { getNextBehavior } from '../systems/behaviorEngine'
 import { getTargetForBehavior, pickSocialTarget, calcFacing, calculateJourney, needsLocationChange, HOME_POSITIONS, resolveClaimAwareHomePosition, resolveFocusFacing, SOCIAL_BEHAVIORS, visuallyOverlapping, avoidOverlap } from '../systems/movementSystem'
-import { eventBubble, charName, agentDisplayName, useLocale, t } from '../i18n'
+import { eventBubble, charName, agentDisplayName, shortBranch, useLocale, t } from '../i18n'
+import { fitText, textMeasure } from '../utils/measureText'
 import { BlockedReasonBadge } from './blockedReasonBadge'
 import { recurringInfo } from '../systems/recurringFailure'
 import { selectVisibleBubbles, BUBBLE_VISIBLE_CAP } from '../systems/bubbleVisibility.js'
@@ -731,12 +732,15 @@ const BehaviorIndicator = React.memo(function BehaviorIndicator({ behavior }) {
 
 // ─── Unicode-aware text width for monospace SVG ──────────────────────
 // CJK chars ~10 units, ASCII ~7 units at fontSize 12 monospace
-function estimateTextWidth(str) {
-  let w = 0
-  for (const ch of str) {
-    w += ch.codePointAt(0) > 0x2E7F ? 10 : 7
-  }
-  return w
+// AVO-225: name tag and branch badge are sized from their measured text. A long custom name is cut.
+const NAME_TAG_TEXT_MAX = 120
+const measureName = textMeasure(12, 'monospace', 'bold')
+const measureBadge = textMeasure(8, 'monospace')
+
+// An agent id can carry `~`, quotes, spaces or CJK from a branch or a webhook; encode everything
+// else so `url(#…)` stays valid, `_` included so that two ids never share a clip.
+export function seatClipId(id) {
+  return `seat-clip-${String(id).replace(/[^A-Za-z0-9-]/gu, (c) => `_${c.codePointAt(0).toString(16)}_`)}`
 }
 
 // ─── AVO-132: effort folded into the single working glow ring ───────────
@@ -1630,14 +1634,15 @@ function AgentCharacter({ agent }) {
     && (appearance !== 'pixel' || pixelHasBackView(resolvePixelRole(id)))
   const session = state.session || null
 
-  // Name tag dimensions — memoized on `name`. estimateTextWidth runs a per-codepoint
-  // loop; AgentCharacter re-renders ~30fps while walking (setRenderPos) and `name`
-  // changes only on a locale switch, so without this memo the char-width loop ran on
-  // every walk frame for a result that is constant for the whole walk.
-  const { tagW, tagHalfW } = useMemo(() => {
-    const w = estimateTextWidth(name) + 16
-    return { tagW: w, tagHalfW: w / 2 }
-  }, [name])
+  // Label sizes — memoized: measuring runs on every ~30fps walk frame otherwise, and the inputs
+  // change only on a locale switch.
+  const { tagName, tagW, tagHalfW, badgeText, badgeW } = useMemo(() => {
+    const tagName = fitText(name, NAME_TAG_TEXT_MAX, measureName)
+    const tagW = measureName(tagName) + 16
+    const badgeText = session ? shortBranch(session) : null
+    const badgeW = badgeText ? Math.max(tagW, measureBadge(badgeText) + 10) : 0
+    return { tagName, tagW, tagHalfW: tagW / 2, badgeText, badgeW }
+  }, [name, session])
   const tagFill = state.status !== 'idle' ? (STATUS_COLORS[state.status] || color) : color
   const glowColor = STATUS_COLORS[state.status]
   // AVO-128: show the name only when the agent is doing something or is being inspected.
@@ -1734,7 +1739,7 @@ function AgentCharacter({ agent }) {
       {/* Phase-1 Pixel appearance swaps ONLY this decorative body; everything else in this
           actor group (rings, labels, badges, bubbles, input) is shared by both appearances. */}
       <CharacterBody appearance={appearance} charId={id} isMoving={isWalking} reducedMotion={reducedMotion}
-        seated={seated} seatClipId={`seat-clip-${id}`} behavior={state.behavior} status={state.status || 'idle'}
+        seated={seated} seatClipId={seatClipId(id)} behavior={state.behavior} status={state.status || 'idle'}
         facing={state.facing || 'down'} sideFacing={rememberSideFacing(sideFacingRef, state.facing)} walkStep={walkFrame}
         classic={(
           <CharacterPixelSprite
@@ -1790,14 +1795,15 @@ function AgentCharacter({ agent }) {
           labelScale 1 (office ≥ native) this is byte-identical to the prior `scale(1/1.35)`. */}
       <g transform={`scale(${1 / CHAR_SCALE})`}>
         <g transform={`translate(0, -48) scale(${labelScale})`}>
-          {/* Session branch badge — shown above name tag for worktree agents */}
+          {/* Session branch badge — above the name tag for worktree agents; at rest, with no name
+              to sit on, it takes the name's place. */}
           {session && (
-            <g transform="translate(0, -16)">
-              <rect x={-tagHalfW} y={-7} width={tagW} height={13} rx={6}
+            <g data-branch-badge="true" transform={`translate(0, ${showName ? -16 : 0})`}>
+              <rect x={-badgeW / 2} y={-7} width={badgeW} height={13} rx={6}
                 fill={color} opacity="0.7" />
               <text x={0} y={1} textAnchor="middle" dominantBaseline="middle"
                 fontSize="8" fontFamily="monospace" fill="white" opacity="0.95">
-                {session.slice(0, 16)}
+                {badgeText}
               </text>
             </g>
           )}
@@ -1808,7 +1814,8 @@ function AgentCharacter({ agent }) {
                 fill={tagFill} opacity="0.92" />
               <text x={0} y={1} textAnchor="middle" dominantBaseline="middle"
                 fontSize="12" fontFamily="monospace" fontWeight="bold" fill="white">
-                {name}
+                {tagName !== name && <title>{name}</title>}
+                {tagName}
               </text>
             </>
           )}

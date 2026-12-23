@@ -21,6 +21,10 @@ Improve the selected-agent inspector so it exposes the most useful live context 
 5. The "today done" value is derived from same-day completion activity already known to the client, scoped to the selected agent rather than the whole team.
 6. If mood or active workflow is unavailable, the inspector degrades gracefully by hiding that row or showing a safe fallback label rather than rendering broken text.
 7. Existing inspector content remains intact: status badge, current behavior, external task label, and recent activities still render as before.
+8. *(changed 2026-12-23: the line crossed a card held at an edge, and long text left the card)* The
+   dashed line starts on the card edge facing the agent and never crosses the card; a card that covers
+   any part of the agent has no line. The task line, history rows and detail values are cut by measured
+   width, with the full text in a tooltip.
 
 ## Non-goals
 

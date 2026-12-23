@@ -104,7 +104,7 @@ export function charName(charId) {
 const BRANCH_NAME_CAP = 16
 const BRANCH_TAIL = 6
 // Cut in the middle: long branches often differ only at the end. Counts code points.
-function shortBranch(branch) {
+export function shortBranch(branch) {
   const chars = Array.from(branch)
   if (chars.length <= BRANCH_NAME_CAP) return branch
   return `${chars.slice(0, BRANCH_NAME_CAP - 1 - BRANCH_TAIL).join('')}…${chars.slice(-BRANCH_TAIL).join('')}`
