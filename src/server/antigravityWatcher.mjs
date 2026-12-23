@@ -78,13 +78,15 @@ function decodeRecord(text) {
   return { timestamp, step: row.step_index, status: row.status, type: row.type, source: row.source, tools: row.tool_calls.map(({ name, args }) => ({ name, args })) }
 }
 
-function mapTool(record, activeFile) {
+// `routeFile` is the path from the project folder, with a leading slash: the folder rules need one
+// to match a top-level `tests/` or `docs/`, and a folder above the project must not decide.
+function mapTool(record, activeFile, routeFile) {
   const { name, args } = record
   if (name === 'run_command') return { role: isKnownTestCommand(args.CommandLine) ? 'qa' : 'ops', task: 'Bash', label: 'Run command', activeFile: null }
   if (name === 'view_file' || name === 'read_file') return { role: 'res', task: 'Read', label: 'Read file', activeFile: null }
   if (name === 'list_dir' || name === 'search') return { role: 'res', task: 'Read', label: name === 'search' ? 'Search files' : 'List files', activeFile: null }
   if (name === 'replace_file_content' || name === 'write_to_file' || name === 'write_file' || name === 'edit_file') {
-    return { role: safeRoleForFile(activeFile) || 'dev', task: name === 'edit_file' ? 'Edit' : 'Write', label: name === 'edit_file' ? 'Edit file' : 'Write file', activeFile }
+    return { role: safeRoleForFile(routeFile) || 'dev', task: name === 'edit_file' ? 'Edit' : 'Write', label: name === 'edit_file' ? 'Edit file' : 'Write file', activeFile }
   }
   if (name === 'invoke_subagent') return { role: 'dev', task: 'Task', label: 'Delegate work', activeFile: null }
   if (name === 'ask_question') return record.status === 'RUNNING'
@@ -318,6 +320,7 @@ export function startAntigravityWatcher({ projectRoot, statusDir, dataRoot, ...t
     const firstObservedAt = deps.now()
     let exactCwd = false
     let scopedFile = null
+    let routeFile = null
     let scopedWriteEvidence = false
     const scopedFiles = []
     let explicitForeign = false
@@ -356,10 +359,11 @@ export function startAntigravityWatcher({ projectRoot, statusDir, dataRoot, ...t
     if (['write_to_file', 'replace_file_content', 'write_file', 'edit_file'].includes(representative.name)) {
       const targets = scopedFiles.filter(({ tool }) => tool === representative).map(({ relativeFile }) => relativeFile)
       if (targets.length > 0 && targets.every((candidate) => candidate === targets[0])) {
+        routeFile = `/${targets[0]}`
         scopedFile = targets[0].length <= 200 && !/[\u0000-\u001f\u007f]/.test(targets[0]) ? targets[0] : null
       }
     }
-    const agent = mapTool({ ...decoded, ...representative }, ['write_to_file', 'replace_file_content', 'write_file', 'edit_file'].includes(representative.name) ? scopedFile : null)
+    const agent = mapTool({ ...decoded, ...representative }, ['write_to_file', 'replace_file_content', 'write_file', 'edit_file'].includes(representative.name) ? scopedFile : null, routeFile)
     if (representative.name === 'ask_question' && decoded.status !== 'RUNNING') agent.status = 'working'
     const eventKey = hash(`${entry.identity}\n${decoded.step}\n${decoded.timestamp}`)
     if (deps.now() - entry.lastPublishAt < 1_000) {

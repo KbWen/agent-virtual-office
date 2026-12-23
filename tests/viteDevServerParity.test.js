@@ -51,8 +51,9 @@ function mkdtempTracked(prefix) {
   return dir
 }
 
-async function bootDevServer(env = {}) {
-  const tempRoot = mkdtempTracked('avo-dev-parity-root-')
+async function bootDevServer(env = {}, folder = '') {
+  const tempRoot = join(mkdtempTracked('avo-dev-parity-root-'), folder)
+  mkdirSync(tempRoot, { recursive: true })
   writeFileSync(join(tempRoot, 'index.html'), '<!doctype html><html><body></body></html>')
   const tempStatus = mkdtempTracked('avo-dev-parity-status-')
   const savedEnv = {}
@@ -368,6 +369,24 @@ describe('F-5 status dir is watched at its top level only (never the whole tree 
 
     expect(afterNested, 'a nested status-named file must not push: the watcher is recursive').toBe(before)
     expect(aliveAfter, 'the stream must still push for a top-level file afterwards').toBe(true)
+  }, 45_000)
+})
+
+// ─── AVO-269: one file-to-role rule for every writer ────────────────────────
+
+describe('the file watcher fallback gives the Claude hook role for an edited file', () => {
+  it('a stylesheet edit lights up the designer, also when the project lies under a docs folder', async () => {
+    const { base, tempRoot } = await bootDevServer({}, join('docs', 'app'))
+    const file = join(tempRoot, 'theme.css')
+    writeFileSync(file, 'a {}\n')
+    await new Promise((r) => setTimeout(r, 200))
+    appendFileSync(file, 'b {}\n')
+    let roles
+    for (let i = 0; i < 60 && !roles?.length; i++) {
+      await new Promise((r) => setTimeout(r, 250))
+      roles = (await (await fetch(`${base}/api/status`)).json())?.agents?.map((a) => a.role)
+    }
+    expect(roles).toEqual(['designer'])
   }, 45_000)
 })
 

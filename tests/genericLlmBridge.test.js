@@ -191,6 +191,17 @@ describe('bridge posting, suppression and timers', () => {
     }
   })
 
+  it('a folder above the watched project does not decide the character', () => {
+    vi.useFakeTimers()
+    capture()
+    const project = path.join(base, 'docs', 'app')
+    bridge.onFileChange(path.join(project, 'theme.css'), 5174, 'generic', project)
+    bridge.onFileChange(path.join(project, 'tests', 'helpers.js'), 5174, 'generic', project)
+    vi.advanceTimersByTime(2000)
+    expect(agentsOf(sent.at(-1))).toEqual(['designer:working', 'qa:working'])
+    expect(JSON.parse(sent.at(-1).body).agents.map(a => a.label)).toEqual(['✏️ theme.css', '🧪 helpers.js'])
+  })
+
   it('does not let a stale delayed "done" wipe a newer edit', () => {
     vi.useFakeTimers()
     capture()
