@@ -517,7 +517,10 @@ describe('native Codex adapter file-contention and input safety', () => {
     const file = path.join(box.base, 'rollout.jsonl')
     fs.writeFileSync(file, usage + '\n')
     expect(nativeHook.readLatestCodexTokenUsage(file)).toMatchObject({ ctx: 5 })
-    expect(nativeHook.readLatestCodexTokenUsage(path.relative(process.cwd(), file))).toBeNull()
+    // From inside the folder, so that the name resolves; path.relative() stays absolute across Windows drives.
+    const cwd = process.cwd()
+    process.chdir(box.base)
+    try { expect(nativeHook.readLatestCodexTokenUsage(path.basename(file))).toBeNull() } finally { process.chdir(cwd) }
     // A double-slash prefix is how UNC and device paths start.
     expect(nativeHook.readLatestCodexTokenUsage(process.platform === 'win32' ? `\\\\?\\${file}` : `/${file}`)).toBeNull()
   })
