@@ -276,6 +276,9 @@ The `?agents=` URL param sets **names only**; `window.__office_config__` sets **
 changes who the existing characters *are*, not their pixel-art looks — custom sprite art (hats,
 outfits, per-agent accessories) is a separate, not-yet-built track (see `docs/SPRITE_REQUIREMENTS.md`).
 
+If both name the same role, the URL name wins and the config color still applies. A name longer than
+40 characters is cut with `…`.
+
 ---
 
 ## Diagnostics & soak testing
