@@ -12,8 +12,8 @@
   - Task Isolation: `.agentcortex/context/work/<worklog-key>.md`
   - Active Work Log Path: derive <worklog-key> from the raw branch name using filesystem-safe normalization before any gate checks.
   - Workflows & Policies: `.agent/workflows/*.md`, `.agent/rules/*.md`
-- **Last Updated**: 2026-12-23T11:37:47Z
-- **Update Sequence**: 175
+- **Last Updated**: 2026-12-23T16:44:04Z
+- **Update Sequence**: 176
 - **ADR Index**:
   - docs/adr/ADR-001-vnext-self-managed-architecture.md — vNext self-managed AI architecture
   - docs/adr/ADR-002-multi-worktree-session-design.md — multi-worktree session isolation design
@@ -28,6 +28,7 @@
   - docs/adr/ADR-011-signal-driven-planning-location.md — Accepted 2026-10-19: narrowly scoped real-planning location intent; applies_to: planningPod/store/movementSystem/AgentCharacter
   - .agentcortex/adr/ADR-001-vnext-self-managed-architecture.md — framework scaffold mirror of ADR-001
 - **Active Backlog**: `docs/specs/_product-backlog.md`
+  - **As of 2026-12-23 (v2.0.0)** the backlog file is the count of record: 28 open rows. AVO-222's measurement step is next and needs real sessions.
   - **As of 2026-12-22 (v1.8.0)** the backlog file is the count of record: 32 open rows after the v1.8.0 "who is waiting" wave (18 rows shipped, AVO-229 and AVO-203 closed, AVO-249 to 253 and 255 to 266 open from that day's reviews and end-to-end run; AVO-222's measurement step is next).
   - **As of 2026-12-22** (earlier that day): 26 open rows after the v1.7.5 hotfix of that day (23 after the tidy, plus AVO-234 to AVO-236 found while fixing AVO-232 and AVO-233; order of work and owner decisions are at the top of the file; delivered rows and the 2026-06-19 sections were rotated to `_shipped-log.md`). AVO-201 is In Progress (runtime merged behind `offHoursEnabled=false`, owner capture approval pending); AVO-222 (status from session logs) is the proposed next large item. The 2026-06-15 line below is history.
   - **As of 2026-06-15 cleanup** — **no-"Deferred" hygiene rule**: every item is DO / REFINE / CLOSE, never parked. **3 open on-mission items**: AVO-160 (sprite-asset pipeline, P3) · AVO-124 (sprite cosmetics, P3) · AVO-141 (comms rail optimization, P2). 54 Done/Shipped rows rotated to `_shipped-log.md` (AVO-101+ wave). **11 items Cancelled**: 7 off-mission per **ADR-006** (cost/observability/analytics out of scope) + AVO-142/144 (rejected by ADR-005/004) + AVO-112 (eureka cascade — honesty flaw: real eureka can't cluster in 10s) + AVO-137 (density-layer — glance-default already shipped, zen far-view not a target). Drift reconciled: AVO-147 stale-"In Progress"→Done, AVO-120 stale-"Pending"→Cancelled. The highest next-value work (sprite ART, dialogue/text 台詞文字) is intentionally **unticketed** until scoped — do not backfill busywork (REDUCE-not-add). Pre-AVO historical notes below retained for provenance only.
@@ -62,9 +63,12 @@
     - **Session closure** — final retro at `docs/reviews/2026-05-29-session-retro.md` (snapshot, not authoritative). 27 commits ahead of `origin/main`, 0 behind. `main` branch is the canonical state; `_product-backlog.md` lean (14 items: AVO-101..AVO-115 minus done + #20 deferred); `_shipped-log.md` holds 73 prior shipped rows; vitest 960/960; build 887ms clean. All work-log archives in place + INDEX.jsonl up to date. Push to origin pending human confirmation.
   - **Branch status**: All feature branches closed/merged. main is HEAD.
 - **Spec Index**:
-  - [office-runtime] docs/specs/who-is-waiting-wave.md [Shipped] [Updated: 2026-12-22] *(v1.8.0: stale blocked/awaiting cleared by the next prompt and at Stop (hook 1.2.0, helper-aware); `Name (branch)` everywhere; waiting agents first in the bar, clickable counted strip, tab-title count; first-run hint and hook-outdated notice from `/api/health`; `--help`/`--version`, safer uninstall, GitHub install form in every message; one shared status-file sweep; AC-17 watcher half withdrawn)*
+  - [ui-rendering] docs/specs/panel-accessibility.md [Shipped] [Updated: 2026-12-23]
+  - [office-runtime] docs/specs/overlay-error-containment.md [Shipped] [Updated: 2026-12-23]
+  - [office-runtime] docs/specs/custom-agent-profiles.md [Shipped] [Updated: 2026-12-23]
+  - [office-runtime] docs/specs/who-is-waiting-wave.md [Shipped] [Updated: 2026-12-23] *(v1.8.0: stale blocked/awaiting cleared by the next prompt and at Stop (hook 1.2.0, helper-aware); `Name (branch)` everywhere; waiting agents first in the bar, clickable counted strip, tab-title count; first-run hint and hook-outdated notice from `/api/health`; `--help`/`--version`, safer uninstall, GitHub install form in every message; one shared status-file sweep; AC-17 watcher half withdrawn)*
   - [hook-integration] docs/specs/codex-token-meter.md [Shipped] [Updated: 2026-12-16] *(v1.7.4: native Codex sessions show the token meter; ctx = last_token_usage.input_tokens (cached input is a subset, never added again), post-compaction total - output; same progressive tail as the Claude hook; persists only ctx/out integers + model id; live run with Codex invoking the hook not done, replay evidence by owner decision)*
-  - [hook-integration] docs/specs/desktop-worktree-launch-identity.md [Shipped] [Updated: 2026-12-16] *(each Claude desktop worktree session records its checkout once on its first event (office-session-launch/<owner hash>.json) and keeps its own status file; ADR-002 amendment (2); unreadable record -> event skipped, never the main file)*
+  - [hook-integration] docs/specs/desktop-worktree-launch-identity.md [Shipped] [Updated: 2026-12-23] *(each Claude desktop worktree session records its checkout once on its first event (office-session-launch/<owner hash>.json) and keeps its own status file; ADR-002 amendment (2); unreadable record -> event skipped, never the main file)*
   - [hook-integration] docs/specs/worktree-identity-and-token-continuity.md [Shipped] [Updated: 2026-12-16] *(v1.7.3: server same-repository worktree matching (ADR-002 amendment), token tail widening and same-session token/effort carry; hook-side desktop worktree identity withdrawn under the 2-strike rule and deferred)*
   - [ui-rendering] docs/specs/avo-207-pixel-walk-cycles.md [Shipped] [Updated: 2026-11-14] *(AVO-207 increments 1-2; increment 2: all eight roles walk -- Arch/Dev single-frame cycles (+ near/far tone fixes), PM/QA/Ops/Designer/Gate from 2x2 walk sheets uniformly scaled to master height; vertical walking reuses the side cycle; halo rule. Increment 1: Pixel walk cycle for Res (right frames, mirrored left, front master for up/down + reduced motion) and the raw-frame derivation recipe scripts/pixel_walk_derive.py; other roles join as data after review)*
   - [ui-rendering] docs/specs/phased-pixel-character-refresh.md [Shipped] [Updated: 2026-11-09] *(AVO-160 [chair back 2026-11-09]: optional Classic/Pixel appearance — 8 masters, atomic preload, seated back view while working, honesty-gated signature poses, visitor routes on shared navigation; gait frames continue in AVO-207)*
@@ -87,9 +91,6 @@
   - [hook-io] docs/specs/hook-status-write-lock.md [Shipped]  *(#20 / hardening-wave H3 — bounded-wait RMW lock; multi-process proof)*
   - [office-runtime] docs/specs/structured-error-reasons.md [Shipped]  *(AVO-148 / hardening-wave H5 — event-driven permission-denied / api-rate-limit / api-auth-failed)*
   - [ci-infra] docs/specs/npm-pack-install-smoke.md [Shipped]  *(AVO-151 / stability-wave W3 — pack→install→setup/hook/boot smoke gate)*
-  - [ci-infra] docs/specs/transport-spine-e2e.md [Shipped]  *(AVO-150 / stability-wave W2 — 19-case real-server API e2e; HOME-override isolation)*
-  - [game-feel] docs/specs/cozy-micro-interactions.md [Shipped]  *(AVO-125 / chill-fun wave — night desk-lamp halos beneath the status layer; status-tinted monitor glow DROPPED on honesty (desk-fixed glow vs walking agents))*
-  - [game-feel] docs/specs/ambient-soundscape.md [Shipped]  *(AVO-122 / chill-fun wave — off-by-default 0-KB procedural Web Audio; clatter∝teamPulse (silent@0) + double-gated rain; coffee gurgle DROPPED on honesty (tea-break is a clock event))*
   - When reading specs: only open files tagged with the current task's module.
   - Older `[Shipped]` index lines are in `## Spec Index Archive` at the bottom of this file. Spec bodies stay in `docs/specs/` — only index lines rotate.
 - **Canonical Commands**:
@@ -149,7 +150,7 @@
 > changing ANY of these, verify by `getBoundingClientRect`/computed-font measurement across window
 > sizes AND get OWNER VISUAL CONFIRMATION. Never claim a visual change "works" from code/tests alone.
 
-- **Office viewBox `0 0 800 560` + width-fill layer** (`PixelOffice.jsx` svgElement: `aspect-ratio:800/560`, center, clip) — the responsive proportion. Owner requires fill-width, no L/R whitespace, no crop of agents. Changing risks re-breaking proportions.
+- **Office viewBox `0 0 800 560` + fit layer** (`PixelOffice.jsx` svgElement: `preserveAspectRatio="xMidYMid meet"`) — the responsive proportion. The whole room stays visible and is never cropped, so a wide pane has space at the sides (owner, 2026-12-23, AVO-267; replaces the earlier fill-width rule). Changing risks re-breaking proportions.
 - **`movementSystem.js` agent coordinates / HOME_POSITIONS / MEETING_CHAIRS / event gather spots** (`officeLife.js` EVENT_HANDLERS) — hardcoded. Tight gather spots caused an all-agent pile-up (sprites stack → SVG occlusion hides the lower one). NOW the store (`setMultipleAgentGroupEvents`/`setAgentGroupEvent`) runs every `groupTarget` through `clampToFloor` + `avoidOverlap` (≥`MIN_AGENT_DIST`) so participants can't stack — guarded by `tests/agentSeparationInvariants.test.js`. Keep that deconfliction; don't bypass it by writing `groupTarget`/`position` directly elsewhere. NOTE: there is still NO per-frame separation in free movement (agents pass through each other in transit — AVO-144).
 - **`LABEL_SCALE_MAX = 1.5`** (`AgentCharacter.jsx`) — POINT-2-tuned so active name tags don't collide. Raising it improves small-dock readability but risks label collision — owner's call, verify collisions by measuring label rects at a small window.
 - **`officeLife.js` event cadence** — real-seed triggers are GLOBAL-cooldown-gated to stay rare (calm-tech); do NOT seed all-gather events (e.g. `standup`) off frequent signals (SubagentStart) — that froze the office in perpetual gathering.
@@ -157,6 +158,10 @@
 - **Verification reality**: behavioral correctness = the **test suite** (vitest = real modules, no dup). Pixel/visual correctness = **owner only**. `preview_screenshot` must NOT be relied on (hangs).
 
 ## Ship History
+
+### Ship-claude-affectionate-mendel-j4ftxa-2026-12-23
+- Shipped: v2.0.0. The office is private by default (`--host` opens it), and what it shows is what the agents really do; all 72 review IDs of #289 are tracked; what is left is in the backlog (AVO-222, 270, 274).
+- Ref: docs/reviews/2026-12-23-remediation-tracker.md (pull requests, evidence, what was not verified)
 
 ### Ship-chore-upgrade-agentic-os-v1.9.1-2026-12-23
 - Shipped: governance brain Agentic OS v1.8.39 -> v1.9.1 (0cf78ed); framework files only, retired skill verification-before-completion removed.
@@ -197,12 +202,11 @@
 - Release cut: v1.7.1 packages #274 (every Pixel role walks), #276 (AVO-208/209/210/212/213 settings, storage, list-view and inspector focus fixes) plus housekeeping #271/#272/#275. Three version fields agree; CHANGELOG under-sells (housekeeping separated).
 - Verification: build + bundle budget, pack smoke, vitest and validate before cut; annotated tag + GitHub Release made after the squash merge. No npm publication.
 
-### Ship-claude-project-sorting-optimization-e0f24e-2026-11-22
-- Quick-win shipped (PR #276): top-ranked P2 review findings AVO-208 (gear toggle + focus), AVO-209 (settings menu bounded and scrollable in short windows, above the Activity Feed), AVO-210 (office loads when localStorage throws; safeStorage helper), AVO-212 (worktree agents and their blockers in list view), AVO-213 (inspector dialog focus path). Implemented by 4 parallel Sonnet subagents in isolated worktrees, merged and reviewed here.
-- Tests: focused 63/63; full 3132 PASS / 5 fail (watcher + codex hook load flakes pass alone 59/59; Windows tar test pre-existing); build + budget PASS (+1.37%); independent review: 2 minor findings fixed (444e15f); headless Chrome checks per item.
-
 ## Spec Index Archive
 
+  - [game-feel] docs/specs/ambient-soundscape.md [Shipped]  *(AVO-122 / chill-fun wave — off-by-default 0-KB procedural Web Audio; clatter∝teamPulse (silent@0) + double-gated rain; coffee gurgle DROPPED on honesty (tea-break is a clock event))*
+  - [game-feel] docs/specs/cozy-micro-interactions.md [Shipped]  *(AVO-125 / chill-fun wave — night desk-lamp halos beneath the status layer; status-tinted monitor glow DROPPED on honesty (desk-fixed glow vs walking agents))*
+  - [ci-infra] docs/specs/transport-spine-e2e.md [Shipped]  *(AVO-150 / stability-wave W2 — 19-case real-server API e2e; HOME-override isolation)*
   - [ui-rendering] docs/specs/dialogue-interaction-layer.md [Shipped]  *(dialogue layer — ADR-007 channel separation + open-ended content + honesty gate; S1/S1b reduction commits, S2–5 killable hypotheses; red-team + expert/PM hardened; Wave B shipped 2026-10-01)*
   - [ui-rendering] docs/specs/character-roster-lore.md [Shipped]  *(character roster lore & interconnected storylines + automated visual preview asset)*
   - [ui-rendering] docs/specs/calm-stationery-palette.md [Shipped]  *(warm-oak floor/walls + paper inspector with role-tint header, owner-chosen from rendered candidates; all shell/sign/card colours are tokens in `src/systems/officePalette.js` with enforced legibility rules R1–R5)*

@@ -5,3 +5,7 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    ignore:
+      # CI tests Node 22 and 24. A new major version is a decision, not a weekly update.
+      - dependency-name: node
+        update-types: ["version-update:semver-major"]

@@ -1,6 +1,6 @@
 ---
 title: Custom agent names and colors
-status: draft
+status: shipped
 created: 2026-12-23
 primary_files: [src/systems/store.js]
 test_file: tests/customProfiles.test.js
