@@ -353,6 +353,7 @@
     "close": "Close inspector"
   },
   "settings": {
+    "langNotSaved": "Only this browser changed language. Hook messages keep theirs.",
     "weather": "Weather animations",
     "lighting": "Time-of-day lighting",
     "soundscape": "Ambient soundscape",
