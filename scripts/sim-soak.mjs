@@ -24,14 +24,14 @@
  */
 import { chromium } from 'playwright'
 import { spawn } from 'node:child_process'
-import { existsSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs'
-import os from 'node:os'
+import { existsSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { evaluateSoak } from './soakInvariants.mjs'
 import { assessSoakCoverage } from './soakCoverage.mjs'
 import { formatTargetIdentityError, inspectAvoViteTarget } from './soakTarget.mjs'
 import { assessHermeticity, probeHermeticity, formatHermeticity } from './soakHermeticity.mjs'
+import { createIsolatedServerEnv, resolvePort } from './isolatedServerEnv.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(__dirname, '..')
@@ -45,23 +45,6 @@ function failEarly(message) {
   console.error(`sim-soak ERROR: ${message}`)
   process.exit(1)
 }
-
-function parsePortEnv(name, value) {
-  if (!/^\d+$/.test(value || '')) throw new Error(`${name} must be an integer port in 1..65535`)
-  const port = Number(value)
-  if (!Number.isInteger(port) || port < 1 || port > 65535) {
-    throw new Error(`${name} must be an integer port in 1..65535`)
-  }
-  return port
-}
-
-const PORT = (() => {
-  try {
-    return parsePortEnv('SOAK_PORT', process.env.SOAK_PORT || '5198')
-  } catch (err) {
-    failEarly(err.message)
-  }
-})()
 
 if (!Number.isFinite(MINUTES) || MINUTES <= 0) {
   failEarly('--minutes must be a finite number greater than 0')
@@ -85,7 +68,7 @@ let baseUrl = explicitBaseUrl
 let targetIdentity = null
 let serverProc = null
 let serverExit = null
-let soakStatusDir = null
+let isolated = null
 let hermeticity = null
 if (!baseUrl && !FORCE_SPAWN) {
   const defaultUrl = 'http://localhost:5173'
@@ -100,30 +83,24 @@ if (!baseUrl) {
     console.error('sim-soak ERROR: Vite binary not found. Run `npm ci` first.')
     process.exit(1)
   }
-  // Point the spawned server at a fresh EMPTY status directory. Without this the dev server
-  // reads ~/.claude, where the operator's own live hook traffic lands every few seconds — the
-  // soak was measuring that traffic as well as the office, and could report violations an
-  // unrelated editing session caused. staged-capture.mjs has isolated itself this way already.
-  soakStatusDir = mkdtempSync(path.join(os.tmpdir(), 'avo-soak-status-'))
+  // A throwaway HOME and status dir, observers off. Without this the soak also measures the
+  // operator's own hook traffic and project edits, and can report violations they caused.
+  const port = await resolvePort(process.env.SOAK_PORT, 'SOAK_PORT').catch(err => failEarly(err.message))
+  isolated = createIsolatedServerEnv()
   serverProc = spawn(
     process.execPath,
-    [viteBin, '--host', '127.0.0.1', '--port', String(PORT), '--strictPort'],
+    [viteBin, '--host', '127.0.0.1', '--port', String(port), '--strictPort'],
     {
       cwd: ROOT,
       stdio: ['ignore', 'pipe', 'pipe'],
       detached: process.platform !== 'win32',
-      // BOTH are needed. OFFICE_STATUS_DIR silences the operator's hook traffic; the file-watcher
-      // fallback would otherwise keep manufacturing status from edits to the project itself and
-      // write it into this very directory, so a soak run beside any editing session is still
-      // reading its own operator back. (The flag is inert until the vite.config.mjs change that
-      // honours it lands; setting it here is forward-compatible and never harmful.)
-      env: { ...process.env, OFFICE_STATUS_DIR: soakStatusDir, OFFICE_DISABLE_FILE_WATCHER: '1' },
+      env: isolated.env,
     }
   )
   serverProc.stdout.on('error', () => {})
   serverProc.stderr.on('error', () => {})
   serverProc.once('close', (code, signal) => { serverExit = { code, signal } })
-  baseUrl = `http://localhost:${PORT}`
+  baseUrl = `http://localhost:${port}`
   const deadline = Date.now() + 30000
   while (Date.now() < deadline && !(await urlUp(baseUrl + '/'))) {
     if (serverExit) {
@@ -170,8 +147,7 @@ async function cleanup() {
   await stopServerProcessTree()
   try { serverProc?.stdout?.destroy() } catch {}
   try { serverProc?.stderr?.destroy() } catch {}
-  // Only ever the mkdtemp directory this process created, never an operator-supplied path.
-  if (soakStatusDir) { try { rmSync(soakStatusDir, { recursive: true, force: true }) } catch {} }
+  isolated?.cleanup()
   })()
   return cleanupPromise
 }

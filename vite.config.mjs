@@ -215,16 +215,17 @@ function officeStatusPlugin() {
     name: 'office-status-api',
     closeBundle() { stopAntigravity() },
     configureServer(server) {
-      const observer = startAntigravityWatcher({ projectRoot: PROJECT_ROOT, statusDir: STATUS_DIR })
+      let observer = null
       stopAntigravity = () => {
-        observer.stop()
+        observer?.stop()
         process.off('SIGTERM', stopAntigravity)
         process.off('exit', stopAntigravity)
       }
       server.httpServer?.once('close', stopAntigravity)
-      // Only a listening server sweeps: test runners run configureServer without ever
-      // listening, and must not delete files from the developer's status dir.
+      // Only a listening server observes or sweeps: test runners run configureServer without ever
+      // listening, and must not read, write or delete in the developer's home.
       server.httpServer?.once('listening', () => {
+        observer = startAntigravityWatcher({ projectRoot: PROJECT_ROOT, statusDir: STATUS_DIR })
         server.httpServer.once('close', startStatusSweep(STATUS_DIR))
       })
       process.once('SIGTERM', stopAntigravity)
@@ -422,15 +423,17 @@ function officeStatusPlugin() {
       // 'rename' and a rewrite as 'change'. All three need an immediate SSE push — otherwise
       // the browser waits for the next poll — so the event type is not inspected.
       let statusDirWatcher = null
-      try {
-        if (!fs.existsSync(watchDir)) fs.mkdirSync(watchDir, { recursive: true })
-        statusDirWatcher = fs.watch(watchDir, { persistent: false }, (_event, filename) => {
-          if (filename) onWatchChange(String(filename))
-        })
-        // An unhandled 'error' event (the dir removed while watched, EPERM on Windows) would
-        // crash the whole dev process; losing the push only falls back to the browser's poll.
-        statusDirWatcher.on('error', () => {})
-      } catch {}
+      server.httpServer?.once('listening', () => {
+        try {
+          if (!fs.existsSync(watchDir)) fs.mkdirSync(watchDir, { recursive: true })
+          statusDirWatcher = fs.watch(watchDir, { persistent: false }, (_event, filename) => {
+            if (filename) onWatchChange(String(filename))
+          })
+          // An unhandled 'error' event (the dir removed while watched, EPERM on Windows) would
+          // crash the whole dev process; losing the push only falls back to the browser's poll.
+          statusDirWatcher.on('error', () => {})
+        } catch {} // no watch means no push; the browser's poll still delivers status
+      })
       server.httpServer?.on('close', () => {
         try { statusDirWatcher?.close() } catch {}
         clearTimeout(watchDebounce)
@@ -862,14 +865,22 @@ function fileWatcherFallbackPlugin() {
         const role = fileToRole(file)
         writeStatus(role, file)
       }
-      server.watcher.on('change', onFallbackChange)
-      server.httpServer?.on('close', () => server.watcher.off('change', onFallbackChange))
+      // Listening only: `vitest --watch` also reports project edits, and must not publish them.
+      server.httpServer?.once('listening', () => {
+        server.watcher.on('change', onFallbackChange)
+        server.httpServer.once('close', () => server.watcher.off('change', onFallbackChange))
+      })
     }
   }
 }
 
 export default defineConfig({
   plugins: [react(), tailwindcss(), officeStatusPlugin(), fileWatcherFallbackPlugin()],
+  // Vitest only. Nested checkouts would run another branch's tests as ours. The first two repeat
+  // Vitest's defaults, which `exclude` replaces; importing them would make vitest a runtime need.
+  test: {
+    exclude: ['**/node_modules/**', '**/.git/**', '**/.claude/worktrees/**', '**/.worktrees/**'],
+  },
   server: {
     strictPort: true,
     // Vite registers its own permissive-loopback CORS middleware BEFORE plugin middlewares,
