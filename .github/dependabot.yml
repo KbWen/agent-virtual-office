@@ -1,0 +1,7 @@
+# The Docker base image is pinned by digest (see Dockerfile). This keeps the pin fresh.
+version: 2
+updates:
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly

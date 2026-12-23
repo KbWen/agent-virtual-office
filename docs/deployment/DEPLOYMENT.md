@@ -104,6 +104,10 @@ journalctl -u office.service -f      # tail logs
 A multi-stage `Dockerfile` exists at the repository root (builds `dist/`,
 then ships a minimal runtime image). A `docker-compose.yml` is also provided.
 
+The Node base image is pinned by digest, so the same commit always builds from the same image.
+Dependabot proposes the newer digest once a week. In a fork without Dependabot, refresh it with
+`docker buildx imagetools inspect node:22-alpine`.
+
 ```bash
 docker build -t agent-virtual-office .
 # Run from the project you want to watch (see "Which project the container watches").
