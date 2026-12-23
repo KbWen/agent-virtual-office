@@ -330,8 +330,24 @@ const CODEX_EVENTS = ['UserPromptSubmit', 'PreToolUse', 'PermissionRequest', 'Po
 const CODEX_HOOK_TIMEOUT_SECONDS = 2
 const CLAUDE_EVENTS = ['PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'SubagentStart', 'SubagentStop', 'UserPromptSubmit', 'Stop', 'PermissionDenied', 'StopFailure', 'PermissionRequest', 'SessionEnd']
 
+// Ordinary paths keep the earlier `node "<path>"` bytes. A path the shell would rewrite inside double
+// quotes is single-quoted instead. On Windows the hook may run in Git Bash or PowerShell: single
+// quotes are literal in both, but the two escape an apostrophe differently, so that case stays as is.
+function claudeHookCommand(hookDest) {
+  if (process.platform === 'win32') {
+    const scriptPath = hookDest.replace(/\\/g, '/')
+    return /[$`]/.test(scriptPath) && !scriptPath.includes("'")
+      ? `node ${shellQuotePowerShell(scriptPath)}`
+      : `node "${scriptPath}"`
+  }
+  // A backslash is part of a POSIX file name, so it must not be turned into a separator.
+  return /["$`\\]/.test(hookDest) ? `node ${shellQuotePosix(hookDest)}` : `node "${hookDest}"`
+}
+
+// Also matches what earlier versions registered, so setup upgrades it and uninstall removes it.
 function exactClaudeCommand(command, hookDest) {
   if (typeof command !== 'string') return false
+  if (command === claudeHookCommand(hookDest)) return true
   const normalized = command.replace(/\\/g, '/')
   const normalizedPath = hookDest.replace(/\\/g, '/')
   const current = `node "${normalizedPath}"`
@@ -1151,8 +1167,7 @@ if (command === 'setup') {
   }
 
   // Build hook command (node works on all platforms, no jq/bash dependency)
-  const hookCmd = `node "${hookDest.replace(/\\/g, '/')}"`
-  const hookEntry = { type: 'command', command: hookCmd }
+  const hookEntry = { type: 'command', command: claudeHookCommand(hookDest) }
 
   // Add hooks for all relevant events
   // Register only lifecycle events that can support an honest office state.
@@ -1167,7 +1182,8 @@ if (command === 'setup') {
       const retained = group.hooks.filter(hook => !(isPlainObject(hook) && hook.type === 'command' && exactClaudeCommand(hook.command, hookDest)))
       const hadOwned = retained.length !== group.hooks.length
       if (hadOwned && !inserted) { retained.push(hookEntry); inserted = true }
-      if (retained.length) merged.push(retained.length === group.hooks.length ? group : { ...group, hooks: retained })
+      // Not a length check: swapping one owned hook for the new entry leaves the length unchanged.
+      if (retained.length) merged.push(hadOwned ? { ...group, hooks: retained } : group)
     }
     if (!inserted) merged.push({ hooks: [hookEntry] })
     settings.hooks[event] = merged
