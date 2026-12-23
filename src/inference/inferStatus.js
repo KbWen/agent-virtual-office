@@ -15,7 +15,7 @@ import { routeExternalAgents, distributeFallbackCount, routeTaskToAgent } from '
 import { pushEventBatch, setMoodOverride, resetMood } from '../systems/moodEngine.js'
 import { VALID_ROLES, VALID_STATUSES, VALID_MOODS, EFFORT_LEVELS, STATUS_POLL_INTERVAL } from '../systems/constants.js'
 import { sanitizeCarryFields } from '../utils/statusFields.js'
-import { sanitizeObservedActivity } from '../utils/statusContract.mjs'
+import { sanitizeActiveFileKey, sanitizeObservedActivity } from '../utils/statusContract.mjs'
 
 // Only this module's actual same-origin API callbacks can mint this capability.
 // It is deliberately not represented by a payload field or source string.
@@ -84,7 +84,7 @@ function sanitizeRoleId(role) {
   return `${slug.slice(0, SLUG_CAP)}~${base}`
 }
 
-function sanitizeAgent(a) {
+function sanitizeAgent(a, fromApi = false) {
   if (!a || typeof a !== 'object') return null
   const role = sanitizeRoleId(a.role)
   if (!role || !VALID_STATUSES.includes(a.status)) return null
@@ -95,7 +95,9 @@ function sanitizeAgent(a) {
   // AVO-146: iterate AGENT_CARRY_FIELDS via sanitizeCarryFields — semantics identical to the
   // prior inline logic (capStr for task/label/hint/activeFile; enum-validate for reasonCode).
   const carry = sanitizeCarryFields(a)
-  return { role, status: a.status, session, ...carry }
+  // Only the same-origin API can vouch for a file key; other channels compare full paths.
+  const activeFileKey = fromApi ? sanitizeActiveFileKey(a.activeFileKey) : null
+  return { role, status: a.status, session, ...carry, ...(activeFileKey ? { activeFileKey } : {}) }
 }
 
 // AVO-108: validate a token-usage object from any channel. Returns {ctx,out,model} with
@@ -143,7 +145,7 @@ export function normalizeStatusMessage(raw, transportContext = null) {
     const seenRoles = new Set()
     if (Array.isArray(raw.agents)) {
       for (const rawAgent of raw.agents.slice(0, AGENT_CAP)) {
-        const agent = sanitizeAgent(rawAgent)
+        const agent = sanitizeAgent(rawAgent, transportContext?.[API_TRANSPORT] === true)
         if (!agent || seenRoles.has(agent.role)) continue
         seenRoles.add(agent.role)
         agents.push(agent)
