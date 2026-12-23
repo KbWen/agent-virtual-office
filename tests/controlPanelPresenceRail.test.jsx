@@ -78,6 +78,7 @@ async function renderControlPanelWithMockStore(overrides = {}) {
     setLocale: () => {},
     availableLocales: () => ['en', 'zh-TW'],
     useLocale: () => 'en',
+    useLangSaveFailed: () => false,
     eventName: (id) => id,
   }))
   vi.doMock('../src/i18n.js', () => ({
@@ -88,6 +89,7 @@ async function renderControlPanelWithMockStore(overrides = {}) {
     setLocale: () => {},
     availableLocales: () => ['en', 'zh-TW'],
     useLocale: () => 'en',
+    useLangSaveFailed: () => false,
     eventName: (id) => id,
   }))
 

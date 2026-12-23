@@ -233,12 +233,20 @@ export function pruneRecentPicks(agentId) { _recentPicks.delete(agentId) }
 // rhythm resumes within seconds of the answer; the status change itself is applied at once.
 export const WAITING_RECHECK_MS = 8000
 
+// Pools whose lines claim work or its outcome. An idle agent gets 'thinking' lines instead, so it
+// speaks as often without claiming anything (AC-S1c).
+const WORK_CLAIM_POOLS = new Set(['typing', 'done', 'gate-verify'])
+
 export function getNextBehavior(agentId, status = 'idle', hour = new Date().getHours(), mood = 'normal', teamPulse = 0, outTripCount = 0) {
   // An agent stopped at a permission prompt keeps the waiting behaviour `decideBehavior` gave it.
   // With no entry in `statusOverrides` it used to fall through to the ambient weights: it walked
   // off to pass a document and came back "typing" while the prompt was still open.
   if (status === 'awaiting-approval') {
     return { behaviorId: 'await-approval', expression: 'normal', bubble: null, duration: WAITING_RECHECK_MS, category: 'work' }
+  }
+  // Plan mode likewise keeps the pose the status update gave it (ADR-011 R1).
+  if (status === 'planning') {
+    return { behaviorId: 'gantt-chart', expression: 'focused', bubble: null, duration: WAITING_RECHECK_MS, category: 'work' }
   }
   // Start with status-based weights, then apply hour modifiers
   let weights = { ...(statusOverrides[status] || baseWeights) }
@@ -285,6 +293,8 @@ export function getNextBehavior(agentId, status = 'idle', hour = new Date().getH
   // AC-S1a: use per-agent ring buffer for anti-repeat
   const recent = getRecentPicks(agentId)
 
+  const msgs = status === 'idle' && WORK_CLAIM_POOLS.has(behavior.msgs) ? 'thinking' : behavior.msgs
+
   // Mood-specific messages get first priority
   let message = null
   const moodBubble = MOOD_BUBBLE[mood]
@@ -298,9 +308,9 @@ export function getNextBehavior(agentId, status = 'idle', hour = new Date().getH
     if (statusBubble && rng() < statusBubble.chance) {
       message = rng() < 0.6
         ? pickMessage(statusBubble.pool, recent)
-        : pickMessage(behavior.msgs, recent)
+        : pickMessage(msgs, recent)
     } else {
-      message = rng() < 0.5 ? pickMessage(behavior.msgs, recent) : null
+      message = rng() < 0.5 ? pickMessage(msgs, recent) : null
     }
   }
 

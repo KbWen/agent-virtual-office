@@ -20,11 +20,11 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { OBSERVED_ACTIVITY_TTL_MS } from '../utils/statusContract.mjs'
+import { OBSERVED_ACTIVITY_TTL_MS, VALID_ROLES as ROLE_IDS } from '../utils/statusContract.mjs'
 
 const STATUS_FILE_RE = /^office-status(-[^.]+)?\.json$/
 const isWin = process.platform === 'win32'
-const VALID_ROLES = new Set(['pm', 'arch', 'dev', 'qa', 'ops', 'res', 'gate', 'designer'])
+const VALID_ROLES = new Set(ROLE_IDS)
 const VALID_SOURCE_STATUSES = new Set(['idle', 'working', 'thinking', 'blocked', 'done', 'planning', 'awaiting-approval'])
 
 // Shared TTL constants — keep in sync between scanAndMerge and getSessionStats.
@@ -94,7 +94,7 @@ export function gitCommonDirOf(dir, now = Date.now()) {
 // Producers can stamp either the launch directory or its physical path. Resolve
 // only the configured project, never a path supplied by another session. A linked
 // worktree (or the main checkout) of the project's repository also matches.
-function projectMatcher(projectRoot) {
+export function projectMatcher(projectRoot) {
   const logical = path.resolve(projectRoot)
   let physical = logical
   try { physical = fs.realpathSync.native(logical) } catch { /* Keep literal matching for unavailable roots. */ }
@@ -289,6 +289,31 @@ function readSessionFileCached(fullPath) {
 }
 
 /**
+ * Newest `_seq` of this project's slugged session files (0 = none). A watcher file written
+ * before that session reaches STALE_MS was hidden by it, and must not surface afterwards
+ * (AVO-250). Only files changed within 2 x STALE_MS can matter: an older session expired
+ * before any watcher file that is still fresh was written.
+ */
+export function latestHookSeq(dir, matchesProject, now = Date.now()) {
+  let files
+  try { files = fs.readdirSync(dir) } catch { return 0 }  // no status dir: no sessions
+  let latest = 0
+  for (const file of files) {
+    if (file === 'office-status.json' || !STATUS_FILE_RE.test(file)) continue
+    try {
+      const fullPath = path.join(dir, file)
+      const stat = fs.statSync(fullPath)
+      if (!stat.isFile() || now - stat.mtimeMs > 2 * STALE_MS) continue  // reading a pipe would never return
+      const data = JSON.parse(fs.readFileSync(fullPath, 'utf-8'))
+      if (data.source === 'file-watcher' || !data._cwd || !matchesProject(data._cwd)) continue
+      const seq = parseInt(data._seq, 10)
+      if (seq > latest && seq <= now + FUTURE_MS) latest = seq
+    } catch { /* vanished or half-written: the live pass skips it too */ }
+  }
+  return latest
+}
+
+/**
  * Scan, dedup, and merge all active session files.
  *
  * @param {string} dir         - Directory to scan (usually ~/.claude/)
@@ -339,6 +364,14 @@ export function scanAndMerge(dir, projectRoot) {
   if (sessions.length === 0) {
     fromFallback = true
     scanDir(false)
+    // The strict pass is empty, so any session of this project has expired by now.
+    if (sessions.some(s => s.data.source === 'file-watcher')) {
+      const hookSeq = latestHookSeq(dir, matchesProject, now)
+      if (hookSeq) {
+        const hidden = s => s.data.source === 'file-watcher' && parseInt(s.data._seq, 10) <= hookSeq + STALE_MS
+        for (let i = sessions.length - 1; i >= 0; i--) if (hidden(sessions[i])) sessions.splice(i, 1)
+      }
+    }
   }
 
   if (sessions.length === 0) return null
@@ -375,14 +408,25 @@ export function scanAndMerge(dir, projectRoot) {
   if (sessions.length === 1) {
     merged = { ...sessions[0].data }
     delete merged._cwd
+    // parentId is server-owned (multi-session only); never take it from a session file.
+    if (Array.isArray(merged.helpers)) {
+      merged.helpers = merged.helpers.map(h => {
+        if (!h || typeof h !== 'object') return h
+        const helper = { ...h }
+        delete helper.parentId
+        return helper
+      })
+    }
   } else {
     const LIVE_STATUSES = new Set(['blocked', 'awaiting-approval', 'working', 'planning'])
     const PRI = { blocked: 0, 'awaiting-approval': 1, working: 2, planning: 3, done: 4 }
     const allAgents = []
     let workflow = null
     for (const { slug, data } of sessions) {
-      // Pick the single most urgent agent from this session.
-      // Role is the tiebreaker so the sort is stable across calls (C1).
+      // Pick the single most urgent agent from this session. Between equally urgent ones the
+      // role that leads helpers wins, so they keep a lead on screen; then role, so the sort is
+      // stable across calls (C1).
+      const leads = new Set((Array.isArray(data.helpers) ? data.helpers : []).map(h => h?.parentRole))
       // `agents` is only validated to be JSON-parseable upstream, never schema-checked, so a
       // corrupt / old-hook-version / foreign-tool file can carry a truthy NON-ARRAY value
       // (string/number/object). `(data.agents || [])` let that through to `.filter` and threw
@@ -392,7 +436,7 @@ export function scanAndMerge(dir, projectRoot) {
         .filter(a => a && typeof a === 'object' && hasValidBaseRole(a.role) && typeof a.status === 'string' && Object.prototype.hasOwnProperty.call(PRI, a.status))
         .sort((a, b) => {
           const pd = (PRI[a.status] ?? 9) - (PRI[b.status] ?? 9)
-          return pd !== 0 ? pd : (a.role < b.role ? -1 : a.role > b.role ? 1 : 0)
+          return pd || leads.has(b.role) - leads.has(a.role) || (a.role < b.role ? -1 : a.role > b.role ? 1 : 0)
         })[0]
       if (pick && typeof pick.role === 'string') {
         // Terminal 'done' representatives render only for DONE_RENDER_MS (a brief "just
@@ -455,18 +499,19 @@ export function scanAndMerge(dir, projectRoot) {
     // AVO-helpers: concatenate helpers from all RECENT ACTIVE sessions, filter to well-formed
     // entries, de-dupe by id, and cap at 64. helpers are hook-produced (not POST-settable);
     // no restriction to activeSlugs — helpers may be emitted by any non-stale session.
-    const VALID_PARENT_ROLES = new Set(['pm','arch','dev','qa','ops','res','gate','designer'])
     const seenHelperIds = new Set()
     const allHelpers = []
-    for (const { data } of sessions) {
+    for (const { slug, data } of sessions) {
       if (!Array.isArray(data.helpers)) continue
       for (const h of data.helpers) {
         if (!h || typeof h !== 'object') continue
         if (typeof h.id !== 'string' || !h.id) continue
-        if (typeof h.parentRole !== 'string' || !VALID_PARENT_ROLES.has(h.parentRole)) continue
+        if (typeof h.parentRole !== 'string' || !VALID_ROLES.has(h.parentRole)) continue
         if (seenHelperIds.has(h.id)) continue
         seenHelperIds.add(h.id)
-        const entry = { id: h.id, parentRole: h.parentRole }
+        // parentId names this session's lead. If that character is not in the office, the
+        // client draws nothing rather than hang the helper on another session's role.
+        const entry = { id: h.id, parentRole: h.parentRole, parentId: `${slug}~${h.parentRole}` }
         if (typeof h.label === 'string') entry.label = h.label
         allHelpers.push(entry)
         if (allHelpers.length >= 64) break
@@ -520,6 +565,10 @@ function compareVersions(a, b) {
   return 0
 }
 
+// /home, /Users, one user's folder in them, or /root; optionally behind a drive letter or a UNC
+// share, under /var, /export or /data (Fedora Atomic), or under a WSL or Git Bash drive mount.
+const PROFILE_DIR_RE = /^(?:[A-Za-z]:|\\\\[^\\]+\\[^\\]+)?(?:[\\/](?:var|export|data)(?=[\\/]home)|(?:[\\/](?:mnt|cygdrive))?[\\/][a-z](?=[\\/]users))?[\\/](?:(?:home|users)(?:[\\/][^\\/]+)?|root|var[\\/]roothome)[\\/]*$/i
+
 // Folder name the health response may show, or null when the root is the home folder or above
 // it: that base name is the user name (or says nothing), and the response reaches the LAN.
 function watchedName(projectRoot) {
@@ -528,7 +577,13 @@ function watchedName(projectRoot) {
   }
   const fromRoot = path.relative(real(projectRoot), real(os.homedir()))
   const holdsHome = fromRoot !== '..' && !fromRoot.startsWith(`..${path.sep}`) && !path.isAbsolute(fromRoot)
-  return holdsHome ? null : path.basename(path.resolve(projectRoot))
+  if (holdsHome) return null
+  // In a container the root is a host path: os.homedir() cannot name the host's home, and a
+  // Windows path arrives joined onto the container cwd, where `/` basename keeps all of it.
+  const windows = projectRoot.match(/(?:^|\/)([A-Za-z]:(?:[\\/].*)?|\\\\[^\\/]+\\.*)$/)?.[1]
+  const shown = windows ?? path.resolve(projectRoot)
+  if (PROFILE_DIR_RE.test(shown)) return null
+  return (windows ? path.win32 : path).basename(shown) || null
 }
 
 /**

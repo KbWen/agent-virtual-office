@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react'
-import { useOfficeStore, STATUS_COLORS } from '../systems/store.js'
+import { useOfficeStore, STATUS_COLORS, helperLeadId } from '../systems/store.js'
 import { getNextBehavior } from '../systems/behaviorEngine'
 import { getTargetForBehavior, pickSocialTarget, calcFacing, calculateJourney, needsLocationChange, HOME_POSITIONS, resolveClaimAwareHomePosition, resolveFocusFacing, SOCIAL_BEHAVIORS, visuallyOverlapping, avoidOverlap } from '../systems/movementSystem'
 import { eventBubble, charName, agentDisplayName, useLocale, t } from '../i18n'
@@ -7,7 +7,7 @@ import { BlockedReasonBadge } from './blockedReasonBadge'
 import { recurringInfo } from '../systems/recurringFailure'
 import { selectVisibleBubbles, BUBBLE_VISIBLE_CAP } from '../systems/bubbleVisibility.js'
 import { stepWalkFrame } from '../systems/walkFrame.js'
-import { WALK_SPEED, WALK_FRAME_INTERVAL, BEHAVIOR_STUCK_RETRIES, BEHAVIOR_STUCK_RETRY_MS, WATCHDOG_INTERVAL, WATCHDOG_TIMEOUT, shouldSkipBehaviorWatchdog, keepsOwnBehavior, BLOCKED_FAMILY } from '../systems/constants.js'
+import { WALK_SPEED, WALK_FRAME_INTERVAL, BEHAVIOR_STUCK_RETRIES, BEHAVIOR_STUCK_RETRY_MS, WATCHDOG_INTERVAL, WATCHDOG_TIMEOUT, shouldSkipBehaviorWatchdog, keepsOwnBehavior, realStatusStamp, isUntrackedIdle, BLOCKED_FAMILY } from '../systems/constants.js'
 import BehaviorBubble, { shouldFlipBubbleBelow, isSpeakerOnScreen } from './BehaviorBubble'
 import OneShotSmil from './OneShotSmil.jsx'
 import { shouldShakeDesk } from '../systems/eventJuice.js'
@@ -87,6 +87,12 @@ export function scheduleRemovedWalkAbort(isUnmountedRef, position, abort) {
   queueMicrotask(() => {
     if (isUnmountedRef.current) abort(stoppedAt)
   })
+}
+
+// A delayed clear removes only the line it was queued for, never a newer (real) one.
+export function clearBubbleIfStill(agentId, bubble) {
+  const s = useOfficeStore.getState()
+  if (s.agents[agentId]?.bubble === bubble) s.clearBubble(agentId)
 }
 
 // Keyboard on a focused agent: Enter = click (inspector + poke), Space = poke only. A held key
@@ -788,7 +794,7 @@ function AgentCharacter({ agent }) {
   // referentially stable, re-renders only on a false<->true transition. When true, the lead
   // shows a calm 'supervising' state (steady halo + 👀) and the pulsing working ring is
   // suppressed — the helper huddle carries the live "work is happening" motion instead.
-  const hasActiveHelper = useOfficeStore((s) => s.helpers.some((h) => h.parentRole === id))
+  const hasActiveHelper = useOfficeStore((s) => s.helpers.some((h) => helperLeadId(h) === id))
   // POINT 2: counter-scale name/status/bubble labels by the office's live shrink factor so
   // glance-text stays readable when the office is docked small. Primitive subscription →
   // re-renders only when the scale actually changes (PixelOffice no-ops equal writes).
@@ -1241,11 +1247,14 @@ function AgentCharacter({ agent }) {
         // had queued. officeLife owns behavior during group events; drop the pending one.
         // The same holds when the agent asked for approval mid-walk: the status update already
         // set the waiting behaviour, and the queued one would claim work that is not happening.
+        // Nor after any other real status or task change during the walk.
         if (!keepsOwnBehavior(store.agents[id])) {
-          store.setAgentBehavior(id, pending.behaviorId, pending.expression, pending.bubble)
-          // Clear bubble after a while
-          if (pending.bubble) {
-            scheduleDeferred(() => useOfficeStore.getState().clearBubble(id), Math.min(pending.duration * 0.5, 4000))
+          if (realStatusStamp(store, id) === pending.stamp) {
+            store.setAgentBehavior(id, pending.behaviorId, pending.expression, pending.bubble)
+            // Clear bubble after a while
+            if (pending.bubble) {
+              scheduleDeferred(() => clearBubbleIfStill(id, pending.bubble), Math.min(pending.duration * 0.5, 4000))
+            }
           }
         }
       }
@@ -1417,7 +1426,7 @@ function AgentCharacter({ agent }) {
       // defer the behavior label until the character arrives at the destination.
       // This prevents "去泡咖啡" showing while still sitting at desk.
       if (willWalk && needsLocationChange(next.behaviorId)) {
-        pendingBehaviorRef.current = next
+        pendingBehaviorRef.current = { ...next, stamp: realStatusStamp(store, id) }
         // Don't change the displayed behavior yet — keep current one while walking
       } else {
         pendingBehaviorRef.current = null
@@ -1425,7 +1434,7 @@ function AgentCharacter({ agent }) {
         store.setAgentBehavior(id, next.behaviorId, next.expression, next.bubble)
         // Clear bubble after a while
         if (next.bubble) {
-          scheduleDeferred(() => useOfficeStore.getState().clearBubble(id), Math.min(next.duration * 0.5, 4000))
+          scheduleDeferred(() => clearBubbleIfStill(id, next.bubble), Math.min(next.duration * 0.5, 4000))
         }
         // L2 focusAnchor (spec living-office-events.md): a STATIONARY, UNTRACKED agent orients toward
         // the hottest live desk — the room "turns toward where the real work is" (honest; orientation
@@ -1439,17 +1448,22 @@ function AgentCharacter({ agent }) {
 
       // Trigger handoff animation for pass-document
       if (next.behaviorId === 'pass-document') {
-        const others = Object.keys(store.agents).filter(oid => oid !== id)
-        if (others.length > 0) {
-          const targetId = others[Math.floor(Math.random() * others.length)]
+        // The document goes to the peer the walk goes to.
+        const targetId = socialPick?.targetId
+        if (targetId) {
           store.addHandoff(id, targetId)
+          const targetStamp = realStatusStamp(store, targetId)
           scheduleDeferred(() => {
             const s = useOfficeStore.getState()
             // Not for a target in a group event, nor for one stopped at an approval prompt: it
             // would show "reading" with a chatty line where the hourglass belongs.
+            // Nor for one with a real status, or whose status changed since the send.
             if (!keepsOwnBehavior(s.agents[targetId])) {
-              s.setAgentBehavior(targetId, 'reading-screen', 'normal', eventBubble('handoff-received'))
-              scheduleDeferred(() => s.clearBubble(targetId), 3000)
+              if (isUntrackedIdle(s, targetId) && realStatusStamp(s, targetId) === targetStamp) {
+                const line = eventBubble('handoff-received')
+                s.setAgentBehavior(targetId, 'reading-screen', 'normal', line)
+                scheduleDeferred(() => clearBubbleIfStill(targetId, line), 3000)
+              }
             }
           }, 1500)
         }

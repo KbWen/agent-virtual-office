@@ -13,8 +13,8 @@
  * Runs the script's own `seq_ms` helper under both, using a stub `date` on PATH to emulate BSD.
  * Skipped where no POSIX shell is available (the shell hook cannot run there either).
  */
-import { describe, it, expect, beforeAll, vi } from 'vitest'
-import { execFileSync, spawnSync } from 'node:child_process'
+import { describe, it, expect, beforeAll, vi, afterEach, beforeEach } from 'vitest'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -37,13 +37,17 @@ function seqMsSource() {
   return m[0]
 }
 
-function runSeqMs(extraPath) {
-  const script = `${seqMsSource()}\nseq_ms\n`
-  return execFileSync('bash', ['-c', script], {
-    encoding: 'utf-8',
-    env: extraPath ? { ...process.env, PATH: `${extraPath}${path.delimiter}${process.env.PATH}` } : process.env,
+// The stub goes on PATH inside the shell: Git Bash on Windows puts /usr/bin in front of the PATH it
+// is started with, and needs the folder in its own /c/... form.
+const USE_STUB = 'if [ -n "$AVO_STUB_DIR" ]; then PATH="$(cygpath -u "$AVO_STUB_DIR" 2>/dev/null || printf %s "$AVO_STUB_DIR"):$PATH"; fi'
+
+function runBash(script, stubDir) {
+  return execFileSync('bash', ['-c', `${USE_STUB}\n${script}`], {
+    encoding: 'utf-8', env: { ...process.env, AVO_STUB_DIR: stubDir || '' },
   }).trim()
 }
+
+const runSeqMs = (stubDir) => runBash(`${seqMsSource()}\nseq_ms\n`, stubDir)
 
 describe.skipIf(!hasBash)('shell hook _seq is a millisecond epoch on every platform', () => {
   let bsdStubDir
@@ -62,10 +66,7 @@ describe.skipIf(!hasBash)('shell hook _seq is a millisecond epoch on every platf
 
   it('the raw `date +%s%N` this replaced is NOT a valid seq (guards against a vacuous test)', () => {
     // Proves the stub really emulates BSD and that the old expression was broken.
-    const bsdRaw = execFileSync('bash', ['-c', 'date +%s%N'], {
-      encoding: 'utf-8',
-      env: { ...process.env, PATH: `${bsdStubDir}${path.delimiter}${process.env.PATH}` },
-    }).trim()
+    const bsdRaw = runBash('date +%s%N', bsdStubDir)
     expect(bsdRaw).toMatch(/N$/)
     expect(/^\d+$/.test(bsdRaw)).toBe(false)
   })
@@ -80,4 +81,53 @@ describe.skipIf(!hasBash)('shell hook _seq is a millisecond epoch on every platf
       expect(drift, `seq ${seq} is ${drift}ms from Date.now() — wrong unit?`).toBeLessThan(60_000)
     },
   )
+})
+
+const hasJq = spawnSync('jq', ['--version'], { stdio: 'ignore' }).status === 0
+
+describe.skipIf(!hasBash || !hasJq || process.platform === 'win32')('shell hook status file publication', () => {
+  let home
+  beforeEach(() => {
+    home = fs.mkdtempSync(path.join(os.tmpdir(), 'avo-sh-'))
+    fs.mkdirSync(path.join(home, '.claude'))
+  })
+  afterEach(() => fs.rmSync(home, { recursive: true, force: true }))
+
+  const file = () => path.join(home, '.claude', 'office-status.json')
+  const run = (tool, bin) => new Promise(resolve => {
+    const env = { ...process.env, HOME: home, ...(bin ? { PATH: `${bin}${path.delimiter}${process.env.PATH}` } : {}) }
+    const child = spawn('bash', [HOOK], { env, stdio: ['pipe', 'ignore', 'pipe'] })
+    let stderr = ''
+    child.stderr.on('data', chunk => { stderr += chunk })
+    child.on('close', code => resolve({ code, stderr }))
+    child.stdin.end(JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: tool }))
+  })
+
+  it('never publishes a partial file or fails under concurrent runs', async () => {
+    const tools = ['Edit', 'Bash', 'Read', 'Agent']
+    for (let round = 0; round < 8; round++) {
+      const results = await Promise.all([...tools, ...tools, ...tools].map(run))
+      expect(results.filter(r => r.code !== 0)).toEqual([])
+      expect(() => JSON.parse(fs.readFileSync(file(), 'utf8'))).not.toThrow()
+    }
+    expect(fs.readdirSync(path.join(home, '.claude'))).toEqual(['office-status.json'])
+  })
+
+  it.each([['two concatenated documents', '{"agents":[]}{"agents":[]}'], ['an empty file', '']])(
+    'recovers from %s',
+    async (_label, contents) => {
+      fs.writeFileSync(file(), contents)
+      expect((await run('Edit')).code).toBe(0)
+      expect(JSON.parse(fs.readFileSync(file(), 'utf8')).agents).toHaveLength(1)
+    },
+  )
+
+  it('keeps the status file readable as the umask allows and leaves no temp file on failure', async () => {
+    await run('Edit')
+    expect(fs.statSync(file()).mode & 0o777).toBe(0o666 & ~process.umask())
+    const bin = fs.mkdtempSync(path.join(home, 'bin-'))
+    fs.writeFileSync(path.join(bin, 'mv'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+    expect((await run('Edit', bin)).code).not.toBe(0)
+    expect(fs.readdirSync(path.join(home, '.claude'))).toEqual(['office-status.json'])
+  })
 })
