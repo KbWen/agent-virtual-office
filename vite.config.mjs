@@ -890,6 +890,9 @@ export default defineConfig({
     exclude: ['**/node_modules/**', '**/.git/**', '**/.claude/worktrees/**', '**/.worktrees/**'],
   },
   server: {
+    // This machine only; `--host` on the command line overrides it. An address, not 'localhost',
+    // which can bind ::1 alone and leave 127.0.0.1 refused.
+    host: '127.0.0.1',
     strictPort: true,
     // Vite registers its own permissive-loopback CORS middleware BEFORE plugin middlewares,
     // so it always answers OPTIONS preflights itself and unconditionally adds

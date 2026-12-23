@@ -87,7 +87,7 @@ Add a step to any workflow to light up the office on CI events:
       -d "{\"event\":\"$EVENT\"}"
 ```
 
-Set `OFFICE_URL` (e.g. `http://office.internal:5174`) as a repository variable and `OFFICE_API_TOKEN` as a secret. For self-hosted runners on the same LAN the server is reachable without any extra tunneling. `-fsS` (fail on HTTP errors, silent otherwise but still print errors) replaces a bare `-s`, so a `403`/`401`/etc. fails the step loudly instead of the workflow silently reporting success with nothing delivered.
+Set `OFFICE_URL` (e.g. `http://office.internal:5174`) as a repository variable and `OFFICE_API_TOKEN` as a secret. For self-hosted runners on the same LAN the server is reachable without any extra tunneling when it was started with `--host` (by default it listens on its own machine only). `-fsS` (fail on HTTP errors, silent otherwise but still print errors) replaces a bare `-s`, so a `403`/`401`/etc. fails the step loudly instead of the workflow silently reporting success with nothing delivered.
 
 **Note on `OFFICE_ALLOWED_HOSTS`**: this example already sends a matching `X-Office-Token`, and a request with a *valid* token is exempt from the Host-header check (see [DEPLOYMENT.md](deployment/DEPLOYMENT.md#environment-variables)) — a DNS-rebinding browser can send any `Host` it likes, but it cannot know your token, so proof of the token is proof this isn't one. That means `OFFICE_URL`'s hostname does **not** need to be added to `OFFICE_ALLOWED_HOSTS` for this specific call. It still would need to be, though, for any *unauthenticated* request to that same hostname (e.g. hitting `/api/health` from a monitoring job without a token) or if you drop `OFFICE_API_TOKEN` from the workflow.
 
@@ -248,10 +248,9 @@ native event input, keeps only fixed sanitized status metadata, and writes a sta
 `~/.claude/office-status-codex-hook-<digest>.json`; it does not retain raw prompts, tool arguments, or
 outputs and does not execute commands from the event payload. The office serves status through
 its HTTP API, so who can reach that metadata depends on server binding and LAN configuration. The
-GitHub dev launcher binds to all interfaces by default; use `--no-host` for
-localhost-only access. Direct `npm run dev` uses Vite's localhost default unless `--host` is set.
-Production `serve` binds to `127.0.0.1` by default; `--host` opts into LAN. `OFFICE_API_TOKEN`
-protects API writes, not status reads or SSE. Do not expose `--host` to a network where active
+GitHub dev launcher, direct `npm run dev` and production `serve` all listen on this computer only by
+default; `--host` opts into LAN. `OFFICE_API_TOKEN`
+protects API writes, not status reads or SSE. Do not use `--host` on a network where active
 status should remain private.
 
 Approval is still a local code-execution trust decision. Review both copied scripts and the exact

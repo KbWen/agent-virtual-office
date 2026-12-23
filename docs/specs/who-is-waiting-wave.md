@@ -140,8 +140,9 @@ above follow from their findings; the owner had delegated wave decisions that da
   answered. The office never guesses approval inside a turn.
 - [DECISION] `blocked` survives `Stop`; `awaiting-approval` does not: a turn cannot end while a
   permission prompt is still open, but it can end on a failure.
-- [DECISION] Health exposes counts and one base name only. The dev server binds to the LAN by
-  default, so paths and other projects' names stay out of it.
+- [DECISION] Health exposes counts and one base name only. The server can be opened to the
+  LAN with `--host`, so paths and other projects' names stay out of it. (changed 2026-12-23: the owner
+  chose a local-only default)
 - [DECISION] The tab title is write-only and derived from the same list as the strip, so it cannot
   disagree with the office or feed back into status.
 

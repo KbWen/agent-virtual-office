@@ -87,9 +87,8 @@ signals reflect supplied statuses or observed file changes; they do not prove Co
 The approved hook runs local Node.js code and writes sanitized metadata to local status files; it
 does not store raw prompts, arguments, or outputs or execute event-payload commands. The office
 serves that metadata through its HTTP API, whose network reach depends on server binding and LAN
-configuration. The GitHub dev launcher binds all interfaces by default; use
-`--no-host` for localhost. Direct `npm run dev` uses Vite's localhost default unless `--host` is set.
-Production `serve` binds to localhost by default, and `--host` opts into LAN. `OFFICE_API_TOKEN`
+configuration. The GitHub dev launcher, direct `npm run dev` and production `serve` all listen on
+this computer only by default, and `--host` opts into LAN. `OFFICE_API_TOKEN`
 protects writes, not status reads or SSE; do not expose private status to an untrusted network.
 Approval is a trust decision: review the adapter/helper and dependencies. Codex hashes hook
 definitions, not the referenced script contents, so source changes may alter behavior even when
