@@ -81,6 +81,23 @@ export function firstAttentionBlockerId(externalStatus) {
   return null
 }
 
+// Statuses that prove a blocked agent got moving again. `idle` and inferred `thinking` do not.
+const PROGRESS_STATUSES = new Set(['working', 'planning', 'done'])
+
+// stepBlockedEpisode(prev, externalStatus) → { ids, tainted, relief }. An episode runs while any
+// agent is blocked. `relief` is true only when it ends and every agent that left the blocked set
+// did so with a live progress status: expiry, eviction and disconnection remove the entry. Pure.
+export const NO_BLOCKED_EPISODE = Object.freeze({ ids: Object.freeze([]), tainted: false, relief: false })
+export function stepBlockedEpisode(prev, externalStatus, now = Date.now()) {
+  const ids = Object.keys(externalStatus || {}).filter((id) => BLOCKED_LIKE_SET.has(externalStatus[id]?.status))
+  const tainted = prev.tainted || prev.ids.some((id) => {
+    const entry = externalStatus?.[id]
+    return !ids.includes(id) && !(PROGRESS_STATUSES.has(entry?.status) && entry.expiresAt > now)
+  })
+  if (ids.length > 0) return { ids, tainted, relief: false }
+  return { ids, tainted: false, relief: prev.ids.length > 0 && !tainted }
+}
+
 // The pet only roams in the active base modes; nap/hide and the transient reaction poses
 // (alert/celebrate) hold position so the pose itself conveys the signal.
 export function petIsMobile(mode) {
