@@ -82,3 +82,8 @@ on permissive CSPs. Blast radius: weather rendering only.
 - CHANGELOG v1.1.0 → "#27 CSP compatibility"
 - Backlog row: `_shipped-log.md` #27
 - Related: [[weather-system]] (the #14 feature whose keyframes moved)
+
+## Framing (added 2026-12-23: the embed examples did not say which server allows framing)
+
+- Production (`server.mjs`, `docs/deployment/nginx.conf`) sends `frame-ancestors 'none'` with no
+  setting to relax it. Embed examples must say that an `<iframe>` works with the dev server only.

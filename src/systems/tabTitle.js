@@ -1,6 +1,6 @@
 // AVO-246: the browser tab title says how many agents are waiting on the user.
 // Write-only by rule: nothing under src/ may read the page title back (tests/noTitleStatusChannel).
-import { attentionStripState } from '../components/controlPanelLabels.js'
+import { attentionStripState } from './attentionRows.js'
 
 // Must equal the <title> text in index.html (asserted in tests/tabTitle.test.js).
 export const TAB_BASE_TITLE = 'Agent Virtual Office — AI Agent Activity Visualizer'

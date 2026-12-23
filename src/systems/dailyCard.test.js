@@ -1,6 +1,7 @@
 import { describe, it, expect, afterEach, vi } from 'vitest'
 import {
   buildCardModel,
+  drawCard,
   captionKeyFor,
   resolveCardStrings,
   shareOrDownloadCard,
@@ -117,5 +118,123 @@ describe('todayKey — local YYYY-MM-DD', () => {
   it('formats a fixed timestamp consistently', () => {
     const key = todayKey(new Date(2026, 5, 14, 10, 0, 0).getTime()) // month is 0-based → June
     expect(key).toBe('2026-06-14')
+  })
+})
+
+// ─── VIS-5: contrast and layout on a recording context (no canvas in vitest) ──
+
+// Advance widths close enough to a real font: CJK and full-width glyphs are one em.
+function recordingContext() {
+  const texts = []
+  const skyStops = []
+  const state = { font: '10px sans-serif', fillStyle: '#000000' }
+  const api = {
+    measureText: (t) => {
+      const px = Number(/(\d+)px/.exec(state.font)[1])
+      return { width: [...t].reduce((w, ch) => w + (/[\u2014\u2026\u3000-\u9fff\uff00-\uffef]/.test(ch) ? px : px * 0.55), 0) }
+    },
+    fillText: (t, x, y) => texts.push({ t, x, y, font: state.font, fill: state.fillStyle, width: api.measureText(t).width }),
+    createLinearGradient: () => ({ addColorStop: (at, color) => skyStops.push(color) }),
+  }
+  const ctx = new Proxy(api, {
+    get: (target, key) => target[key] ?? (key in state ? state[key] : () => {}),
+    set: (_, key, value) => { state[key] = value; return true },
+  })
+  return { ctx, texts, skyStops }
+}
+
+function rgba(color) {
+  if (color.startsWith('#')) return [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16)).concat(1)
+  return color.match(/[\d.]+/g).map(Number)
+}
+const luminance = (rgb) => rgb.slice(0, 3).reduce((sum, v, i) => {
+  const c = v / 255
+  return sum + [0.2126, 0.7152, 0.0722][i] * (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
+}, 0)
+const mix = (a, b, t) => [0, 1, 2].map((i) => a[i] * (1 - t) + b[i] * t)
+function contrast(fill, background) {
+  const fg = rgba(fill)
+  const hi = luminance(mix(background, fg, fg[3]))
+  const lo = luminance(background)
+  return (Math.max(hi, lo) + 0.05) / (Math.min(hi, lo) + 0.05)
+}
+
+const MOODS = { clear: 'smooth', cloudy: 'rushing', rain: 'frustrated', thunderstorm: 'stuck' }
+const CARD_BASE = rgba('#FDF6EC')
+const model = (over = {}) => buildCardModel({
+  dayKey: '2026-12-23', doneTotal: 1234567, blockedTotal: 9, mood: 'stuck', weather: 'thunderstorm', ...over,
+})
+const draw = (m) => {
+  const rec = recordingContext()
+  drawCard(rec.ctx, m)
+  return rec
+}
+const px = (text) => Number(/(\d+)px/.exec(text.font)[1])
+
+describe('drawCard — text contrast (WCAG)', () => {
+  it.each(Object.keys(MOODS))('every text on the %s card meets its minimum', (hero) => {
+    for (const locale of ['en', 'zh-TW']) {
+      const { texts, skyStops } = draw(model({ weather: hero, mood: MOODS[hero], locale }))
+      const [top, bottom] = skyStops.map(rgba)
+      texts.forEach((text, i) => {
+        // The first string is the mood word on the sky gradient (y 44..344); the rest sit on cream.
+        const backgrounds = i === 0
+          ? [text.y - px(text), text.y + px(text) / 4].map((y) => mix(top, bottom, (y - 44) / 300))
+          : [CARD_BASE]
+        const large = px(text) >= 24 || (px(text) >= 18.7 && parseInt(text.font, 10) >= 700)
+        for (const background of backgrounds) {
+          expect(contrast(text.fill, background), `${locale} "${text.t}"`).toBeGreaterThanOrEqual(large ? 3 : 4.5)
+        }
+      })
+    }
+  })
+})
+
+describe('drawCard — text stays inside its box', () => {
+  const MAX = 760 - 2 * 44 - 24
+  const DIVIDER_Y = 820 - 44 - 30
+  const captionLines = (texts) => texts.filter((t) => px(t) === 36)
+  const tailOf = (texts) => texts.find((t) => px(t) === 23)
+
+  it('wraps CJK by character around spaced numbers, keeping digits and Latin words whole', () => {
+    const caption = '今天一起完成了許多很長很長很長的任務 1234567 件與 orchestrator 收尾。'
+    const lines = captionLines(draw({ ...model(), caption }).texts)
+    expect(lines).toHaveLength(2)
+    for (const line of lines) expect(line.width).toBeLessThanOrEqual(MAX)
+    expect(lines.map((l) => l.t).join('')).toContain('1234567')
+    expect(lines.some((l) => l.t.includes('1234567'))).toBe(true)
+    expect(lines.some((l) => l.t.includes('orchestrator'))).toBe(true)
+  })
+
+  it('never starts a line with closing punctuation', () => {
+    const lines = captionLines(draw({ ...model(), caption: `${'字'.repeat(18)}。${'字'.repeat(3)}` }).texts)
+    expect(lines.map((l) => l.t)).toEqual(['字'.repeat(17), `字。字字字`])
+  })
+
+  it.each([
+    ['a truncated caption', { caption: '很長的句子'.repeat(30) }],
+    ['one word wider than the card', { caption: '9'.repeat(90) }],
+  ])('keeps %s within two lines and the width', (_, over) => {
+    const lines = captionLines(draw({ ...model(), ...over }).texts)
+    expect(lines.length).toBeLessThanOrEqual(2)
+    for (const line of lines) expect(line.width).toBeLessThanOrEqual(MAX)
+  })
+
+  it.each([
+    ['……也扛過了' + '很長的卡關'.repeat(20)],
+    ['…and weathered ' + 'another snag '.repeat(20)],
+  ])('shortens a long blocked tail to one line with an ellipsis', (blockedTail) => {
+    const tail = tailOf(draw({ ...model(), blockedTail }).texts)
+    expect(tail.width).toBeLessThanOrEqual(MAX)
+    expect(tail.t.endsWith('…')).toBe(true)
+  })
+
+  it('keeps the blocked tail clear of the footer divider and of a two-line caption', () => {
+    const { texts } = draw(model({ locale: 'en' }))
+    const lines = captionLines(texts)
+    expect(lines).toHaveLength(2)
+    const tail = tailOf(texts)
+    expect(tail.y + px(tail) / 4).toBeLessThan(DIVIDER_Y - 1)
+    expect(tail.y - px(tail) * 0.8).toBeGreaterThan(lines[1].y + 36 / 4)
   })
 })

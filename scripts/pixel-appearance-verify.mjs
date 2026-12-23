@@ -11,12 +11,12 @@
 // Exits non-zero on any failed assertion. Captures go to --out (default .pet-shots/pixel-phase1).
 import { chromium } from 'playwright-core'
 import { spawn } from 'child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
-import { tmpdir } from 'os'
+import { mkdirSync, writeFileSync } from 'fs'
 import path from 'path'
+import { createIsolatedServerEnv, exitOnSignals, resolvePort } from './isolatedServerEnv.mjs'
 
 const arg = (name, fallback) => { const i = process.argv.indexOf(name); return i > -1 ? process.argv[i + 1] : fallback }
-const PORT = Number(arg('--port', '5198'))
+const PORT = await resolvePort(arg('--port'), '--port')
 const OUT = arg('--out', '.pet-shots/pixel-phase1')
 const LANG = arg('--lang', 'en')
 mkdirSync(OUT, { recursive: true })
@@ -32,22 +32,24 @@ const STAGED = [
   { agentId: 'gate', status: 'idle', task: null, label: null },
 ]
 
-const statusDir = mkdtempSync(path.join(tmpdir(), 'avo-pixel-status-'))
+const isolated = createIsolatedServerEnv()
+const { statusDir } = isolated
+exitOnSignals()
 let server = null
 let browser = null
 const results = []
 const cleanup = () => {
   try { if (browser) browser.close() } catch {}
   try { if (server) server.kill() } catch {}
-  try { rmSync(statusDir, { recursive: true, force: true }) } catch {}
+  isolated.cleanup()
 }
 process.on('exit', cleanup)
 const check = (name, ok, detail) => { results.push({ name, ok: !!ok, detail }); console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${detail ? ' — ' + JSON.stringify(detail) : ''}`) }
 
-server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--port', String(PORT), '--strictPort'], {
-  env: { ...process.env, OFFICE_STATUS_DIR: statusDir, OFFICE_DISABLE_FILE_WATCHER: '1' }, stdio: 'ignore',
+server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', String(PORT), '--strictPort'], {
+  env: isolated.env, stdio: 'ignore',
 })
-const base = `http://localhost:${PORT}`
+const base = `http://127.0.0.1:${PORT}`
 for (let up = false, end = Date.now() + 40000; !up;) {
   if (Date.now() > end) { console.error('dev server did not start'); process.exit(1) }
   try { up = (await fetch(base + '/')).ok } catch { await new Promise(r => setTimeout(r, 400)) }

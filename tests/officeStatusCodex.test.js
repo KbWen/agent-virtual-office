@@ -156,3 +156,20 @@ describe('normalizeCodexStatusPayload', () => {
     expect(nonString.source).toBe('codex-cli')
   })
 })
+
+describe('office-status-codex.js bounded stdin', () => {
+  it('rejects oversized input with exit 0 and writes nothing', () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'avo-codex-big-'))
+    const env = { ...process.env, HOME: home, USERPROFILE: home }
+    delete env.OFFICE_STATUS_DIR
+    const result = spawnSync(process.execPath, [path.resolve('public/hooks/office-status-codex.js')], {
+      cwd: home, env, encoding: 'utf8', timeout: 20_000,
+      input: JSON.stringify({ dev: 'working', workflow: 'x'.repeat(2 * 1024 * 1024) }),
+    })
+    try {
+      expect(result.status).toBe(0)
+      expect(result.stderr).toBe('invalid status input\n')
+      expect(fs.existsSync(path.join(home, '.claude'))).toBe(false)
+    } finally { fs.rmSync(home, { recursive: true, force: true }) }
+  })
+})
