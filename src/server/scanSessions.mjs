@@ -509,6 +509,10 @@ function compareVersions(a, b) {
   return 0
 }
 
+// /home, /Users, one user's folder in them, or /root; optionally behind a drive letter or a UNC
+// share, under /var, /export or /data (Fedora Atomic), or under a WSL or Git Bash drive mount.
+const PROFILE_DIR_RE = /^(?:[A-Za-z]:|\\\\[^\\]+\\[^\\]+)?(?:[\\/](?:var|export|data)(?=[\\/]home)|(?:[\\/](?:mnt|cygdrive))?[\\/][a-z](?=[\\/]users))?[\\/](?:(?:home|users)(?:[\\/][^\\/]+)?|root|var[\\/]roothome)[\\/]*$/i
+
 // Folder name the health response may show, or null when the root is the home folder or above
 // it: that base name is the user name (or says nothing), and the response reaches the LAN.
 function watchedName(projectRoot) {
@@ -517,7 +521,13 @@ function watchedName(projectRoot) {
   }
   const fromRoot = path.relative(real(projectRoot), real(os.homedir()))
   const holdsHome = fromRoot !== '..' && !fromRoot.startsWith(`..${path.sep}`) && !path.isAbsolute(fromRoot)
-  return holdsHome ? null : path.basename(path.resolve(projectRoot))
+  if (holdsHome) return null
+  // In a container the root is a host path: os.homedir() cannot name the host's home, and a
+  // Windows path arrives joined onto the container cwd, where `/` basename keeps all of it.
+  const windows = projectRoot.match(/(?:^|\/)([A-Za-z]:(?:[\\/].*)?|\\\\[^\\/]+\\.*)$/)?.[1]
+  const shown = windows ?? path.resolve(projectRoot)
+  if (PROFILE_DIR_RE.test(shown)) return null
+  return (windows ? path.win32 : path).basename(shown) || null
 }
 
 /**

@@ -184,9 +184,17 @@ and what was deliberately left out.
    and `parseShorthand()` — a caller-supplied `_seq` (including one arriving via URL params) is
    never forwarded.
 5. **Generic bridge** (`public/hooks/generic-llm-bridge.js`):
-   - `onFileChange()` now takes `watchDir` as a parameter (threaded through from the two
-     `startWatcher()` call sites, which already close over it); `getGitChangedFiles(watchDir)`
-     replaces `getGitChangedFiles(process.cwd())`.
+   - Only watched file events count as activity; the bridge runs no `git diff`
+     (changed 2026-12-23: uncommitted history showed as new work, and the synchronous call could
+     block for 3 s).
+   - With `OFFICE_API_TOKEN` set, every POST carries it as `X-Office-Token`; the bridge connects
+     only to `localhost`, so the token stays on the machine and is never logged
+     (changed 2026-12-23: a token-protected server rejected every update).
+   - A Claude hook write suppresses the bridge only when its `_cwd` is the watched directory, or
+     one lies inside the other; a file without `_cwd` still suppresses
+     (changed 2026-12-23: any project's Claude session silenced the bridge).
+   - A new edit cancels a pending delayed "done", and a finished burst is forgotten
+     (changed 2026-12-23: the delayed clear wiped newer edits).
    - `IGNORE_RE` split into a path-segment-anchored directory check
      (`/(^|[\\/])(node_modules|\.git|dist|\.next|\.nuxt|\.turbo)([\\/]|$)/` — matches `.git/` and
      `dist/` as whole path segments, not substrings) plus a basename-only check for
@@ -218,6 +226,18 @@ and what was deliberately left out.
      longer aborts cleanup of the rest.
    - `uninstall`'s `settings.json` rewrite is now atomic (tmp + rename, same symlink-aware target
      resolution as `setup`) instead of a bare `fs.writeFileSync`.
+
+### Added 2026-12-23 (PR #289 review)
+
+- **Codex native hook**: rename, lock open and lock removal retry `EBUSY`/`EPERM`/`EACCES` a
+  bounded number of times (3 × 15 ms; the hook timeout is 2 s). A failed owner-token write closes
+  and removes its lock. Displaced `.lock.stale.*` files older than the 10 s stale window are removed
+  on the next prompt. A transcript is read only from an absolute, non-UNC path whose opened handle
+  is a regular file.
+- **Manual Codex helper**: writes under `OFFICE_STATUS_DIR` (default `~/.claude`), names the file
+  from its `cwd` argument, and rejects stdin over 1 MiB without writing.
+- **Legacy shell hook**: one temp file per run, removed on exit; a status file holding two
+  documents or nothing is rebuilt. Concurrent runs can still lose each other's merge (no lock).
 
 ## Input and file boundaries (added 2026-12-23)
 

@@ -278,7 +278,7 @@ Codex session; this adapter does not report child agents as separate roles or wo
 
 #### Explicit normalized status helper
 
-Codex CLI can use the same file-backed runtime path as Claude by writing a normalized `office-status` payload with the helper script:
+Codex CLI can use the same file-backed runtime path as Claude by writing a normalized `office-status` payload with the helper script. It writes to `~/.claude`, or to `OFFICE_STATUS_DIR` when that is set (use the same value as the server), and accepts up to 1 MiB on stdin:
 
 ```bash
 node public/hooks/office-status-codex.js '{"dev":"working","workflow":"Build Feature"}'
@@ -357,7 +357,9 @@ Or use the generic LLM bridge for file-watching mode:
 node node_modules/agent-virtual-office/public/hooks/generic-llm-bridge.js --port=5174
 ```
 
-This watches for file changes and automatically updates the office.
+This watches for file changes and automatically updates the office. It reports only edits made while it runs, and stays quiet while a Claude Code session is writing status for the same project.
+
+If the server was started with `OFFICE_API_TOKEN`, start the bridge with the same variable; it sends it as `X-Office-Token`. The bridge connects only to `localhost`.
 
 ---
 
