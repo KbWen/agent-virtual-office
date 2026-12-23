@@ -3,7 +3,7 @@ status: shipped
 title: "Hook/bridge robustness + privacy remediation (2026-09-26 audit)"
 primary_domain: hook-integration
 created: 2026-09-26
-last_updated: 2026-09-27
+last_updated: 2026-12-23
 signal_tier: none
 ---
 
@@ -297,6 +297,12 @@ decision. Two things were deliberately narrowed rather than fixed in full:
 - **AC-6**: `bin/cli.js` `setup`/`uninstall` unit-level behavior: symlinked settings path resolves
   to its target before write; malformed hook entry (`null` in `hooks[event]`) does not throw
   during uninstall; one unlinkable file does not stop cleanup of the rest.
+- **AC-7** (added 2026-12-23: a home path with shell characters was expanded by the hook's shell):
+  the command `setup` registers names the installed hook file literally. An ordinary path keeps
+  `node "<path>"`. On POSIX a path containing `"`, `$`, a backtick or a backslash is single-quoted;
+  on Windows a path containing `$` or a backtick (and no apostrophe) is single-quoted. `setup`
+  replaces an earlier `node "<path>"` entry in place, repeated runs keep one entry per event, and
+  `uninstall` removes both forms. Other entries are not touched.
 
 ## Non-Goals
 
