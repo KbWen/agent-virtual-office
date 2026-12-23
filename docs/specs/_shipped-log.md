@@ -2,7 +2,7 @@
 status: living
 title: Agent Virtual Office — Shipped Log
 created: 2026-05-29
-last_updated: 2026-12-22
+last_updated: 2026-12-23
 ---
 
 # Agent Virtual Office — Shipped Log
@@ -444,3 +444,58 @@ October content delivery is recorded in the shipped row above.
 | AVO-246 | Tab title shows how many agents are waiting on you | product | info-density | P2 | docs/specs/who-is-waiting-wave.md | feature | Shipped | Shipped 2026-12-22 in v1.8.0 (#285): the tab title starts with the count of waiting agents; write-only. |
 | AVO-247 | Keep the feed button from covering the Settings popover in a short window | review-finding | ui-rendering | P3 | docs/specs/who-is-waiting-wave.md | feature | Shipped | Shipped 2026-12-22 in v1.8.0 (#285): the bar outranks the feed button while Settings is open. |
 | AVO-248 | README: a current "Updating" note, and the missing zh-TW Antigravity and Gemini section | review-finding | tech-debt | P3 | docs/specs/who-is-waiting-wave.md | feature | Shipped | Shipped 2026-12-22 in v1.8.0 (#285): README "Updating" note; zh-TW Antigravity and Gemini CLI section. |
+
+## Moved 2026-12-23 (backlog tidy after v2.0.0): notes, not deliveries
+
+### Roundtable results of 2026-12-22
+
+> Earlier decisions: on 2026-12-22 the owner delegated the open decisions to a quick roundtable (chat that
+> day): a daily-user seat, a signal-honesty seat and a tenth man required to argue against each
+> default. Results:
+
+1. **AVO-201 look: closed.** All three seats: the treatment is barely visible even enlarged. The runtime stays merged behind `offHoursEnabled=false`; no more work goes into it.
+2. **AVO-222: P1 confirmed.** Its measurement step is the first work after v1.8.0.
+3. **AVO-124, AVO-168 and the AVO-161 S3/S4 remainder: closed.** No seat objected.
+4. **AVO-221: kept open (P3).** Two of three seats: it hides a live session silently.
+5. **AVO-203: closed** after the rendered look in the v1.8.0 review.
+6. **AVO-250: one hour for `awaiting-approval`, with guards, after measurement.** The daily-user seat wanted it in v1.8.0; the signal-honesty seat and the tenth man showed it would lengthen two known false waits (AVO-249, and a prompt answered with No or Esc). The guards are in the row.
+
+### v1.7.5 hotfix on 2026-12-22
+
+The `npm audit` check on PR #283 reported a critical Vite advisory, already present on `main`. Fixing it (AVO-232) meant loading the dev server against the real status dir, which exposed a startup stall (AVO-233, fixed in the same PR) and three follow-ups recorded as AVO-234 to AVO-236. Each number in those rows was measured on 2026-12-22; the rows say what was not tried.
+
+### Second sweep and backlog tidy on 2026-12-22
+
+Three more read-only passes after the wave: client, status pipeline with CLI and install, and a backlog audit. Every finding was re-checked against the source before it became a row; none was rendered or run, and each row says so. New rows: AVO-223 to AVO-231 (nineteen findings grouped into nine rows) and AVO-222 for the session-log direction evaluated in PR #282. The audit found that the shared draft behind AVO-202 to AVO-205 and the 2026-10-23 audit they cite were never committed, that 23 shipped rows and three finished sections were still in this file, and that AVO-163, 168, 170, 181 and 184 had no do/refine/cancel decision; all of that is resolved in this edit.
+
+### Review of the v1.7.2-v1.7.4 changes on 2026-12-22
+
+Three read-only review passes (hooks/server/CLI, client, test health and docs) over the changes since v1.7.1, each finding re-checked against the source before acting. Fixed in the same wave: AVO-218, AVO-219, AVO-220, and the outdated multi-worktree section of `docs/INTEGRATIONS.md`. Recorded: AVO-221. One reported finding was wrong and dropped: status files are pruned (the server removes slugged status files older than one hour). PRs #279, #280 and #281 (v1.7.3 and v1.7.4) were hook and release deliveries without backlog rows; their record is the changelog.
+
+### Worktree, inspector, and short-window sweep on 2026-11-11
+
+Source-level Node fixtures reproduced the worktree omission, key repeat, unbounded name path and inspector history eviction. Keyboard focus and floating feed height were reviewed in source. The in-app browser could not reach the local preview, so this sweep has no new rendered measurements. Relevant code was checked against local `origin/main` at `3e0ddc8`.
+
+### Small bug and visual polish sweep on 2026-11-11
+
+Chromium checks used the existing 2026-10-30 production build with isolated status responses. The relevant Settings, Activity Feed, and storage code was also checked against local `origin/main` (`3e0ddc8`, v1.7.0). Pixel appearance and walk cycles already have AVO-160 and AVO-207 upstream. The new rows are backlog intake only.
+
+### Complete remediation planning selected on 2026-10-23
+
+The owner selected the complete 2026-10-23 audit follow-up scope and added visitor desk crossings and a visibly larger boss. AVO-202 through AVO-205 share a draft spec and design. PR #267 subsequently delivered visitor routing. The AVO-202 row records what still needs to be reconciled against the draft before implementation.
+
+The planning draft records acceptance criteria, verification and rollback. Publish its references when the draft is ready to share. Correction 2026-12-22: that draft and the 2026-10-23 audit were never committed, so AVO-202 to AVO-205 now say "spec to write" and restate their scope in the rows.
+
+The approved rollout and visual ordering are in the Feature Inventory. The asset track uses the shipped AVO-160 foundation, with AVO-207 for reviewed art batches and AVO-124 for cosmetics. The earlier unfreeze authorization covered the AVO-199/200/201 rollout scope.
+
+### AVO-207 Pixel art batches (P3, brand)
+Use the v1.7.0 appearance manifest and the review checkpoints in
+`docs/specs/phased-pixel-character-refresh.md`. The spec and the shipped assets are in `origin/main`.
+
+### AVO-124 Agent appearance customization (P3, brand)
+Name + color override already EXISTS and is documented (`?agents=` / `window.__office_config__`,
+README) — that is identity color (inspector/roster/feed/idle name-pill), NOT pixel sprite
+clothing. AVO-124 = the **sprite-cosmetic layer** (hats/accessories/outfits). Two impl paths:
+(a) procedural — let users override `CHAR_STYLES` (hairStyle/clothes) per role, no asset pipeline;
+(b) PNG sprite-assets via AVO-160. `characters.json` has an `accessory` field the renderer does
+NOT consume (CHAR_STYLES is authoritative) — reconcile when building.
