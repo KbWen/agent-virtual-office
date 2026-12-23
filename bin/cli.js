@@ -899,6 +899,17 @@ function runCodexProjectCommand(action) {
   process.exit(0)
 }
 
+// SHA-256 of the LF-normalised content of every earlier released Gemini hook. Such a file is ours
+// and unedited: setup may update it and uninstall may remove it.
+const GEMINI_EARLIER_HOOK_HASHES = [
+  'da727fa1544ddd612abd0cdbe6bc50089708cc964ef1d60eeee4f8a0e1827470', // AVO-198 (cd0c193)
+]
+
+function isEarlierGeminiHook(bytes) {
+  const text = bytes.toString('utf8').replace(/\r\n/g, '\n')
+  return GEMINI_EARLIER_HOOK_HASHES.includes(require('node:crypto').createHash('sha256').update(text).digest('hex'))
+}
+
 function runGeminiProjectCommand(action) {
   const projectRoot = process.cwd()
   const geminiDir = path.join(projectRoot, '.gemini')
@@ -934,6 +945,7 @@ function runGeminiProjectCommand(action) {
     process.exit(1)
   }
   let scriptExists = false
+  let earlierBytes = null
   try {
     const st = fs.lstatSync(hookDest)
     scriptExists = true
@@ -942,10 +954,16 @@ function runGeminiProjectCommand(action) {
         console.error('  Error: Refusing to replace a non-regular Gemini hook path: ' + hookDest)
         process.exit(1)
       }
-    } else if (action === 'setup' && !fs.readFileSync(hookDest).equals(sourceBytes)) {
-      console.error('  Error: Existing Gemini hook differs from the package source: ' + hookDest)
-      console.error('  Preserve or move the file manually before retrying setup.')
-      process.exit(1)
+    } else if (action === 'setup') {
+      const installed = fs.readFileSync(hookDest)
+      if (!installed.equals(sourceBytes)) {
+        if (!isEarlierGeminiHook(installed)) {
+          console.error('  Error: Existing Gemini hook differs from the package source: ' + hookDest)
+          console.error('  Preserve or move the file manually before retrying setup.')
+          process.exit(1)
+        }
+        earlierBytes = installed
+      }
     }
   } catch (error) {
     if (!error || error.code !== 'ENOENT') {
@@ -987,7 +1005,7 @@ function runGeminiProjectCommand(action) {
       fs.mkdirSync(hooksDir, { recursive: true })
       createdGeminiDir = !hadGeminiDir
       createdHooksDir = !hadHooksDir
-      if (!scriptExists) {
+      if (!scriptExists || earlierBytes) {
         const stagedScript = hookDest + '.tmp.' + process.pid + '.' + Math.random().toString(36).slice(2, 8)
         fs.writeFileSync(stagedScript, sourceBytes)
         try { fs.renameSync(stagedScript, hookDest) } catch (error) {
@@ -995,6 +1013,7 @@ function runGeminiProjectCommand(action) {
           throw error
         }
         installedScript = true
+        if (earlierBytes) console.log('  Updated: ' + hookDest)
       }
 
       if (parsed.exists && settingsChanged && !fs.existsSync(backupPath)) {
@@ -1013,7 +1032,10 @@ function runGeminiProjectCommand(action) {
   } catch (error) {
     if (installedScript) {
       try {
-        if (fs.readFileSync(hookDest).equals(sourceBytes)) fs.unlinkSync(hookDest)
+        if (fs.readFileSync(hookDest).equals(sourceBytes)) {
+          if (earlierBytes) fs.writeFileSync(hookDest, earlierBytes)
+          else fs.unlinkSync(hookDest)
+        }
       } catch {}
     }
     if (createdBackup) {
@@ -1037,9 +1059,13 @@ function runGeminiProjectCommand(action) {
       try {
         sourceBytes = fs.readFileSync(hookSrc)
         const st = fs.lstatSync(hookDest)
-        if (st.isFile() && !st.isSymbolicLink() && fs.readFileSync(hookDest).equals(sourceBytes)) {
+        const regular = st.isFile() && !st.isSymbolicLink()
+        const installed = regular ? fs.readFileSync(hookDest) : null
+        if (regular && (installed.equals(sourceBytes) || isEarlierGeminiHook(installed))) {
           fs.unlinkSync(hookDest)
           console.log('  Removed: ' + hookDest)
+        } else {
+          console.log('\n  Kept on purpose:\n    ' + hookDest + ' (not recognized as an unedited Virtual Office hook)')
         }
       } catch {
         failures.push(hookDest)
@@ -1213,8 +1239,8 @@ const CLAUDE_OWNED_FILES = [
   /^office-hook-capture(\.jsonl(\.1)?)?$/,
   /^office-status-hook\.js\.tmp\.\d+\.[a-z0-9]+$/,
   /^\.office-status-codex-hook-[0-9a-f]{24}\.(state(\.tmp\.\d+\.[0-9a-f]{12})?|lock(\.stale\.\d+\.[0-9a-f]{12})?)$/,
-  /^office-status-gemini-[0-9a-f]{24}\.json(\.lock|\.\d+\.[0-9a-f]{16}\.tmp)$/,
-  /^office-status-antigravity-[0-9a-f]{24}\.json(\.antigravity-lock|\.tmp-[0-9a-f-]{36})$/,
+  /^office-status-gemini-[0-9a-f]{24}\.json(\.lock(\.reclaim-[0-9a-f]{16}-\d+)?|\.\d+\.[0-9a-f]{16}\.tmp)$/,
+  /^office-status-antigravity-[0-9a-f]{24}\.json(\.antigravity-lock(\.reclaim-[0-9a-f]{16}-\d+)?|\.tmp-[0-9a-f-]{36})$/,
 ]
 // The Claude hook's write lock is a directory holding one `owner` file.
 const CLAUDE_LOCK_DIR = /^office-status(-[^.]+)?\.json\.lock(\.stale\.\d+\.\d+\.[a-z0-9]+)?$/
